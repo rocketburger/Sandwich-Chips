@@ -1080,13 +1080,13 @@ export function mountTrailers(cinema, {doc = globalThis.document, win = globalTh
       }
       box = {left: r.left, top: r.top, width: r.width, video: Math.round(r.height)};
       clip = media.slotClip?.() || {left: 0, top: 0, right: vw, bottom: vh};   // where the page's card clips the slot
-      // An add-on's prompt is open in the card (its source list, 2026-11-22: it appeared under the trailer): the trailer
-      // pauses and steps aside while it is open, and stays paused after (the viewer chose to look for sources).
+      // The card's media yields (2026-11-22: a source list and the card's menu appeared under the trailer, which is drawn
+      // over the card): the trailer pauses and steps aside while it does, and plays on afterwards if it was playing.
       if (media.yielding === true) {
-        if (playing(state)) send('pauseVideo');
-        state.autoPaused = false;
+        if (playing(state)) { send('pauseVideo');state.yieldPaused = true; }
         const s = state.wrap.style;s.visibility = 'hidden';s.pointerEvents = 'none';raf = frame(place);return;
       }
+      if (state.yieldPaused) { state.yieldPaused = false;state.autoPaused = true; }   // resumed below once it is shown
     } else {
       const entry = state.entry;
       if (!entry || !entry.connected) { destroy('tile gone'); return; }
