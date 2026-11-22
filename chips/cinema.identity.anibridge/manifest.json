@@ -2,9 +2,9 @@
   "id": "cinema.identity.anibridge",
   "type": "metadata",
   "api": 1,
-  "version": "0.1.1",
+  "version": "0.2.0",
   "name": "AniBridge mappings (anime cross-ids)",
-  "description": "Shows an anime once when another source lists it by TMDB/TVDB/IMDb id. AniBridge's open mappings (MIT), about 9 MB a day from GitHub; exact ids, never titles. Grouping only: episodes, progress and playback never use it. Community data: may be wrong or missing.",
+  "description": "Shows an anime once when another source lists it by TMDB/TVDB/IMDb id. AniBridge's open mappings (MIT), about 9 MB a day from GitHub; exact ids, never titles. Grouping, and (0.2.0) the explicit episode correspondence of one season, used only to fill an episode's missing title, date and picture: progress and playback never use it. Community data: may be wrong or missing.",
   "module": "provider.py",
   "provides": "identity",
   "ids": [

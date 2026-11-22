@@ -22,10 +22,10 @@ them from here, and the running app knows only installed packages.
 
 | Chip | Kind | Version |
 |---|---|---|
-| `cinema.metadata.tmdb` | metadata: details, groups, trailers (TMDB; its attribution `notice` is in its manifest) | 1.4.4 |
+| `cinema.metadata.tmdb` | metadata: details, groups, trailers, episode details (TMDB; its attribution `notice` is in its manifest) | 1.5.0 |
 | `cinema.metadata.franchises` | metadata: cross-media franchises (Wikidata, CC0) | 1.1.2 |
 | `cinema.metadata.tenrai` | metadata: anime information (Tenrai) | 0.1.2 |
-| `cinema.identity.anibridge` | identity: cross-ids (AniBridge, MIT; NOTICE.md) | 0.1.1 |
+| `cinema.identity.anibridge` | identity: cross-ids and one season's episode correspondence (AniBridge, MIT; NOTICE.md) | 0.2.0 |
 | `cinema.chapters.chaptersdb` | chapters (ChaptersDB) | 0.1.1 |
 | `cinema.markers.theintrodb` | markers (TheIntroDB) | 0.1.1 |
 | `cinema.editions.cadrame` | editions (Cadrame, CC0); no category, so Settings lists it under Other | 0.1.1 |
