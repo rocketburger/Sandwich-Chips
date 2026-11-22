@@ -35,7 +35,8 @@ them from here, and the running app knows only installed packages.
 | `cinema.accounts` | extension: Accounts & Services (Real-Debrid, Premiumize, AniList); sealed secrets, read-only list reads | 0.12.1 |
 | `cinema.watchlists` | extension: lists, tracking policy (read-only), follows, Next up, the Lists page | 0.7.2 |
 | `cinema.advanced-media` | extension: curated manifests, library information, trailers, chapter imports | 0.10.11 |
-| `cinema.skin.cinema`, `cinema.skin.atrium` | skins (pilot) | 1.0.1 |
+| `cinema.skin.cinema` | skin (pilot) | 1.1.0 |
+| `cinema.skin.atrium` | skin (pilot) | 1.0.1 |
 
 - Core installs them from a **local** catalogue signed with a **throwaway test key**.
 - Nothing is published. No releases, keys or catalogues are in this repository.

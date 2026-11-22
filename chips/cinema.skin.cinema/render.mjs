@@ -246,3 +246,16 @@ export const cardParts = {
   },
   fact(doc, row, label, value) { row.append(make(doc, 'dt', '', label), make(doc, 'dd', '', value)); },
 };
+
+// Home's shelf changes (2026-11-22): the page says WHAT changed (tiles leaving or changing, tiles entering, kept tiles
+// that moved and by how much); this is only how it looks. What goes fades out where it was (held faded until the page
+// redraws the row); what is new fades in; what stays slides from where it was. Nothing is held after an entry's motion,
+// so a card's own focus styles stay the stylesheet's.
+const run = (el, frames, options) => typeof el.animate === 'function' ? el.animate(frames, options).finished.catch(() => {}) : Promise.resolve();
+export const motion = {
+  leave(cards) { return Promise.all(cards.map(card => run(card, [{opacity: 1}, {opacity: 0}], {duration: 260, easing: 'ease-out', fill: 'forwards'}))); },
+  settle({entering, moved}) {
+    for (const card of entering) run(card, [{opacity: 0}, {opacity: 1}], {duration: 320, delay: 60, easing: 'ease-in', fill: 'backwards'});
+    for (const {card, dx, dy} of moved) run(card, [{transform: `translate(${dx}px, ${dy}px)`}, {transform: 'none'}], {duration: 380, easing: 'cubic-bezier(.2, .7, .2, 1)'});
+  },
+};
