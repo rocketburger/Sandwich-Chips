@@ -13,6 +13,8 @@ Resolves an item conservatively, by stable ids first:
 Anything ambiguous or unmatched returns None. Returned: overview, backdrop, cast,
 director, studio, country, a content rating for the configured country (certification,
 not a review score), premiered. Never: scores or stream availability.
+Standing (1.6): standing(query, settings, fetch) answers Search's relevance order by exact id: TMDB's vote count,
+popularity and video flag as stated (never shown as a score), one request, cached a week.
 
 Trailers (1.2; 1.3 ranking): trailers(query, settings, fetch) answers Cinema's trailer lookups (cinema_trailers) by
 exact id only ({media_type: movie | tvshow, ids: {tmdb | imdb}, season?}; an IMDb id through /find): the YouTube
@@ -672,6 +674,43 @@ def group(request, settings, fetch):
         raise ProviderError('TMDB group members could not be read')
     return _clean(dict(kind=kind, ref=dict(kind=kind, tmdb=ident), sort=sort, complete=False, partial=partial or None,
                        sections=sections, **facts))
+
+
+# Standing (1.6, 2026-11-22): how known a title is, for the order of Cinema's Search results. By exact id only, ONE
+# request, cached a week: TMDB's own counts as it states them. Nothing here is shown as a score, and nothing is found by
+# title.
+IMDB_ID = re.compile(r'tt[0-9]{5,10}')
+
+
+def standing(query, settings, fetch):
+    """{votes, popularity?, video?, released?} for {media_type: movie | tvshow, ids: {tmdb | imdb}}: /movie/{id} or
+    /tv/{id} by TMDB id, else /find by IMDb id (exactly one result of that kind). votes: how many ratings TMDB holds;
+    popularity: TMDB's popularity figure; video (films): TMDB lists the release as a video (a compilation, a concert, a
+    music video); released: its first release or air date. A missing title answers no_record (kept a day)."""
+    client, _region = _client(settings, fetch)
+    kind = query.get('media_type') if isinstance(query, dict) else None
+    if client is None or kind not in ('movie', 'tvshow'):
+        return None
+    ids = {str(k).lower(): str(v) for k, v in (query.get('ids') or {}).items()}
+    ident, data = _int(ids.get('tmdb')), None
+    if ident and ident > 0:
+        data = client.get('/%s/%d' % ('movie' if kind == 'movie' else 'tv', ident))
+    elif IMDB_ID.fullmatch(ids.get('imdb', '')):
+        found = _find(client, ids['imdb'], 'imdb_id').get('movie_results' if kind == 'movie' else 'tv_results') or []
+        data = found[0] if len(found) == 1 else None
+    if not isinstance(data, dict) or not data:
+        return {'no_record': True, 'cache_seconds': 86400}
+    votes, popularity = data.get('vote_count'), data.get('popularity')
+    out = dict(votes=votes if type(votes) is int and votes >= 0 else 0)
+    if isinstance(popularity, (int, float)) and not isinstance(popularity, bool) and popularity >= 0:
+        out['popularity'] = round(float(popularity), 3)
+    if kind == 'movie' and data.get('video') is True:
+        out['video'] = True
+    released = _date(data.get('release_date' if kind == 'movie' else 'first_air_date'))
+    if released:
+        out['released'] = released
+    out['cache_seconds'] = 7 * 86400
+    return out
 
 
 def lookup(identity, settings, fetch):

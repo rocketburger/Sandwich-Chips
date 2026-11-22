@@ -22,7 +22,7 @@ them from here, and the running app knows only installed packages.
 
 | Chip | Kind | Version |
 |---|---|---|
-| `cinema.metadata.tmdb` | metadata: details, groups, trailers, episode details (TMDB; its attribution `notice` is in its manifest) | 1.5.0 |
+| `cinema.metadata.tmdb` | metadata: details, groups, trailers, episode details, search standing (TMDB; its attribution `notice` is in its manifest) | 1.6.0 |
 | `cinema.metadata.franchises` | metadata: cross-media franchises (Wikidata, CC0) | 1.1.2 |
 | `cinema.metadata.tenrai` | metadata: anime information (Tenrai) | 0.1.2 |
 | `cinema.identity.anibridge` | identity: cross-ids and one season's episode correspondence (AniBridge, MIT; NOTICE.md) | 0.2.0 |
@@ -34,7 +34,7 @@ them from here, and the running app knows only installed packages.
 | `cinema.controller` | page extension: controller layouts and pointer (core keeps the controller host) | 0.4.2 |
 | `cinema.accounts` | extension: Accounts & Services (Real-Debrid, Premiumize, AniList); sealed secrets, read-only list reads | 0.12.1 |
 | `cinema.watchlists` | extension: lists, tracking policy (read-only), follows, Next up, the Lists page | 0.7.2 |
-| `cinema.advanced-media` | extension: curated manifests, library information, trailers, chapter imports | 0.10.11 |
+| `cinema.advanced-media` | extension: curated manifests, library information, trailers, chapter imports | 0.10.12 |
 | `cinema.skin.cinema` | skin (pilot) | 1.1.0 |
 | `cinema.skin.atrium` | skin (pilot) | 1.0.1 |
 
