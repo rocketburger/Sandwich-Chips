@@ -323,6 +323,53 @@ export function mount(cinema) {
   if (cinema.page && cinema.backend) library = mountLibrary(cinema, serial);
   if (cinema.media && cinema.backend) trailers = mountTrailers(cinema);
   if (cinema.cards) cinema.cards.template(presentTitle);
+  if (cinema.sources) cinema.sources.group(groupSources);
+}
+
+// ---- Editions of a film's sources (2026-11-22; capability page.sources, moved here from Cinema's core) -----------------
+// The page hands over a film's source list by name ({title, names}) and draws what this returns as "Choose an edition",
+// then that edition's sources. Which edition a source is comes only from what its name says, by rules that hold for ANY
+// film (no film is named in this code):
+// 1. the words releases use for a CUT (which version of the film) or a TREATMENT of its picture (remastered, restored,
+//    open matte, scanned from a film print). A name naming two cuts holds both ("Theatrical and Extended"): no edition,
+//    never guessed; a treatment counts only when no cut is named;
+// 2. else "No edition named" (never assumed to be the theatrical cut).
+// Nothing is grouped unless at least two groups result, one of them named.
+export const EDITION_WORDS = [
+  ['directors', "Director's Cut", /\bdirector'?s?[ ._-]*cut\b/i],
+  ['extended', 'Extended', /\bextended\b(?![ ._-]*(?:clip|scene|preview))/i],
+  ['final', 'Final Cut', /\bfinal[ ._-]*cut\b/i],
+  ['ultimate', 'Ultimate', /\bultimate[ ._-]*(?:cut|edition)\b/i],
+  ['redux', 'Redux', /\bredux\b/i],
+  ['unrated', 'Unrated', /\bunrated\b/i],
+  ['uncut', 'Uncut', /\buncut\b/i],
+  ['special', 'Special Edition', /\bspecial[ ._-]*edition\b/i],
+  ['alternative', 'Alternative Cut', /\balternat(?:e|ive)[ ._-]*(?:cut|version|ending)\b/i],
+  ['theatrical', 'Theatrical', /\btheatrical\b|\boriginal[ ._-]*(?:theatrical|version|cut|print|release)\b|\bunaltered\b/i],
+  ['imax', 'IMAX', /\bimax\b/i],
+  ['openmatte', 'Open Matte', /\bopen[ ._-]*matte\b/i],
+  ['remastered', 'Remastered', /\bremaster(?:ed)?\b|\brm4k\b/i],
+  ['restored', 'Restored', /\brestor(?:ed|ation)\b/i],
+  ['print', 'Scanned from film print', /\b(?:35|16|70)[ ._-]?mm\b|\bsuper[ ._-]?8\b/i],
+];
+const TREATMENTS = new Set(['openmatte', 'remastered', 'restored', 'print']);
+export const NO_EDITION = {key: 'none', label: 'No edition named'};
+
+export function editionOfName(name) {
+  const named = EDITION_WORDS.filter(([, , pattern]) => pattern.test(name));
+  const cuts = named.filter(([key]) => !TREATMENTS.has(key));
+  const chosen = cuts.length === 1 ? cuts[0] : cuts.length ? null : named[0];
+  return chosen ? {key: chosen[0], label: chosen[1]} : NO_EDITION;
+}
+// The page's request {title, names} -> {groups: [{key, label}], of: [key]}: the cuts and treatments in their order, then
+// "No edition named". {groups: [], of} when fewer than two result. (The film itself is not used yet: an edition known only
+// for one film is data, from the editions a metadata provider lists for it, never a name written into this code.)
+export function groupSources({names = []} = {}) {
+  const of = names.map(name => editionOfName(String(name)));
+  const order = [...EDITION_WORDS.map(e => e[0]), NO_EDITION.key];
+  const groups = [...new Map(of.map(e => [e.key, e])).values()].sort((a, b) => order.indexOf(a.key) - order.indexOf(b.key));
+  const named = groups.filter(g => g.key !== NO_EDITION.key).length;
+  return named >= 1 && groups.length >= 2 ? {groups: groups.map(({key, label}) => ({key, label})), of: of.map(e => e.key)} : {groups: [], of: of.map(e => e.key)};
 }
 
 // Library: the titles the user kept, from this module's own backend read "library" (storage as it is now).

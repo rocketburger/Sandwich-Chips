@@ -34,7 +34,7 @@ them from here, and the running app knows only installed packages.
 | `cinema.controller` | page extension: controller layouts and pointer (core keeps the controller host) | 0.4.2 |
 | `cinema.accounts` | extension: Accounts & Services (Real-Debrid, Premiumize, AniList); sealed secrets, read-only list reads | 0.12.1 |
 | `cinema.watchlists` | extension: lists, tracking policy (read-only), follows, Next up, the Lists page | 0.7.2 |
-| `cinema.advanced-media` | extension: curated manifests, library information, trailers, chapter imports | 0.10.12 |
+| `cinema.advanced-media` | extension: curated manifests, library information, trailers, chapter imports, source editions | 0.11.0 |
 | `cinema.skin.cinema` | skin (pilot) | 1.1.0 |
 | `cinema.skin.atrium` | skin (pilot) | 1.0.1 |
 
