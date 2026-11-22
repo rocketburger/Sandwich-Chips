@@ -28,13 +28,13 @@ them from here, and the running app knows only installed packages.
 | `cinema.identity.anibridge` | identity: cross-ids and one season's episode correspondence (AniBridge, MIT; NOTICE.md) | 0.2.0 |
 | `cinema.chapters.chaptersdb` | chapters (ChaptersDB) | 0.1.1 |
 | `cinema.markers.theintrodb` | markers (TheIntroDB) | 0.1.1 |
-| `cinema.editions.cadrame` | editions (Cadrame, CC0); no category, so Settings lists it under Other | 0.1.1 |
+| `cinema.editions.cadrame` | Accounts provider: access to Cadrame's public API (CC0), records only; Advanced Media reads what they mean | 0.2.0 |
 | `cinema.trailers.kinocheck` | trailers (KinoCheck) | 1.0.1 |
 | `cinema.advanced-playlist` | page extension: Next Up, continuation, playlists | 0.10.6 |
 | `cinema.controller` | page extension: controller layouts and pointer (core keeps the controller host) | 0.4.2 |
 | `cinema.accounts` | extension: Accounts & Services (Real-Debrid, Premiumize, AniList); sealed secrets, read-only list reads | 0.12.1 |
 | `cinema.watchlists` | extension: lists, tracking policy (read-only), follows, Next up, the Lists page | 0.7.2 |
-| `cinema.advanced-media` | extension: curated manifests, library information, trailers, chapter imports, source editions | 0.11.0 |
+| `cinema.advanced-media` | extension: curated manifests, library information, trailers, chapter imports, source editions, Cadrame editions | 0.12.0 |
 | `cinema.skin.cinema` | skin (pilot) | 1.1.0 |
 | `cinema.skin.atrium` | skin (pilot) | 1.0.1 |
 

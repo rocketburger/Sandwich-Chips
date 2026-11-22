@@ -42,7 +42,7 @@ import os
 import re
 import threading
 import time
-from collections import Counter
+from collections import Counter, OrderedDict
 
 import cinema_curated_manifests as contract
 
@@ -478,8 +478,282 @@ class ChapterCandidates(Markers):
         return self.contract.query(media, ids, season, episode, numbering)
 
 
+# ---- A film's editions from Cadrame (2026-11-22: absorbed from the Cadrame chip 0.1.1 and core's title-editions
+# contract). The Cadrame chip is only the access to Cadrame's public read API, an Accounts & Services provider
+# ("cadrame": records.find by IMDb id, records.read by ref). What the records mean is read HERE:
+#     work    {id, sorte: "oeuvre", versions: [version ids], affichage: {titre}}
+#     version {id, sorte: "version", oeuvre: <work id>, editions: [{id, ...}], affichage}
+#     edition {id, sorte: "edition", oeuvre, version, duree_ms, cadence: "24000/1001",
+#              fichiers: [{duree_ms, cadence, confiance, empreintes: {oshash, phash-stash-1}}],
+#              affirmations: {tag: [{rang, valeur: {entite: <concept id>}, edition?, debut_ms?, sources?}]}}
+#     concept {id, sorte: "concept", affichage: {titre}}
+# Rules: an exact IMDb id only (no title search); exactly one "oeuvre" for it, else refused (ambiguous); every record
+# read must echo its own id and kind (a redirect, a parent or another record does not establish it); version and
+# edition back-references must name the queried work and version; a record seen twice is a cycle (refused); fixed
+# request, version, edition, point and concept budgets: a budget reached stops the walk and the answer says it is
+# partial (never complete). A version's or edition's title is the WORK's title in actual records: not a cut name, never
+# shown as one. Points: only tags scoped to the edition with a start inside its stated length (timed annotations).
+CADRAME_IMDB = re.compile(r'tt[0-9]{7,9}')
+CADRAME_UUID = re.compile(r'[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}')
+CADRAME_RATE = re.compile(r'([1-9][0-9]{0,6})/([1-9][0-9]{0,6})')
+CADRAME_SCHEMES = ('oshash', 'phash-stash-1')
+CADRAME_HEX16 = re.compile(r'[0-9a-f]{16}')
+CADRAME_MAX = dict(requests=40, versions=6, editions=8, points=64, concepts=32, files=4)
+CADRAME_MAX_MS = 48 * 3600 * 1000
+CADRAME_LABEL = 'Cadrame'
+CADRAME_REFUSALS = ('ambiguous_id', 'not_this_record', 'wrong_back_reference', 'cycle', 'malformed_ref', 'malformed_container', 'budget')
+
+
+class _CadrameRefused(Exception):
+    def __init__(self, code):
+        Exception.__init__(self, code)
+        self.code = code
+
+
+class _CadrameBudget(Exception):
+    pass
+
+
+def editions_query(media_type, ids):
+    """The id-only query for a film's editions ({media_type: movie, ids: {imdb}}), or None."""
+    value = ids.get('imdb') if isinstance(ids, dict) else None
+    return dict(media_type='movie', ids={'imdb': value}) if media_type == 'movie' and isinstance(value, str) and CADRAME_IMDB.fullmatch(value) else None
+
+
+def editions_unavailable(reason, revision=-1):
+    return dict(state='unavailable', reason=reason, revision=revision, provider_label=None, complete=None, editions=[])
+
+
+class CadrameEditions(object):
+    """EditionCandidates' client: publishers() / describe(name) / lookup(name, query), reading Cadrame's records through
+    Accounts & Services (cinema.accounts/1, provider "cadrame") on this module's own worker."""
+    PROVIDER = 'cadrame'
+    REVISION = 1          # the records' meaning is this module's own; the provider has no configuration to change
+    ASK_LIMIT = 15.0      # seconds for one record read through Accounts
+
+    def __init__(self, services, clock=time.monotonic, sleep=time.sleep):
+        self.services, self.clock, self.sleep = services, clock, sleep
+        self.labels = OrderedDict()   # concept id -> label or None (bounded, per instance)
+
+    def _accounts(self):
+        try:
+            if hasattr(self.services, 'get_one'):
+                return self.services.get_one('cinema.accounts', 1)
+            return self.services.get('cinema.accounts', 1, 'cinema.accounts')
+        except Exception:
+            return None
+
+    def _available(self):
+        accounts = self._accounts()
+        if accounts is None:
+            return None
+        try:
+            status = accounts.status()
+        except Exception:
+            return None
+        for entry in status.get('providers', []) if isinstance(status, dict) else []:
+            if (isinstance(entry, dict) and entry.get('provider') == self.PROVIDER and entry.get('state') == 'ok'
+                    and {'records.find', 'records.read'} <= set(entry.get('operations') or [])):
+                return accounts
+        return None
+
+    def publishers(self):
+        return [dict(name=self.PROVIDER, owner=None)] if self._available() is not None else []
+
+    def describe(self, name):
+        return dict(label=CADRAME_LABEL, revision=self.REVISION, state='ready', reason=None) if self._available() is not None else None
+
+    # One read through Accounts: the value, or None for "no such record"; raises for anything else.
+    def _ask(self, accounts, operation, args):
+        answer = accounts.submit(operation, self.PROVIDER, args)
+        if not answer.get('ok'):
+            raise _CadrameRefused('provider_failed')
+        until = self.clock() + self.ASK_LIMIT
+        while True:
+            got = accounts.result(answer['request'])
+            if got.get('state') == 'done':
+                return got.get('value')
+            if got.get('state') in ('refused', 'cancelled'):
+                if got.get('detail') == 'not_found':
+                    return None
+                raise _CadrameRefused('provider_failed')
+            if self.clock() >= until:
+                try:
+                    accounts.cancel(answer['request'])
+                except Exception:
+                    pass
+                raise _CadrameRefused('provider_failed')
+            self.sleep(0.05)
+
+    def lookup(self, name, asked):
+        if asked is None:
+            return editions_unavailable('unsupported')
+        accounts = self._available()
+        if accounts is None:
+            return editions_unavailable('publisher_unavailable')
+        walk = dict(requests=0, concepts=0, seen=set())
+
+        def get(operation, args):
+            if walk['requests'] >= CADRAME_MAX['requests']:
+                raise _CadrameBudget()
+            walk['requests'] += 1
+            return self._ask(accounts, operation, args)
+
+        def entity(ident, sorte):
+            if not (isinstance(ident, str) and CADRAME_UUID.fullmatch(ident)):
+                raise _CadrameRefused('malformed_ref')
+            if ident in walk['seen']:
+                raise _CadrameRefused('cycle')
+            walk['seen'].add(ident)
+            value = get('records.read', {'ref': ident})
+            record = value.get('record') if isinstance(value, dict) else None
+            if record is None:
+                return None
+            if record.get('id') != ident or record.get('sorte') != sorte:
+                raise _CadrameRefused('not_this_record')
+            return record
+
+        def concept(ident):
+            if ident in self.labels:
+                self.labels.move_to_end(ident)
+                return self.labels[ident]
+            if walk['concepts'] >= CADRAME_MAX['concepts']:
+                return None   # unresolved: an opaque concept, never an invented name
+            walk['concepts'] += 1
+            try:
+                value = get('records.read', {'ref': ident})
+            except (_CadrameBudget, _CadrameRefused):
+                return None
+            record = value.get('record') if isinstance(value, dict) else None
+            label = _cadrame_label(record) if isinstance(record, dict) and record.get('id') == ident and record.get('sorte') == 'concept' else None
+            self.labels[ident] = label
+            while len(self.labels) > 256:
+                self.labels.popitem(last=False)
+            return label
+
+        try:
+            found = get('records.find', {'scheme': 'imdb', 'value': asked['ids']['imdb']})
+            records = found.get('records') if isinstance(found, dict) else None
+            if not records:
+                return dict(state='no_match', reason=None, revision=self.REVISION, provider_label=None, complete=None, editions=[])
+            if len(records) != 1 or records[0].get('kind') != 'oeuvre':
+                raise _CadrameRefused('ambiguous_id')
+            work = entity(records[0].get('ref'), 'oeuvre')
+            if work is None:
+                return dict(state='no_match', reason=None, revision=self.REVISION, provider_label=None, complete=None, editions=[])
+            listed = work.get('versions')
+            if not isinstance(listed, list):
+                raise _CadrameRefused('malformed_container')
+            editions, complete = [], len(listed) <= CADRAME_MAX['versions']
+            try:
+                for element in listed[:CADRAME_MAX['versions']]:
+                    vid = _cadrame_ref(element)
+                    if vid is None:
+                        raise _CadrameRefused('malformed_ref')
+                    version = entity(vid, 'version')
+                    if version is None:
+                        complete = False
+                        continue
+                    if version.get('oeuvre') != work['id']:
+                        raise _CadrameRefused('wrong_back_reference')
+                    children = version.get('editions')
+                    if not isinstance(children, list):
+                        raise _CadrameRefused('malformed_container')
+                    for child in children:
+                        if len(editions) >= CADRAME_MAX['editions']:
+                            complete = False
+                            break
+                        eid = _cadrame_ref(child)
+                        if eid is None:
+                            raise _CadrameRefused('malformed_ref')
+                        edition = entity(eid, 'edition')
+                        if edition is None:
+                            complete = False
+                            continue
+                        if edition.get('oeuvre') != work['id'] or edition.get('version') != vid:
+                            raise _CadrameRefused('wrong_back_reference')
+                        files, files_complete = _cadrame_files(edition.get('fichiers'))
+                        points, points_complete = _cadrame_points(edition, concept)
+                        complete = complete and files_complete and points_complete   # omitted evidence is never complete
+                        editions.append(dict(edition_ref=eid, version_ref=vid, version_label=_cadrame_own_label(version, work),
+                                             edition_label=_cadrame_own_label(edition, work), duration_ms=_cadrame_ms(edition.get('duree_ms')),
+                                             frame_rate=_cadrame_rate(edition.get('cadence')), files=files, points=points,
+                                             points_complete=points_complete, unlabelled_points=sum(1 for p in points if p['concept_label'] is None)))
+            except _CadrameBudget:
+                complete = False
+        except _CadrameRefused as refused:
+            return editions_unavailable(refused.code if refused.code in CADRAME_REFUSALS else 'provider_failed', self.REVISION)
+        except _CadrameBudget:
+            return editions_unavailable('budget', self.REVISION)
+        except Exception:
+            return editions_unavailable('provider_failed', self.REVISION)
+        if not editions:
+            return dict(state='no_match', reason='no_editions', revision=self.REVISION, provider_label=None, complete=complete, editions=[])
+        return dict(state='found', reason=None, revision=self.REVISION, provider_label=CADRAME_LABEL, complete=complete, editions=editions)
+
+
+def _cadrame_ref(raw):
+    value = raw.get('id') if isinstance(raw, dict) else raw
+    return value if isinstance(value, str) and CADRAME_UUID.fullmatch(value) else None
+
+
+def _cadrame_label(record):
+    shown = record.get('affichage') if isinstance(record, dict) else None
+    title = shown.get('titre') if isinstance(shown, dict) else None
+    return ' '.join(title.split())[:80] if isinstance(title, str) and title.strip() else None
+
+
+def _cadrame_own_label(record, work):
+    label = _cadrame_label(record)
+    return label if label and label != _cadrame_label(work) else None
+
+
+def _cadrame_rate(value):
+    return value if isinstance(value, str) and CADRAME_RATE.fullmatch(value) else None
+
+
+def _cadrame_ms(value):
+    return value if type(value) is int and 0 <= value <= CADRAME_MAX_MS else None
+
+
+def _cadrame_files(raw):
+    listed = raw if isinstance(raw, list) else []
+    out = []
+    for f in listed[:CADRAME_MAX['files']]:
+        if not isinstance(f, dict):
+            continue
+        prints = f.get('empreintes') if isinstance(f.get('empreintes'), dict) else {}
+        keys = [dict(scheme=s, value=prints[s]) for s in CADRAME_SCHEMES if isinstance(prints.get(s), str) and CADRAME_HEX16.fullmatch(prints[s])]
+        confidence = f.get('confiance')
+        out.append(dict(keys=keys, duration_ms=_cadrame_ms(f.get('duree_ms')), frame_rate=_cadrame_rate(f.get('cadence')),
+                        provider_confidence=float(confidence) if isinstance(confidence, (int, float)) and not isinstance(confidence, bool) and 0 <= confidence <= 1 else None))
+    return out, len(listed) <= CADRAME_MAX['files']
+
+
+def _cadrame_points(edition, concept):
+    duration = _cadrame_ms(edition.get('duree_ms'))
+    tags = (edition.get('affirmations') or {}).get('tag') if isinstance(edition.get('affirmations'), dict) else None
+    qualifying = []
+    for tag in (tags if isinstance(tags, list) else []):
+        if not isinstance(tag, dict) or tag.get('edition') != edition['id']:
+            continue   # inherited or untimed title tags are not timed points
+        at = _cadrame_ms(tag.get('debut_ms'))
+        if at is None or duration is None or at > duration:
+            continue
+        qualifying.append((at, tag))
+    out = []
+    for at, tag in qualifying[:CADRAME_MAX['points']]:
+        ref = (tag.get('valeur') or {}).get('entite') if isinstance(tag.get('valeur'), dict) else None
+        ref = ref if isinstance(ref, str) and CADRAME_UUID.fullmatch(ref) else None
+        sources = [s.get('sorte') for s in (tag.get('sources') or []) if isinstance(s, dict) and isinstance(s.get('sorte'), str)][:4]
+        out.append(dict(at_ms=at, concept_ref=ref, concept_label=concept(ref) if ref else None,
+                        rank=tag.get('rang') if isinstance(tag.get('rang'), str) else None, provenance=sources))
+    out.sort(key=lambda p: (p['at_ms'], p['concept_label'] or '', p['concept_ref'] or ''))
+    return out, len(qualifying) <= CADRAME_MAX['points']
+
+
 class EditionCandidates(ChapterCandidates):
-    """Title-level EDITION candidates and their timed points (cinema.title-editions), curated with the same machinery
+    """Title-level EDITION candidates and their timed points (Cadrame, read by CadrameEditions above), curated with the same machinery
     (id-only query: a movie's exact IMDb id; stale basis, retry window, discard, lifecycle) on this module's own
     worker. Published as the manifest's "edition_candidates" (binding "title", timeline "unverified"), WITHOUT
     fingerprint values (schemes only; the values stay in this backend's held answer). It never sets the title's
@@ -498,12 +772,10 @@ class EditionCandidates(ChapterCandidates):
 
     def __init__(self, ctx):
         Enrichment.__init__(self, ctx)
-        import cinema_title_editions as editions_contract
-        self.contract = editions_contract
-        self.client = editions_contract.Client(ctx.services)
+        self.client = CadrameEditions(ctx.services)   # Cadrame's records through Accounts, read here (2026-11-22)
 
     def _ask(self, record):
-        asked = self.contract.query(record['media_type'], record['ids'])
+        asked = editions_query(record['media_type'], record['ids'])
         if asked is not None:
             return asked, None, None
         if record['media_type'] != 'movie':
