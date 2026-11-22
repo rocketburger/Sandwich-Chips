@@ -436,6 +436,42 @@ def resolve(ref, settings, fetch):
     return dict(found, kind=kind) if found else None
 
 
+SEASON_ID = re.compile(r'([1-9][0-9]{0,9}):s([0-9]{1,4})')
+PLACEHOLDER = re.compile(r'(?:episode|ep\.?)\s*\d+', re.I)
+
+
+def episodes(query, settings, fetch):
+    """One season's episodes by its exact TMDB id (1.5.0, 2026-11-21; Cinema's episode details): query {"media_type":
+    "season", "ids": {"tmdb.tv.season": "<show>:s<n>"}} as an identity plugin stated it. One request. Each episode's own
+    title (TMDB's "Episode 8" placeholder is no title), overview, air date and still. Kept six hours while any listed
+    episode lacks a title or still or has not aired, else a week. None when TMDB has no such season."""
+    if not isinstance(query, dict) or query.get('media_type') != 'season':
+        return None
+    m = SEASON_ID.fullmatch(str((query.get('ids') or {}).get('tmdb.tv.season') or ''))
+    if not m:
+        return None
+    client, _ = _client(settings, fetch)
+    if client is None:
+        return None
+    show, season = int(m.group(1)), int(m.group(2))
+    data = client.get('/tv/%d/season/%d' % (show, season))
+    if not isinstance(data, dict) or data.get('season_number') != season or not isinstance(data.get('episodes'), list):
+        return {'no_record': True, 'cache_seconds': 21600}
+    today = time.strftime('%Y-%m-%d', time.gmtime())
+    out, settled = [], True
+    for e in data['episodes'][:500]:
+        if not isinstance(e, dict) or type(e.get('episode_number')) is not int or e['episode_number'] < 1:
+            continue
+        title = _text(e.get('name'), 200)
+        title = None if title and PLACEHOLDER.fullmatch(title.strip()) else title
+        aired, still = _date(e.get('air_date')), _image(e.get('still_path'), 'w300')
+        settled = settled and bool(title and still and aired and aired <= today)
+        out.append(_clean(dict(number=e['episode_number'], title=title, overview=_text(e.get('overview'), 2000), aired=aired, still=still)))
+    if not out:
+        return {'no_record': True, 'cache_seconds': 21600}
+    return dict(episodes=out, cache_seconds=7 * 86400 if settled else 21600)
+
+
 VIDEO_KEY = re.compile(r'[A-Za-z0-9_-]{11}')
 VIDEO_TYPES = ('Trailer', 'Teaser')
 # Names that mark a video as something other than the title's own trailer (a spoof, a special's or a recap), and names
