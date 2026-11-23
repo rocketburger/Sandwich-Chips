@@ -13,7 +13,7 @@ explain why (an anime bound to AniList is never routed to Trakt), until a provid
 import re
 import time
 
-ACCOUNTS = ('cinema.accounts', 1, 'cinema.accounts')
+ACCOUNTS = ('cinema.accounts', 2, 'cinema.accounts')   # major 2 (0.9.0, chip standards step 6a-2): one call, the envelope
 STATUSES = ('current', 'planning', 'completed', 'dropped', 'paused', 'repeating')
 USABLE = ('connected', 'unknown')   # connections a read may be tried with (unknown: stored, not verified since start)
 
@@ -135,7 +135,8 @@ class Known(object):
 
 
 class AccountsReader(object):
-    """Reads through Accounts & Services only (the shipped cinema.accounts/1). Never sees a token."""
+    """Reads through Accounts & Services only (cinema.accounts/2: one call per operation, answered with the
+    cinema.answer/1 envelope). Never sees a token."""
 
     def __init__(self, services, clock=time.monotonic, sleep=time.sleep):
         self.services, self.clock, self.sleep = services, clock, sleep
@@ -154,18 +155,27 @@ class AccountsReader(object):
         accounts = self._accounts()
         if accounts is None:
             return None
-        try:
-            status = accounts.status()
-        except Exception:
+        status = self._status(accounts)
+        if status is None:
             return None
         out = []
-        for entry in status.get('providers', []) if isinstance(status, dict) else []:
-            if not isinstance(entry, dict) or entry.get('state', 'ok') != 'ok' or 'watchlist.read' not in (entry.get('operations') or ()):
+        for entry in status.get('providers', []):
+            if not isinstance(entry, dict) or entry.get('state', 'ok') != 'ok' or 'watchlist_read' not in (entry.get('operations') or ()):
                 continue
             provider, label, scope = entry.get('provider'), entry.get('label'), declaration(entry.get('watchlist'))
             if isinstance(provider, str) and PROVIDER.fullmatch(provider) and isinstance(label, str) and LABEL.fullmatch(label) and scope:
                 out.append((provider, label, scope))
         return out
+
+    @staticmethod
+    def _status(accounts):
+        """Accounts' status value, or None when it is off or does not answer."""
+        try:
+            answer = accounts.status()
+        except Exception:
+            return None
+        value = answer.get('value') if isinstance(answer, dict) and answer.get('state') == 'ok' else None
+        return value if isinstance(value, dict) else None
 
     def connection(self, adapter):
         """connected | unknown | not_connected | needs_attention | accounts_off | not_available (no such connection exists).
@@ -177,11 +187,10 @@ class AccountsReader(object):
         accounts = self._accounts()
         if accounts is None:
             return 'accounts_off'
-        try:
-            status = accounts.status()
-        except Exception:
+        status = self._status(accounts)
+        if status is None:
             return 'accounts_off'
-        for entry in status.get('providers', []) if isinstance(status, dict) else []:
+        for entry in status.get('providers', []):
             if isinstance(entry, dict) and entry.get('provider') == adapter.accounts_provider:
                 if entry.get('state', 'ok') != 'ok':
                     return 'unknown'          # the provider did not answer describe() just now: not known, not absent
@@ -193,30 +202,19 @@ class AccountsReader(object):
         accounts = self._accounts()
         if adapter.accounts_provider is None or accounts is None:
             return 'refused', 'not_available' if adapter.accounts_provider is None else 'accounts_off'
-        try:
-            answer = accounts.submit('watchlist.read', adapter.accounts_provider, dict(media_type=media_type, status=status, page=page))
-        except Exception:
-            return 'refused', 'accounts_off'
-        if not answer.get('ok'):
-            return 'refused', answer.get('code') or 'refused'
+        import cinema_accounts_contract as contract
         until = self.clock() + limit
-        while True:
+        try:
             # Accounts may be turned off (or this module may end) mid-read (2026-11-17 modularity audit): that is an honest
             # refusal from THIS module ("accounts_off"), never an exception that the core would report as Watchlists off.
-            try:
-                got = accounts.result(answer['request'])
-            except Exception:
-                return 'refused', 'accounts_off'
-            if not isinstance(got, dict):
-                return 'refused', 'refused'
-            if got.get('state') == 'done':
-                return 'ok', got['value']
-            if got.get('state') in ('refused', 'cancelled'):
-                return 'refused', got.get('code') or 'refused'
-            if cancelled() or self.clock() >= until:
-                try:
-                    accounts.cancel(answer['request'])
-                except Exception:
-                    pass   # already gone: nothing left to withdraw
-                return 'refused', 'cancelled' if cancelled() else 'timed_out'
-            self.sleep(0.05)
+            got = accounts.watchlist_read(dict(media_type=media_type, status=status, page=page), adapter.accounts_provider,
+                                          lambda: cancelled() or self.clock() >= until)
+        except Exception:
+            return 'refused', 'accounts_off'
+        if not isinstance(got, dict) or got.get('state') not in ('ok', 'none', 'refused', 'failed'):
+            return 'refused', 'refused'
+        if got['state'] == 'ok':
+            return 'ok', got.get('value')
+        if got['state'] == 'refused' and got.get('code') == 'cancelled':
+            return 'refused', 'cancelled' if cancelled() else 'timed_out'
+        return 'refused', contract.v1_code(got)

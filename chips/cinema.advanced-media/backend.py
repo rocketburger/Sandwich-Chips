@@ -526,7 +526,8 @@ def editions_unavailable(reason, revision=-1):
 
 class CadrameEditions(object):
     """EditionCandidates' client: publishers() / describe(name) / lookup(name, query), reading Cadrame's records through
-    Accounts & Services (cinema.accounts/1, provider "cadrame") on this module's own worker."""
+    Accounts & Services (cinema.accounts/2, provider "cadrame": one call per read, the envelope) on this module's own
+    worker."""
     PROVIDER = 'cadrame'
     REVISION = 1          # the records' meaning is this module's own; the provider has no configuration to change
     ASK_LIMIT = 15.0      # seconds for one record read through Accounts
@@ -538,8 +539,8 @@ class CadrameEditions(object):
     def _accounts(self):
         try:
             if hasattr(self.services, 'get_one'):
-                return self.services.get_one('cinema.accounts', 1)
-            return self.services.get('cinema.accounts', 1, 'cinema.accounts')
+                return self.services.get_one('cinema.accounts', 2)
+            return self.services.get('cinema.accounts', 2, 'cinema.accounts')
         except Exception:
             return None
 
@@ -551,9 +552,10 @@ class CadrameEditions(object):
             status = accounts.status()
         except Exception:
             return None
+        status = status.get('value') if isinstance(status, dict) and status.get('state') == 'ok' else None
         for entry in status.get('providers', []) if isinstance(status, dict) else []:
             if (isinstance(entry, dict) and entry.get('provider') == self.PROVIDER and entry.get('state') == 'ok'
-                    and {'records.find', 'records.read'} <= set(entry.get('operations') or [])):
+                    and {'records_find', 'records_read'} <= set(entry.get('operations') or [])):
                 return accounts
         return None
 
@@ -563,27 +565,17 @@ class CadrameEditions(object):
     def describe(self, name):
         return dict(label=CADRAME_LABEL, revision=self.REVISION, state='ready', reason=None) if self._available() is not None else None
 
-    # One read through Accounts: the value, or None for "no such record"; raises for anything else.
+    # One read through Accounts: the value, or None for "no such record"; raises for anything else. `operation` is named
+    # as major 1 named it (records.find); the call is its major 2 operation, ended after ASK_LIMIT.
     def _ask(self, accounts, operation, args):
-        answer = accounts.submit(operation, self.PROVIDER, args)
-        if not answer.get('ok'):
-            raise _CadrameRefused('provider_failed')
         until = self.clock() + self.ASK_LIMIT
-        while True:
-            got = accounts.result(answer['request'])
-            if got.get('state') == 'done':
-                return got.get('value')
-            if got.get('state') in ('refused', 'cancelled'):
-                if got.get('detail') == 'not_found':
-                    return None
-                raise _CadrameRefused('provider_failed')
-            if self.clock() >= until:
-                try:
-                    accounts.cancel(answer['request'])
-                except Exception:
-                    pass
-                raise _CadrameRefused('provider_failed')
-            self.sleep(0.05)
+        got = getattr(accounts, operation.replace('.', '_'))(args, self.PROVIDER, lambda: self.clock() >= until)
+        state = got.get('state') if isinstance(got, dict) else None
+        if state == 'ok':
+            return got.get('value')
+        if state == 'none' and got.get('code') == 'not_found':
+            return None
+        raise _CadrameRefused('provider_failed')
 
     def lookup(self, name, asked):
         if asked is None:
