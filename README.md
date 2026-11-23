@@ -32,7 +32,7 @@ them from here, and the running app knows only installed packages.
 | `cinema.trailers.kinocheck` | trailers (KinoCheck) | 1.0.1 |
 | `cinema.advanced-playlist` | page extension: Next Up, continuation, playlists | 0.11.0 |
 | `cinema.controller` | page extension: controller layouts and pointer (core keeps the controller host) | 0.4.2 |
-| `cinema.accounts` | extension: Accounts & Services (Real-Debrid, Premiumize, AniList); sealed secrets, read-only list reads | 0.12.2 |
+| `cinema.accounts` | extension: Accounts & Services (Real-Debrid, Premiumize, AniList); sealed secrets, read-only list reads | 0.13.0 |
 | `cinema.watchlists` | extension: lists, tracking policy (read-only), follows, Next up, the Lists page | 0.8.0 |
 | `cinema.advanced-media` | extension: curated manifests, library information, trailers, chapter imports, source editions, Cadrame editions | 0.13.0 |
 | `cinema.skin.cinema` | skin (pilot) | 1.1.0 |

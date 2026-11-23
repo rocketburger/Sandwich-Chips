@@ -14,6 +14,11 @@ answer is dropped, but Python cannot stop a running call. So every describe() an
 slot of contract.RUNNING (shared across this module's instances) until it returns; when all are taken the answer is
 "busy" and no thread is started. Arguments and results are detached copies at the boundary (contract.arguments,
 contract.result, contract.copy): nobody can change what was validated, kept, or read by another consumer.
+
+cinema.accounts/2 (0.13.0, chip standards step 6a, 2026-11-23; contracts/cinema.accounts/2.json): the same operations as
+one call each, op(args, provider, cancelled=None) -> the cinema.answer/1 envelope, within the operation's budget (the
+contract's). It runs on the same worker, limits, validation and cancellation as major 1; the consumer waits for the
+answer instead of polling. Both majors are served while any shipped consumer uses major 1.
 """
 import secrets
 import threading
@@ -28,8 +33,8 @@ REQUEST_LIMIT = 5.0      # seconds a provider has for one request (operations no
 # but valid Lists page or film-editions read came back "timed_out" under the 5 s default. Each limit is its provider's own
 # request time plus 2 s (tests/test_cache_check.py checks every shipped provider), and stays under what its consumers wait
 # (Watchlists 15 s, Advanced Media 15 s a record read).
-REQUEST_LIMITS = {'account.status': 12.0, 'debrid.availability': 15.0, 'debrid.resolve': 30.0,
-                  'watchlist.read': 12.0, 'records.find': 10.0, 'records.read': 10.0}
+# 2026-11-23 (chip standards step 6a, S4): the limits are the contract's budgets (contracts/cinema.accounts/2.json).
+REQUEST_LIMITS = {name: contract.budget(name) for name in contract.OPERATIONS}
 # The provider's own fixed refusal codes passed on as a safe `detail` (never a message, URL or response text).
 DETAILS = ('authentication_failed', 'permission_denied', 'rate_limited', 'network', 'service_error', 'bad_response', 'too_large',
            'not_connected', 'needs_attention', 'not_found', 'changed', 'redirect')
@@ -147,39 +152,63 @@ class Accounts(object):
 
     # Delegation -------------------------------------------------------------------------------------------------
     def submit(self, operation, provider, args):
+        refused, started = self._start(operation, provider, args)
+        return refused if refused is not None else dict(ok=True, request=started[0])
+
+    def call(self, operation, provider, args, cancelled=None):
+        """Major 2: one operation, answered as the envelope once it has finished (or was cancelled, timed out or stopped:
+        the same _finish as major 1). `cancelled`: a callable or threading.Event; once true, the request is cancelled."""
+        refused, started = self._start(operation, provider, args)
+        if refused is not None:
+            return contract.answer(refused['code'])
+        ident, request = started
+        stop = cancelled.is_set if hasattr(cancelled, 'is_set') else cancelled if callable(cancelled) else (lambda: False)
+        while not request['done'].wait(0.05):
+            if stop():
+                self._finish(ident, request, refused='cancelled')
+        with self.lock:
+            self.requests.pop(ident, None)                     # read once, by this caller: nothing kept for result()
+            if ident in self.order:
+                self.order.remove(ident)
+        if request['state'] == 'done':
+            return contract.answer(None, value=request['value'])
+        return contract.answer(request['code'], request.get('detail'))
+
+    def _start(self, operation, provider, args):
+        """(refusal, None) or (None, (request id, request)): a request accepted and its worker started."""
         if not isinstance(operation, str) or operation not in contract.OPERATIONS:
-            return contract.refusal('unknown_operation')
+            return contract.refusal('unknown_operation'), None
         args = contract.arguments(operation, args)  # a detached copy: the caller's object is never kept
         if args is None:
-            return contract.refusal('invalid_arguments')
+            return contract.refusal('invalid_arguments'), None
         providers = dict(self._providers())
         if not providers:
-            return contract.refusal('no_provider')
+            return contract.refusal('no_provider'), None
         service = providers.get(provider) if isinstance(provider, str) else None
         if service is None:
-            return contract.refusal('provider_unavailable')
+            return contract.refusal('provider_unavailable'), None
         outcome, value = _call(self.ctx.id, service.describe, DESCRIBE_LIMIT)
         if outcome == 'busy':
-            return contract.refusal('busy')
+            return contract.refusal('busy'), None
         facts = contract.described(value) if outcome == 'ok' else None
         if facts is None or operation not in facts['operations']:
-            return contract.refusal('not_supported')
+            return contract.refusal('not_supported'), None
         if not contract.scoped_arguments(operation, args, facts):   # e.g. a list kind this provider never declared (R3)
-            return contract.refusal('invalid_arguments')
+            return contract.refusal('invalid_arguments'), None
         with self.lock:
             if self.stopped:
-                return contract.refusal('module_stopped')
+                return contract.refusal('module_stopped'), None
             if sum(1 for r in self.requests.values() if r['state'] == 'pending') >= MAX_PENDING:
-                return contract.refusal('busy')
+                return contract.refusal('busy'), None
             # The worker's slot is charged now and freed only when perform() itself returns (see _run), whatever
             # happened to the request meanwhile: a full budget is refused here, before any worker is started.
             if not contract.RUNNING.acquire(self.ctx.id):
-                return contract.refusal('busy')
+                return contract.refusal('busy'), None
             ident = 'r-' + secrets.token_hex(8)
             # Bound to whoever submitted it (D4, 2026-11-17): the consumer's lease as Cinema's service handle states it
             # while this call runs; only that consumer can read or cancel it.
             request = dict(state='pending', operation=operation, args=args, cancelled=threading.Event(), caller=_caller(),
-                           scope=facts.get('watchlist'))   # its answer is held to THIS provider's declaration (R3)
+                           scope=facts.get('watchlist'), done=threading.Event())   # held to THIS provider's declaration (R3)
             timer = threading.Timer(REQUEST_LIMITS.get(operation, REQUEST_LIMIT), self._finish, args=(ident, request), kwargs=dict(refused='timed_out'))
             timer.daemon = True
             request['timer'] = timer  # attached before any work can finish, so finishing always cancels it
@@ -189,9 +218,9 @@ class Accounts(object):
         except Exception:  # the module is stopping: nothing runs
             contract.RUNNING.release(self.ctx.id)
             self._finish(ident, request, refused='module_stopped')
-            return contract.refusal('module_stopped')
+            return contract.refusal('module_stopped'), None
         timer.start()  # a timer cancelled before it starts never fires
-        return dict(ok=True, request=ident)
+        return None, (ident, request)
 
     def _run(self, ident, request, service):
         owner = self.ctx.id
@@ -228,6 +257,8 @@ class Accounts(object):
                 self.requests.pop(self.order.pop(0), None)
         if timer is not None:
             timer.cancel()
+        if request.get('done') is not None:
+            request['done'].set()          # a major 2 caller waiting for it (call) wakes now
         return True
 
     def result(self, ident):
@@ -260,6 +291,37 @@ class Accounts(object):
             waiting = [(i, r) for i, r in self.requests.items() if r['state'] == 'pending']
         for ident, request in waiting:
             self._finish(ident, request, refused='module_stopped')
+
+
+class AccountsV2(object):
+    """The cinema.accounts/2 implementation (chip standards step 6a): each operation of contracts/cinema.accounts/2.json
+    as one call, answered with the envelope. It works through the module's major 1 implementation (one worker, one set
+    of limits, one validation); nothing of it is reachable through a consumer's handle but these operations."""
+    CONTRACT_OPERATIONS = ('status', 'addon_grant') + tuple(sorted(contract.V2))
+
+    def __init__(self, accounts):
+        self._accounts = accounts
+
+    def status(self, args=None):
+        return contract.status2(self._accounts.status())
+
+    def addon_grant(self, args):
+        args = args if isinstance(args, dict) else {}
+        operation = args.get('operation')
+        grant = self._accounts.addon_grant(args.get('addon'), args.get('version'),
+                                           contract.V2.get(operation, operation) if operation is not None else None)
+        return contract.grant2(grant)
+
+
+def _operation(name):
+    def op(self, args, provider, cancelled=None):
+        return self._accounts.call(contract.V2[name], provider, args, cancelled)
+    op.__name__ = name
+    return op
+
+
+for _name in contract.V2:
+    setattr(AccountsV2, _name, _operation(_name))
 
 
 _instance = None
@@ -378,6 +440,7 @@ def start(ctx):
         _watch.clear()  # an earlier instance's requests are not this one's
     _instance = Accounts(ctx)
     ctx.services.provide(contract.CONTRACT, contract.MAJOR, contract.NAME, _instance)
+    ctx.services.provide(contract.CONTRACT, contract.MAJOR2, contract.NAME, AccountsV2(_instance))   # step 6a: both majors
     ctx.reads.provide('status', lambda args: _instance.status())
     # Real-Debrid (realdebrid.py): account.status only. Sign-in is refused until Cinema's client identity is decided.
     realdebrid = _sibling('realdebrid')
