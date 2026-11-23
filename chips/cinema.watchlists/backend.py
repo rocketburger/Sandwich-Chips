@@ -1,7 +1,9 @@
 """Watchlists (cinema.watchlists 0.3.0; 0.2.0 added continuity() for Home's rows, 0.3.0 following() to list and manage follows): list browsing, suggestions and tracking POLICY, as an optional module of its own.
 
-It provides cinema.watchlists major 1 (service.Watchlists). Accounts & Services keeps every connection and secret (this
-module reads through cinema.accounts/1 only); video providers stay watchlist-neutral (they state media references,
+It provides cinema.watchlists major 1 (service.Watchlists) and, from 0.10.0 (chip standards step 6b), major 2: the same
+operations as one call each, answered with the envelope (the core's cinema_watchlists_contract.Over1 over this module's
+own implementation). Accounts & Services keeps every connection and secret (this module reads through cinema.accounts
+only); video providers stay watchlist-neutral (they state media references,
 this module never asks them to choose a service). Read-only: no write capability exists, so every tracking intent is
 held and shown, never sent. Independently enableable: without Accounts every service reads "accounts_off"; without
 Cinema's selected-media service, suggest() needs its media passed in; Advanced Media is not needed.
@@ -91,6 +93,12 @@ def start(ctx):
     global _service
     _service, parts = build(ctx.services, ctx.storage.get, ctx.storage.set)
     ctx.services.provide(CONTRACT, MAJOR, NAME, _service)
+    try:
+        import cinema_watchlists_contract as contract
+    except ImportError:          # a Cinema without it: major 1 only
+        contract = None
+    if contract is not None and hasattr(contract, 'Over1'):
+        ctx.services.provide(CONTRACT, contract.MAJOR2, NAME, contract.Over1(_service))   # major 2, beside 1
     ctx.playback.subscribe(_service.on_playback)
     if getattr(ctx, 'has', lambda capability: False)('signals'):   # an older Cinema, or a host without signals
         ctx.playback.subscribe(Announcer(ctx, _service, parts['context'].clean).on_playback)
