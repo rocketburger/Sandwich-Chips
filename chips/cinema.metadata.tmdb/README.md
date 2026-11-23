@@ -22,7 +22,8 @@ on**, and set:
   The value is stored in Cinema's profile (`metadata-settings.json`) and is never shown
   again or sent to the page.
 - **Language** (optional, default `en-US`).
-- **Rating country** (optional, default `US`): which country's certification to show.
+- **Your country** (optional, default `US`): which country's certification to show, and (1.7)
+  which of several same-named editions of a format comes first in Search (the one from your country).
 
 ## How items are matched
 
@@ -36,6 +37,14 @@ Matching is by the ids the addon set, conservatively:
   episode), then a strict search on the show title. A bare `tmdb` id on an episode is
   ignored, because addons use it for the show or for the episode. The season and episode
   numbers are required and checked against TMDB's answer.
+
+## Editions (version 1.7)
+
+Many titles share a name: a format made in many countries, a remake, two films of one name. TMDB keeps each as its own
+title. With every title it already reads, the plugin also states what tells them apart, from TMDB's own fields: the
+countries it is from, its original title and language, its network, its number of seasons and the years it aired. A
+show also states its seasons as TMDB lists them, with a season's own name when it has one (a spin-off counted as a
+season, for example). No request is added for this.
 
 ## Title pages (version 1.1)
 

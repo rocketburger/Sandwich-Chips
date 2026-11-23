@@ -15,6 +15,10 @@ director, studio, country, a content rating for the configured country (certific
 not a review score), premiered. Never: scores or stream availability.
 Standing (1.6): standing(query, settings, fetch) answers Search's relevance order by exact id: TMDB's vote count,
 popularity and video flag as stated (never shown as a score), one request, cached a week.
+Editions (1.7): standing() and the title hub also state `edition` (origin countries, original language and title,
+network, seasons, years; `home` when it is from the configured region) and a show's hub its `seasons` (TMDB's season
+list, with each season's own name when it has one, such as a spin-off folded in as a numbered season). From the record
+already read; no request is added.
 
 Trailers (1.2; 1.3 ranking): trailers(query, settings, fetch) answers Cinema's trailer lookups (cinema_trailers) by
 exact id only ({media_type: movie | tvshow, ids: {tmdb | imdb}, season?}; an IMDb id through /find): the YouTube
@@ -255,6 +259,60 @@ def _clean(record):
     return {k: v for k, v in record.items() if v not in (None, '', [], {})}
 
 
+# Edition facts (1.7.0, 2026-11-22): what tells apart works that share a name. A format made in many countries (one
+# reality format has some forty national versions, a dozen of them titled the same in English), a remake, a same-named
+# film of another year: TMDB keeps each as its own title and its search shows only a name and a year. These are TMDB's
+# own fields of the record already read (no request is added): the countries the work is from, its original language
+# and title, its network(s), its seasons and the years it ran. `home`: it is from the region set in this plugin's
+# settings (Cinema puts that edition first among same-named ones). Nothing is inferred from the name.
+LANGUAGE = re.compile(r'[a-z]{2}')
+ENDED = ('Ended', 'Canceled')
+
+
+def _countries(data):
+    codes = data.get('origin_country')
+    codes = [c for c in codes if isinstance(c, str) and COUNTRY.fullmatch(c)] if isinstance(codes, list) else []
+    if not codes:   # a film's record without origin_country: its production countries' codes
+        codes = [r.get('iso_3166_1') for r in data.get('production_countries') or [] if isinstance(r, dict)
+                 and isinstance(r.get('iso_3166_1'), str) and COUNTRY.fullmatch(r['iso_3166_1'])]
+    return list(dict.fromkeys(codes))[:4]
+
+
+def _season_names(data):
+    """TMDB's own season list: number, name (when it is not just "Season N" / "Series N" / "Specials"), episodes, year."""
+    out = []
+    for s in data.get('seasons') or []:
+        if not isinstance(s, dict) or type(s.get('season_number')) is not int or not 0 <= s['season_number'] <= 500:
+            continue
+        name = _text(s.get('name'), 80)
+        generic = not name or re.fullmatch(r'(season|series|staffel|saison|temporada|seizoen|kausi|säsong|sesong)\s*0*%d|specials?'
+                                            % s['season_number'], name.strip(), re.I)
+        row = dict(number=s['season_number'], name=None if generic else name, episodes=_int(s.get('episode_count')),
+                   year=_year(s.get('air_date')))
+        out.append(_clean(row))
+    return out[:60]
+
+
+def _edition(data, kind, region=None):
+    if not isinstance(data, dict):
+        return None
+    name = data.get('name' if kind == 'tvshow' else 'title')
+    original = _text(data.get('original_name' if kind == 'tvshow' else 'original_title'), 200)
+    language = data.get('original_language')
+    origin = _countries(data)
+    out = dict(origin=origin, language=language if isinstance(language, str) and LANGUAGE.fullmatch(language) else None,
+               original_title=original if original and _norm(original) != _norm(name) else None)
+    if kind == 'tvshow':
+        first, last = _year(data.get('first_air_date')), _year(data.get('last_air_date'))
+        status = data.get('status') if isinstance(data.get('status'), str) else None
+        out.update(network=_names(data.get('networks'), 2), seasons=_int(data.get('number_of_seasons')),
+                   years=[first, last if status in ENDED else None] if first else None)
+    if region and region in origin:
+        out['home'] = True
+    out = _clean(out)
+    return out or None
+
+
 # Movies ------------------------------------------------------------------------------
 def _movie_id(client, identity, ids):
     if _int(ids.get('tmdb')):
@@ -293,7 +351,7 @@ def movie(client, identity, ids, region):
         cast=_cast(credits.get('cast')), director=_directors(credits.get('crew')), crew=_crew(credits.get('crew')),
         studio=_names(data.get('production_companies')), country=_names(data.get('production_countries'), 2),
         rated=_certification(data, region), premiered=_date(data.get('release_date')), runtime=_minutes(data.get('runtime')),
-        **_hub(data, 'movie', 'title', 'release_date'))
+        edition=_edition(data, 'movie', region), **_hub(data, 'movie', 'title', 'release_date'))
     out['collection'] = _collection(client, data.get('belongs_to_collection'), _int(data.get('id')))
     return _clean(out)
 
@@ -354,6 +412,7 @@ def tvshow(client, identity, ids, region):
         studio=_names(data.get('production_companies')),
         country=_names(data.get('production_countries'), 2), rated=_rating(data, region),
         premiered=_date(data.get('first_air_date')), runtime=_minutes(data.get('episode_run_time')),
+        edition=_edition(data, 'tvshow', region), seasons=_season_names(data),
         **_hub(data, 'tvshow', 'name', 'first_air_date')))
 
 
@@ -683,11 +742,12 @@ IMDB_ID = re.compile(r'tt[0-9]{5,10}')
 
 
 def standing(query, settings, fetch):
-    """{votes, popularity?, video?, released?} for {media_type: movie | tvshow, ids: {tmdb | imdb}}: /movie/{id} or
+    """{votes, popularity?, video?, released?, edition?} for {media_type: movie | tvshow, ids: {tmdb | imdb}}: /movie/{id} or
     /tv/{id} by TMDB id, else /find by IMDb id (exactly one result of that kind). votes: how many ratings TMDB holds;
     popularity: TMDB's popularity figure; video (films): TMDB lists the release as a video (a compilation, a concert, a
-    music video); released: its first release or air date. A missing title answers no_record (kept a day)."""
-    client, _region = _client(settings, fetch)
+    music video); released: its first release or air date; edition: what tells it apart from same-named works (_edition).
+    A missing title answers no_record (kept a day)."""
+    client, region = _client(settings, fetch)
     kind = query.get('media_type') if isinstance(query, dict) else None
     if client is None or kind not in ('movie', 'tvshow'):
         return None
@@ -709,6 +769,9 @@ def standing(query, settings, fetch):
     released = _date(data.get('release_date' if kind == 'movie' else 'first_air_date'))
     if released:
         out['released'] = released
+    edition = _edition(data, kind, region)      # the same record: no request added
+    if edition:
+        out['edition'] = edition
     out['cache_seconds'] = 7 * 86400
     return out
 

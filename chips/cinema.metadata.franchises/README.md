@@ -12,25 +12,40 @@ Data from [Wikidata](https://www.wikidata.org/) (CC0). Cinema uses the Wikidata 
 No franchise, title, alias or member is written anywhere in this plugin. The same steps run for any search:
 
 1. **Seeds.** Wikidata's own entity search for your words gives up to five items. Only works count: an item that states
-   a publication date, an author or a director. A character, a place or a concept is never followed.
+   a publication date, a start time (a series), an author or a director, or that is an identified film or series. A
+   media franchise or series of works counts too. A character, a place or a concept is never followed.
 2. **Roots.** Each seed, plus what it states:
    - its media franchise (P8345);
    - the series it is part of (P179);
    - what it is based on (P144);
    - the works it follows or is followed by (P155, P156).
 3. **Series.** Film series, novel series, series of works and franchise items that relate to a root become roots too.
-4. **Members.** Films and series with a TMDB id (P4947 or P4983) that state based on, part of the series, or media
-   franchise with any root. The TMDB plugin opens them.
+4. **Members.** Films and series with a TMDB id (P4947 or P4983) that state based on, part of the series, media
+   franchise, or part of (P361: a spin-off) with any root, and any root that is itself an identified film or series (the
+   original format the others are based on). Seasons and episodes are never members. The TMDB plugin opens them.
 
-The card is named as the data names it: the media franchise, else the source work, else the seed. Each member is
-labelled with its film series, or else what it is based on, and with its form (animated, television film, miniseries).
+**Seeds that belong together.** Seeds whose roots meet, or whose identified titles meet, are one card. A seed that shares
+nothing with the others is its own card: your words may also name an unrelated work, and its adaptations are another
+franchise.
+
+The card is named as the data names it: a seed that is a franchise, else the media franchise, else the source work, else
+the seed. Each member is labelled with its film series, or else what it is based on, with its form (animated, television
+film, miniseries), and with its **country of origin** (P495) and **original title** (P1476). A format made in many
+countries has many editions with one name; the country is what tells them apart.
+
+## Other editions of one title (1.2.0)
+
+On a film's or show's card, Cinema asks for its other editions by its exact id (TMDB, else IMDb, else TheTVDB). The
+plugin finds the one item with that id, then every identified work of the same kind based on (P144) the same original,
+and the original itself. Each is listed with its year, country and original title, the original first. The card links
+to the whole franchise too. A title based on nothing, that nothing is based on, has no other editions.
 Members are sorted by release date, which is a sorting, not a viewing order.
 
 **Coverage is what Wikidata's editors linked.** The card says how many works Wikidata links in all, and how many open as
 titles here. A film or series that states no such relation, or relates only to a work your words did not reach, is
 missing. That is a gap in the data; it is fixed in Wikidata, never with a rule here.
 
-## Requests (1.1.0)
+## Requests (1.1.0; limits 1.2.0)
 
 - **Where.** HTTPS to `www.wikidata.org` only, through Cinema's bounded fetch.
 - **Identified.** The User-Agent is `Sandwich-Franchises/<version> (https://github.com/rocketburger)`. That is the
@@ -42,8 +57,8 @@ missing. That is a gap in the data; it is fixed in Wikidata, never with a rule h
   its services may still limit any client.
 - **Order.** A card you opened goes first, then a search, then a refresh. A search you replaced by another one stops
   waiting.
-- **Limits per call.** A search makes at most 6 requests. Opening a franchise makes at most 16: at most 40 titles, their
-  facts read five at a time.
+- **Limits per call.** A search makes at most 8 requests. Opening a franchise makes at most 18, a title's other editions
+  at most 14: at most 40 titles each, their facts read five at a time.
 - **Throttling.** After an HTTP 429 or 503, or Wikidata's JSON `maxlag` or `ratelimited`, nothing is asked until the
   cooldown ends. This holds for every caller and across a restart.
   - A stated Retry-After, in seconds or as a date, is kept in full.
@@ -56,8 +71,9 @@ missing. That is a gap in the data; it is fixed in Wikidata, never with a rule h
 The data is in Cinema's own folder for this plugin (`metadata-data/cinema.metadata.franchises/data`, at most 8 MiB).
 
 **What is kept:**
-- of each item read, only the facts used here: label, the relations above, dates, TMDB ids, Wikidata's revision, and
-  when it was read;
+- of each item read, only the facts used here: label, the relations above, dates, TMDB, IMDb and TheTVDB ids, country
+  of origin, original title, Wikidata's revision, and when it was read (1.2.0 keeps more of each item, so facts kept by
+  an older version are read again);
 - the answers to its searches;
 - its last good answers.
 

@@ -1383,7 +1383,8 @@ export function presentTitle(title) {
     if (e.note && cards.length) sections.push({kind: 'note', text: e.note});    // why the rows show numbers only
   }
   for (const s of umbrella?.sections || []) if (s.id !== 'seasons') sections.push(shelf(s));
-  for (const ref of ['siblings', 'trailer', 'cast', 'known-for', 'collection', 'more-like-this']) if (has(ref)) sections.push(block(ref));
+  // versions (2026-11-22): the title's other editions (one format's national versions, a remake and its original).
+  for (const ref of ['siblings', 'trailer', 'cast', 'known-for', 'collection', 'versions', 'more-like-this']) if (has(ref)) sections.push(block(ref));
   // Other titles of the same series (specials, films, other versions), apart, as "More like this" cards are drawn.
   if (title.related.length) sections.push({kind: 'shelf', heading: 'Related', shape: 'poster',
     cards: title.related.map(r => ({ref: r.ref, title: r.label, note: [r.relation, r.note].filter(Boolean).join(' · ')}))});
@@ -1395,7 +1396,14 @@ export function presentTitle(title) {
   add('Studio', title.studio.join(', '));
   add('Rated', rated);
   add('Released', templateDate(title.premiered));
+  // Where it is from, and what tells it apart from same-named works (2026-11-22): its original title and language, its
+  // network and the years it aired. Each row only when stated.
   add('Country', title.country.join(', '));
+  add('Produced in', (title.produced_in || []).join(', '));
+  add('Original title', title.original_title && title.original_title !== title.title ? title.original_title : '');
+  add('Original language', title.original_language);
+  add((title.network || []).length > 1 ? 'Networks' : 'Network', (title.network || []).join(', '));
+  add('Aired', [title.aired, Number.isInteger(title.seasons_count) ? `${title.seasons_count} season${title.seasons_count === 1 ? '' : 's'}` : ''].filter(Boolean).join(' · '));
   add('Also known as', title.aliases.filter(a => a !== title.title).slice(0, 4).join(', '));
   add('Status', title.status || title.status_stated);
   add('Episodes', title.episode_count != null ? (title.aired_count != null ? `${title.aired_count} of ${title.episode_count} aired` : String(title.episode_count)) : '');
@@ -1459,14 +1467,37 @@ export function presentGroup(title) {
     if (g.kind === 'franchise' && ['movie', 'tvshow'].includes(s.id)) {
       const kept = s.items.filter(e => !duplicate(e));
       shown += kept.length;
-      const note = e => [e.year ? String(e.year) : '', e.form || '', !e.series && e.basis ? `based on ${e.basis}` : ''].filter(Boolean).join(' · ');
-      const card = e => ({ref: e.ref, title: e.label, note: note(e)});
+      // Each card: its year, its country (2026-11-22: one format's editions share a name; the country is what tells them
+      // apart), its original title when it is not the name shown, its form, and how it is linked when its shelf does not
+      // already say so.
+      const note = (e, said) => [e.basis_of ? 'Original' : '', e.year ? String(e.year) : '', e.country || '',
+        e.original && e.original !== e.label ? e.original : '', e.form || '',
+        e.part_of && said !== 'part_of' ? `part of ${e.part_of}` : '', !e.series && e.basis && said !== 'basis' ? `based on ${e.basis}` : '']
+        .filter(Boolean).join(' · ');
+      const card = (e, said) => ({ref: e.ref, title: e.label, note: note(e, said)});
       if (s.id === 'movie') {
         const series = [...new Set(kept.filter(e => e.series).map(e => e.series))];
         for (const name of series) sections.push({kind: 'shelf', heading: name, shape: 'poster', cards: kept.filter(e => e.series === name).map(card)});
         const rest = kept.filter(e => !e.series);
         if (rest.length) sections.push({kind: 'shelf', heading: series.length ? 'Other films and adaptations' : 'Films', shape: 'poster', cards: rest.map(card)});
-      } else sections.push({kind: 'shelf', heading: 'Series', shape: 'poster', cards: kept.map(card)});
+      } else {
+        // Series (2026-11-22): the editions of one original (a format made in many countries) on their own shelf, the
+        // original first; spin-offs of them next; any other series after. A shelf only for two or more editions.
+        const byYear = list => [...list].sort((a, b) => (a.year || 9999) - (b.year || 9999));
+        const editions = [...new Set(kept.filter(e => e.basis && !e.part_of).map(e => e.basis))]
+          .filter(b => kept.filter(e => e.basis === b && !e.part_of).length >= 2);
+        const placed = new Set();
+        for (const b of editions) {
+          const members = [...kept.filter(e => e.basis_of === b), ...byYear(kept.filter(e => e.basis === b && !e.part_of))].filter(e => !placed.has(e));
+          members.forEach(e => placed.add(e));
+          sections.push({kind: 'shelf', heading: `Editions of ${b}`, shape: 'poster', cards: members.map(e => card(e, 'basis'))});
+        }
+        const spinoffs = byYear(kept.filter(e => !placed.has(e) && e.part_of));
+        spinoffs.forEach(e => placed.add(e));
+        if (spinoffs.length) sections.push({kind: 'shelf', heading: 'Spin-offs', shape: 'poster', cards: spinoffs.map(e => card(e, 'part_of'))});
+        const rest = kept.filter(e => !placed.has(e));
+        if (rest.length) sections.push({kind: 'shelf', heading: placed.size ? 'Other series' : 'Series', shape: 'poster', cards: rest.map(e => card(e))});
+      }
       continue;
     }
     const cards = s.items.filter(e => !duplicate(e)).map(e => ({ref: e.ref, title: e.label, note: e.facts}));
@@ -1481,7 +1512,7 @@ export function presentGroup(title) {
   if (g.kind === 'franchise' && g.roots?.length) rows.push({label: 'Linked through', value: g.roots.join(', ')});
   if (rows.length) sections.push({kind: 'information', heading: 'Information', rows});
   const basis = {
-    franchise: `Films and series ${source} links to this franchise's source works and film series: different adaptations and continuities, listed together, with no shared story order.`,
+    franchise: `Films and series ${source} links to this franchise's source works and series: different adaptations, editions and continuities, listed together, with no shared story order.`,
     collection: `A film collection as ${source} lists it.`,
     company: `Titles ${source} lists with a production credit for this company. A production credit is not ownership, distribution or a shared story.`,
     topic: `Titles ${source} tags with this keyword. Tags are incomplete and do not make a canon.`,

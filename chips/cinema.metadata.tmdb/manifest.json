@@ -2,9 +2,9 @@
   "id": "cinema.metadata.tmdb",
   "type": "metadata",
   "api": 1,
-  "version": "1.6.0",
+  "version": "1.7.0",
   "name": "TMDB",
-  "description": "Cast, crew, release details, artwork, episode titles and stills, and how well known a title is (to order search results) from The Movie Database. Cinema uses TMDB and the TMDB APIs but is not endorsed, certified, or otherwise approved by TMDB.",
+  "description": "Cast, crew, release details, artwork, episode titles and stills, how well known a title is (to order search results) and what tells same-named editions apart from The Movie Database. Cinema uses TMDB and the TMDB APIs but is not endorsed, certified, or otherwise approved by TMDB.",
   "notice": "This product uses the TMDB API but is not endorsed or certified by TMDB. Data and images: themoviedb.org.",
   "module": "provider.py",
   "settings": [
@@ -20,7 +20,7 @@
     },
     {
       "id": "region",
-      "label": "Rating country (e.g. US)"
+      "label": "Your country (e.g. US): ratings, and which same-named edition comes first"
     }
   ],
   "chip": {
