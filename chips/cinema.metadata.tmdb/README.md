@@ -84,7 +84,7 @@ requests; each "More" is one.
 - At most four requests and 12 s per item.
 - Results are cached in memory for the session. Failures (offline, rate limit, rejected
   key) are retried after a minute.
-- After an HTTP 429 there are no requests until Retry-After (or 30 s).
+- After an HTTP 429 there are no requests until Retry-After: Cinema's host keeps that pause for every call (metadata api 2, 2.0.0).
 - Images are cached by Cinema's artwork cache.
 
 Only the error type is logged, never the key, URLs or responses.

@@ -1,5 +1,11 @@
 """TMDB metadata plugin for Cinema (optional; installed separately, see README.md).
 
+Metadata api 2 (2.0.0, 2026-11-23; chip standards step 5): each operation of contracts/cinema.metadata/1.json it
+implements is a function of that name called as op(query, host): details (a title's facts: api 1's lookup), resolve,
+trailers, episodes, groups, group and standing. The host gives its settings and its fetch, paces its requests (manifest
+"pace"), keeps a 429's Retry-After for every call and answers rate_limited meanwhile, and bounds each call by its
+budget; this plugin keeps only its own rules (four requests a lookup, at most 12 s of it).
+
 Resolves an item conservatively, by stable ids first:
   movie   ids.tmdb -> /movie/{id}; else ids.imdb -> /find (one movie result);
           else a search that must give exactly one exact-title match (and year, if known)
@@ -13,14 +19,14 @@ Resolves an item conservatively, by stable ids first:
 Anything ambiguous or unmatched returns None. Returned: overview, backdrop, cast,
 director, studio, country, a content rating for the configured country (certification,
 not a review score), premiered. Never: scores or stream availability.
-Standing (1.6): standing(query, settings, fetch) answers Search's relevance order by exact id: TMDB's vote count,
+Standing (1.6): standing(query, host) answers Search's relevance order by exact id: TMDB's vote count,
 popularity and video flag as stated (never shown as a score), one request, cached a week.
 Editions (1.7): standing() and the title hub also state `edition` (origin countries, original language and title,
 network, seasons, years; `home` when it is from the configured region) and a show's hub its `seasons` (TMDB's season
 list, with each season's own name when it has one, such as a spin-off folded in as a numbered season). From the record
 already read; no request is added.
 
-Trailers (1.2; 1.3 ranking): trailers(query, settings, fetch) answers Cinema's trailer lookups (cinema_trailers) by
+Trailers (1.2; 1.3 ranking): trailers(query, host) answers Cinema's trailer lookups (cinema_trailers) by
 exact id only ({media_type: movie | tvshow, ids: {tmdb | imdb}, season?}; an IMDb id through /find): the YouTube
 trailers and teasers TMDB lists, as {"trailers": [{transport: "youtube", video: <key>, title, language, categories}]}.
 With a season (an episode's), that season's own videos (/tv/{id}/season/{n}/videos) come first, the show's after.
@@ -32,18 +38,17 @@ The title hub (1.1): also title, year, poster, tagline, genres, runtime (minutes
 (directors, writers, creators), related (TMDB recommendations), collection (the other
 films of a movie's collection) and a `ref` on the title, on every cast and crew entry and
 on every related title: {"kind": "movie" | "tvshow" | "person", "tmdb": <id>}. Cinema
-keeps a ref behind an opaque token and later asks resolve(ref, settings, fetch) for that
+keeps a ref behind an opaque token and later asks resolve(ref, host) for that
 identity's own hub: a title (the same fields) or a person (name, biography, birthday,
 deathday, place, department, image, known_for).
 
-Requests: HTTPS through Cinema's `fetch` (bounded size and time), at most four per lookup,
-a 12 s budget per lookup, and after a 429 no requests for the given Retry-After (or 30 s).
+Requests: HTTPS through the host's fetch (bounded size and time, paced), at most four per lookup and 12 s of it (or
+the call's own deadline when sooner). A 429 is the host's: no requests for the stated Retry-After, for every call.
 The API Read Access Token is sent as a bearer header (never in a URL); a v3 API key is
 sent as the api_key parameter. Errors are raised without the key; Cinema logs only the
 exception type.
 """
 import re
-import threading
 import time
 import unicodedata
 
@@ -51,12 +56,6 @@ API = 'https://api.themoviedb.org/3'
 IMAGE = 'https://image.tmdb.org/t/p/'
 BUDGET = 12.0
 MAX_REQUESTS = 4
-_backoff_until = 0.0
-_backoff_lock = threading.Lock()
-
-
-class RateLimited(Exception):
-    pass
 
 
 class BudgetExceeded(Exception):
@@ -68,16 +67,12 @@ class ProviderError(Exception):
 
 
 class Client(object):
-    def __init__(self, key, fetch, language):
+    def __init__(self, key, fetch, language, deadline=None):
         self.key, self.fetch, self.language = key, fetch, language
-        self.deadline = time.monotonic() + BUDGET
+        self.deadline = min(time.monotonic() + BUDGET, deadline if isinstance(deadline, (int, float)) else float('inf'))
         self.requests = 0
 
     def get(self, path, **params):
-        global _backoff_until
-        with _backoff_lock:
-            if time.monotonic() < _backoff_until:
-                raise RateLimited()
         if time.monotonic() > self.deadline or self.requests >= MAX_REQUESTS:
             raise BudgetExceeded()
         self.requests += 1
@@ -96,15 +91,8 @@ class Client(object):
             code = getattr(exc, 'code', None)
             if code == 404:
                 return None
-            if code == 429:
-                retry = 30
-                try:
-                    retry = max(1, min(300, int((getattr(exc, 'headers', None) or {}).get('Retry-After', 30))))
-                except (TypeError, ValueError):
-                    pass
-                with _backoff_lock:
-                    _backoff_until = time.monotonic() + retry
-                raise RateLimited()
+            if isinstance(code, str):
+                raise            # the host's own (rate_limited, timed_out, withdrawn): already an answer
             if code:
                 raise ProviderError('TMDB answered %s' % code)  # Status only, never the URL.
             raise
@@ -470,7 +458,8 @@ def person(client, ident):
         image=_image(data.get('profile_path'), 'h632'), known_for=_titles(known)))
 
 
-def _client(settings, fetch):
+def _client(host):
+    settings = host.settings
     key = (settings.get('api_key') or '').strip()
     if not key:
         return None, None
@@ -478,17 +467,17 @@ def _client(settings, fetch):
     language = language if re.fullmatch(r'[a-z]{2}(-[A-Z]{2})?', language) else 'en-US'
     region = (settings.get('region') or 'US').strip().upper()
     region = region if re.fullmatch(r'[A-Z]{2}', region) else 'US'
-    return Client(key, fetch, language), region
+    return Client(key, host.fetch, language, getattr(host, 'deadline', None)), region
 
 
-def resolve(ref, settings, fetch):
+def resolve(ref, host):
     """The hub of one TMDB identity a lookup returned (a ref): a title or a person, or None."""
     if not isinstance(ref, dict):
         return None
     kind, ident = ref.get('kind'), ref.get('tmdb')
     if kind not in ('movie', 'tvshow', 'person') or type(ident) is not int or ident <= 0:
         return None
-    client, region = _client(settings, fetch)
+    client, region = _client(host)
     if client is None:
         return None
     if kind == 'person':
@@ -501,7 +490,7 @@ SEASON_ID = re.compile(r'([1-9][0-9]{0,9}):s([0-9]{1,4})')
 PLACEHOLDER = re.compile(r'(?:episode|ep\.?)\s*\d+', re.I)
 
 
-def episodes(query, settings, fetch):
+def episodes(query, host):
     """One season's episodes by its exact TMDB id (1.5.0, 2026-11-21; Cinema's episode details): query {"media_type":
     "season", "ids": {"tmdb.tv.season": "<show>:s<n>"}} as an identity plugin stated it. One request. Each episode's own
     title (TMDB's "Episode 8" placeholder is no title), overview, air date and still. Kept six hours while any listed
@@ -511,13 +500,13 @@ def episodes(query, settings, fetch):
     m = SEASON_ID.fullmatch(str((query.get('ids') or {}).get('tmdb.tv.season') or ''))
     if not m:
         return None
-    client, _ = _client(settings, fetch)
+    client, _ = _client(host)
     if client is None:
         return None
     show, season = int(m.group(1)), int(m.group(2))
     data = client.get('/tv/%d/season/%d' % (show, season))
     if not isinstance(data, dict) or data.get('season_number') != season or not isinstance(data.get('episodes'), list):
-        return {'no_record': True, 'cache_seconds': 21600}
+        return host.none('no_record', cache_seconds=21600)
     today = time.strftime('%Y-%m-%d', time.gmtime())
     out, settled = [], True
     for e in data['episodes'][:500]:
@@ -529,8 +518,8 @@ def episodes(query, settings, fetch):
         settled = settled and bool(title and still and aired and aired <= today)
         out.append(_clean(dict(number=e['episode_number'], title=title, overview=_text(e.get('overview'), 2000), aired=aired, still=still)))
     if not out:
-        return {'no_record': True, 'cache_seconds': 21600}
-    return dict(episodes=out, cache_seconds=7 * 86400 if settled else 21600)
+        return host.none('no_record', cache_seconds=21600)
+    return host.ok(dict(episodes=out), cache_seconds=7 * 86400 if settled else 21600)
 
 
 VIDEO_KEY = re.compile(r'[A-Za-z0-9_-]{11}')
@@ -558,11 +547,11 @@ def _video_score(video, season=None):
     return score
 
 
-def trailers(query, settings, fetch):
+def trailers(query, host):
     """Title-level YouTube trailers TMDB lists for one exact id, best first; None when there are none."""
     if not isinstance(query, dict) or query.get('media_type') not in ('movie', 'tvshow'):
         return None
-    client, _ = _client(settings, fetch)
+    client, _ = _client(host)
     if client is None:
         return None
     kind, ids = query['media_type'], query.get('ids') or {}
@@ -642,28 +631,26 @@ def _relevant(name, words):
     return all(any(w.startswith(q) for w in have) for q in words)
 
 
-def groups(query, settings, fetch):
+def groups(query, host):
     text = query.get('text') if isinstance(query, dict) else None
     if not isinstance(text, str) or not 1 <= len(text.strip()) <= 100:
         return None
     words = _norm(text).split()
-    client, _ = _client(settings, fetch)
+    client, _ = _client(host)
     if client is None:
         return None
     out, failed = [], 0
     for kind, path in (('collection', '/search/collection'), ('company', '/search/company'), ('topic', '/search/keyword')):
         try:
             data = client.get(path, query=text.strip(), page=1) or {}
-        except RateLimited:
-            raise
-        except (BudgetExceeded, ProviderError, OSError, ValueError):
+        except (BudgetExceeded, host.BudgetExceeded, ProviderError, OSError, ValueError):
             failed += 1
             continue
         found = [c for c in (_candidate(kind, r) for r in (data.get('results') or [])) if c and _relevant(c['title'], words)][:GROUP_CANDIDATES]
         out.extend(found)
     if failed == 3:
         raise ProviderError('TMDB group search failed')
-    return dict(groups=out, partial=failed > 0, cache_seconds=3600)
+    return host.ok(dict(groups=out, partial=failed > 0), cache_seconds=3600)
 
 
 def _members(rows, kind):
@@ -679,7 +666,7 @@ def _page_of(data, kind):
                 total=_int((data or {}).get('total_results')))
 
 
-def group(request, settings, fetch):
+def group(request, host):
     if not isinstance(request, dict) or not isinstance(request.get('ref'), dict):
         return None
     kind, ident = request['ref'].get('kind'), request['ref'].get('tmdb')
@@ -688,7 +675,7 @@ def group(request, settings, fetch):
     page = request.get('page') if type(request.get('page')) is int and 1 <= request['page'] <= MAX_PAGE else 1
     section = request.get('section') if request.get('section') in ('movie', 'tvshow') else None
     sort = request.get('sort') if request.get('sort') in ('popular', 'released') else ('released' if kind == 'collection' else 'popular')
-    client, _ = _client(settings, fetch)
+    client, _ = _client(host)
     if client is None:
         return None
     if kind == 'collection':
@@ -723,9 +710,7 @@ def group(request, settings, fetch):
         try:
             data = client.get('/discover/%s' % ('movie' if media == 'movie' else 'tv'), **{flt: str(ident), 'page': page, 'sort_by': order[media],
                                                                                         'include_adult': 'false'})
-        except RateLimited:
-            raise
-        except (BudgetExceeded, ProviderError, OSError, ValueError):
+        except (BudgetExceeded, host.BudgetExceeded, ProviderError, OSError, ValueError):
             partial = True
             continue
         sections.append(_page_of(data, media))
@@ -741,13 +726,13 @@ def group(request, settings, fetch):
 IMDB_ID = re.compile(r'tt[0-9]{5,10}')
 
 
-def standing(query, settings, fetch):
+def standing(query, host):
     """{votes, popularity?, video?, released?, edition?} for {media_type: movie | tvshow, ids: {tmdb | imdb}}: /movie/{id} or
     /tv/{id} by TMDB id, else /find by IMDb id (exactly one result of that kind). votes: how many ratings TMDB holds;
     popularity: TMDB's popularity figure; video (films): TMDB lists the release as a video (a compilation, a concert, a
     music video); released: its first release or air date; edition: what tells it apart from same-named works (_edition).
     A missing title answers no_record (kept a day)."""
-    client, region = _client(settings, fetch)
+    client, region = _client(host)
     kind = query.get('media_type') if isinstance(query, dict) else None
     if client is None or kind not in ('movie', 'tvshow'):
         return None
@@ -759,7 +744,7 @@ def standing(query, settings, fetch):
         found = _find(client, ids['imdb'], 'imdb_id').get('movie_results' if kind == 'movie' else 'tv_results') or []
         data = found[0] if len(found) == 1 else None
     if not isinstance(data, dict) or not data:
-        return {'no_record': True, 'cache_seconds': 86400}
+        return host.none('no_record', cache_seconds=86400)
     votes, popularity = data.get('vote_count'), data.get('popularity')
     out = dict(votes=votes if type(votes) is int and votes >= 0 else 0)
     if isinstance(popularity, (int, float)) and not isinstance(popularity, bool) and popularity >= 0:
@@ -772,12 +757,12 @@ def standing(query, settings, fetch):
     edition = _edition(data, kind, region)      # the same record: no request added
     if edition:
         out['edition'] = edition
-    out['cache_seconds'] = 7 * 86400
-    return out
+    return host.ok(out, cache_seconds=7 * 86400)
 
 
-def lookup(identity, settings, fetch):
-    client, region = _client(settings, fetch)
+def details(identity, host):
+    """A title's facts (api 1's lookup): a movie, a show or an episode, by its ids as the module header says."""
+    client, region = _client(host)
     if client is None:
         return None
     ids = {str(k).lower(): str(v) for k, v in (identity.get('ids') or {}).items()}
