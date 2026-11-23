@@ -400,7 +400,43 @@ class Preview(object):
         return dict(answer, request=request, generation=generation, token=token)
 
 
+class NextEpisode(object):
+    """What other modules said comes after the episode playing (signal cinema.next-episode 1, 0.11.0). This module does
+    not know who says it: whoever emits the signal. The last one heard per playback request is kept (at most KEEP), and
+    the page part asks for the request it is showing ("next_episode"). Facts only: the page decides whether to offer it
+    (only when the provider stated no next entry of its own), and choosing it opens that episode's sources."""
+    SIGNAL, MAJOR, KEEP = 'cinema.next-episode', 1, 16
+
+    def __init__(self, ctx):
+        self.ctx, self.lock, self.heard = ctx, threading.Lock(), {}
+
+    def hear(self, event):
+        value = event.get('value') if isinstance(event, dict) else None
+        if not isinstance(value, dict) or not isinstance(value.get('request'), str):
+            return
+        with self.lock:
+            self.heard.pop(value['request'], None)
+            self.heard[value['request']] = dict(next=value['next'], basis=value.get('basis'), note=value.get('note'))
+            while len(self.heard) > self.KEEP:
+                self.heard.pop(next(iter(self.heard)))
+
+    def read(self, args):
+        request = args.get('request') if isinstance(args, dict) else None
+        if not isinstance(request, str):
+            return dict(state='invalid')
+        current = self.ctx.playback.current() or {}
+        if current.get('request') != request:
+            return dict(state='stale', request=request)
+        with self.lock:
+            found = self.heard.get(request)
+        return dict(found, state='ok', request=request) if found else dict(state='none', request=request)
+
+
 def start(ctx):
+    if getattr(ctx, 'has', lambda capability: False)('signals'):   # an older Cinema, or a host without signals
+        told = NextEpisode(ctx)
+        ctx.signals.listen(NextEpisode.SIGNAL, NextEpisode.MAJOR, told.hear)
+        ctx.reads.provide('next_episode', told.read)
     information = Information(ctx)
     ctx.services.watch(manifests.CONTRACT, information.forget)  # a publisher came or went: rebuild
     ctx.reads.provide('information', information.read)

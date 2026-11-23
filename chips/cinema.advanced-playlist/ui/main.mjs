@@ -1125,17 +1125,50 @@ export function nextUpReason({next, request, state, caps, yielding, queueActive,
   return 'ready';
 }
 export function nextUpMessage(next) {
-  return {message: `Up next: ${next.label}`, action: next.kind === 'installment' ? 'Next part' : next.special ? 'Next special' : 'Next episode'};
+  return {message: `Up next: ${next.label}${next.why ? ` (${next.why})` : ''}`, action: next.kind === 'installment' ? 'Next part' : next.special ? 'Next special' : 'Next episode'};
 }
+// What another module said comes next (0.11.0, signal cinema.next-episode 1, heard by this module's backend): used ONLY
+// when the provider's own sequence states no next entry. The provider's stated order always wins; the told episode is
+// never compared with it, merged into it or used to skip. Its target is the stated next episode itself, which the core's
+// continueTo opens as Home does (its sources; nothing plays by itself). Who said it is not known here, only why.
+const BASIS = {followed: 'a series you follow'};
+export function toldNext(answer, request) {
+  const n = answer?.state === 'ok' && answer.request === request ? answer.next : null;
+  if (!n || typeof n.provider !== 'string' || !Number.isInteger(n.episode) || n.episode < 1) return null;
+  if (typeof n.installment !== 'string' && !(n.ids && Object.keys(n.ids).length)) return null;
+  const part = typeof n.part === 'string' && n.part.trim() ? n.part.trim() : '';
+  return {ref: {next: {provider: n.provider, installment: typeof n.installment === 'string' ? n.installment : null, ids: n.ids || {},
+    episode: n.episode, label: typeof n.label === 'string' ? n.label : ''}},
+  kind: 'episode', special: false, source: 'told', why: BASIS[answer.basis] || '',
+  label: `Episode ${n.episode}${part ? ` · ${part}` : ''}`};
+}
+export const TOLD_ASK_S = 15;   // while unanswered, asked again at most this often during one playback
 function mountSequence(cinema, continuation) {
   let handle = null, shownFor = null, dismissedFor = null;
+  const told = {request: null, next: null, askedAt: -Infinity, asking: false, settled: false};
   const close = () => { const h = handle; handle = null; try { h?.close(); } catch { /* already gone */ } };
   continuation.yieldSequence = close;   // the armed queue's own prompt replaces this one
+  const ask = (request) => {
+    if (typeof cinema.backend?.read !== 'function') return;
+    if (told.request !== request) Object.assign(told, {request, next: null, askedAt: -Infinity, asking: false, settled: false});
+    const now = Date.now() / 1000;
+    if (told.settled || told.asking || now - told.askedAt < TOLD_ASK_S) return;
+    told.asking = true;told.askedAt = now;
+    cinema.backend.read('next_episode', {request}).then(reply => {
+      if (told.request !== request) return;
+      const answer = reply?.ok ? reply.value : null;   // {ok, value} or {ok: false, code}: a refused read is asked again later
+      told.asking = false;
+      const found = toldNext(answer, request);
+      if (found) { told.next = found;told.settled = true;check(cinema.player.state()); }
+      else if (answer?.state === 'stale' || answer?.state === 'invalid') told.settled = true;
+    }).catch(() => { if (told.request === request) told.asking = false; });
+  };
   const check = (state) => {
     const facts = cinema.player.sequence();
     if (!facts || !state || state.id !== facts.request) { close(); return; }
     if (handle || shownFor === facts.request || dismissedFor === facts.request) return;   // once per playback; "Not now" is final for it
-    const next = sequenceNext(facts);
+    let next = sequenceNext(facts);
+    if (next.none) { ask(facts.request); if (told.request === facts.request && told.next) next = told.next; }
     if (nextUpReason({next, request: facts.request, state, caps: cinema.player.capabilities(), yielding: cinema.player.yielding,
       queueActive: continuation.queueActive(), sourceUpNext: sourceUpNext(facts)}) !== 'ready') return;
     const {message, action} = nextUpMessage(next);

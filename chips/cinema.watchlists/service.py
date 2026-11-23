@@ -230,6 +230,33 @@ class Watchlists(object):
         nxt['part'] = nxt.pop('label', None)        # the installment's own name; `label` is the followed series
         return dict(nxt, **dict(base, label=follow.get('label') or work['label'], order=work['order'], notes=work['notes']))
 
+    # ---- what comes after the episode playing (0.8.0, signal cinema.next-episode 1) -----------------------------------
+    def announceable(self, ref):
+        """(key, follow) when the media playing is a numbered, non-special episode of a followed work whose follow names
+        its provider and locator; else None. Nothing is read."""
+        episode = (ref or {}).get('episode') or {}
+        if not ref or ref.get('kind') != 'episode' or not (ref.get('installment') or {}).get('ids') or type(episode.get('number')) is not int \
+                or episode.get('special'):
+            return None
+        key = context.work_key(ref)
+        follow = self.follows().get(key) if key else None
+        if not follow or not isinstance(follow.get('provider'), str) or not isinstance(follow.get('locator'), str):
+            return None
+        return key, follow
+
+    def next_signal(self, request, ref, follow, answer):
+        """The cinema.next-episode value for the episode playing in `request`, from its followed work as the provider's
+        detail answer states it, or None. The rule is account_next's with the playing episode as the progress: the next
+        aired episode of the same part, or episode 1 of the next part along an established, unbranched order. Never an
+        upcoming, uncertain or unread one, and this device's progress is not changed (the end of the episode records it)."""
+        entry = dict(title=follow.get('label'), progress=ref['episode']['number'], media=dict(ids=dict(ref['installment']['ids'])))
+        row = self.account_next(entry, answer if isinstance(answer, dict) else dict(status='error', code='not_read'))
+        if row.get('state') != 'next_aired' or not row.get('installment'):
+            return None
+        return dict(request=request, basis='followed',
+                    next=dict(provider=follow['provider'], installment=row['installment'], ids=dict(row.get('ids') or {}),
+                              episode=row['episode'], part=row.get('part'), label=follow.get('label')))
+
     # ---- the ACCOUNT's next episodes (0.4.1) -------------------------------------------------------------------------
     def account_next(self, entry, answer, service_label=None):
         """What comes next for one entry of the user's own in-progress list (current or rewatching), from the SERVICE's

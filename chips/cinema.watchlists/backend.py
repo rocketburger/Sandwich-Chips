@@ -48,11 +48,52 @@ def build(services, stored, store, folder=None, clock=None, sleep=None):
     return parts['service'].Watchlists(stored, store, reader, chooser), parts
 
 
+class Announcer(object):
+    """0.8.0: when an episode of a followed series starts, read that series from the video extension it was followed
+    with (cinema.media-provider, its detail) and announce what comes next (signal cinema.next-episode 1) to whoever
+    listens; this module never knows who. Once per playback request, in tracked work, one read bounded by READ_S; an
+    unanswered or unplaceable read announces nothing."""
+    SIGNAL, MAJOR, READ_S, SEEN = 'cinema.next-episode', 1, 12.0, 32
+
+    def __init__(self, ctx, service, clean):
+        import cinema_media_providers
+        self.ctx, self.service, self.clean = ctx, service, clean
+        self.providers = cinema_media_providers
+        self.client = cinema_media_providers.Client(ctx.services)
+        self.seen = []
+
+    def on_playback(self, event):
+        if not isinstance(event, dict) or event.get('type') not in ('started', 'av_started') or not isinstance(event.get('request'), str):
+            return
+        request = event['request']
+        if request in self.seen:
+            return
+        self.seen = (self.seen + [request])[-self.SEEN:]
+        ref = self.clean(event.get('media_ref'))
+        plan = self.service.announceable(ref)
+        if plan is not None:
+            self.ctx.spawn(self.announce, request, ref, plan[1])
+
+    def announce(self, request, ref, follow):
+        cancel = self.providers.Cancel()
+        try:
+            answer = self.client.detail(follow['provider'], follow['locator'], cancel=cancel, deadline=self.READ_S)
+        except Exception as exc:  # the provider went away, or this module is stopping
+            answer = dict(status='error', code=type(exc).__name__)
+        if self.ctx.stopping.is_set():
+            return
+        value = self.service.next_signal(request, ref, follow, answer)
+        if value is not None:
+            self.ctx.signals.emit(self.SIGNAL, self.MAJOR, value)
+
+
 def start(ctx):
     global _service
-    _service, _ = build(ctx.services, ctx.storage.get, ctx.storage.set)
+    _service, parts = build(ctx.services, ctx.storage.get, ctx.storage.set)
     ctx.services.provide(CONTRACT, MAJOR, NAME, _service)
     ctx.playback.subscribe(_service.on_playback)
+    if getattr(ctx, 'has', lambda capability: False)('signals'):   # an older Cinema, or a host without signals
+        ctx.playback.subscribe(Announcer(ctx, _service, parts['context'].clean).on_playback)
     ctx.log('Watchlists started (read-only; tracking intents are held, never sent)')
 
 
