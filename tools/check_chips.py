@@ -91,14 +91,37 @@ def check(ident, core=None):
     return problems
 
 
+# The contract kit (2026-11-23, chip standards decision O4: it runs from both repositories). Core owns the contracts
+# (contracts/<contract>/<major>.json) and the kit; this checkout's chips are what it reads. Each named test module is run
+# in core's own test layout, with SANDWICH_CHIPS_SOURCE pointing at this checkout.
+CONTRACT_KIT = ('test_contracts', 'test_metadata_contract')
+
+
+def contract_kit(core):
+    import subprocess
+    env = dict(os.environ, SANDWICH_CHIPS_SOURCE=HERE)
+    problems = []
+    for name in CONTRACT_KIT:
+        done = subprocess.run([sys.executable, '-B', '-m', 'unittest', 'discover', '-s', os.path.join(core, 'tests'), '-p', name + '.py'],
+                              cwd=core, env=env, capture_output=True, text=True)
+        if done.returncode != 0:
+            problems.append('%s failed:\n%s' % (name, (done.stdout + done.stderr)[-3000:]))
+    return problems
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('--chip', action='append')
     parser.add_argument('--core', help='a Sandwich core checkout: also validate each manifest in core\'s installer')
+    parser.add_argument('--contracts', action='store_true', help='with --core: also run core\'s contract kit against these chips')
     parser.add_argument('--json', action='store_true')
     options = parser.parse_args()
+    if options.contracts and not options.core:
+        parser.error('--contracts needs --core')
     ids = options.chip or sorted(n for n in os.listdir(CHIPS) if os.path.isdir(os.path.join(CHIPS, n)))
     results = {ident: check(ident, options.core) for ident in ids}
+    if options.contracts:
+        results['(contract kit)'] = contract_kit(options.core)
     if options.json:
         print(json.dumps(results, indent=1, sort_keys=True))
     else:

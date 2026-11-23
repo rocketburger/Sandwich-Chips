@@ -2,6 +2,10 @@
 
 Every chip in `chips/` must pass these checks before its version is listed in a catalogue.
 - **Static checks:** `tools/check_chips.py [--core <Sandwich core checkout>]` covers the manifest and artifact checks below, plus source-only content.
+- **Contract checks** (2026-11-23): `tools/check_chips.py --core <Sandwich core checkout> --contracts` also runs core's
+  contract kit against this checkout: the answer envelope and schema checks (`tests/test_contracts.py`), and every
+  metadata chip's answers, recorded while its own offline tests run, read against `contracts/cinema.metadata/1.json`
+  (`tests/test_metadata_contract.py`). A field the contract does not describe, or an answer it cannot read, fails.
 - **Behaviour checks:** install, update, remove and lifetime run in core's test suite (`tests/test_chips.py`, `tests/test_chips_routes.py`) and its local-catalogue validation (`research/provider-extraction-2026-11-18/lifecycle.py` in the Sandwich repository).
 
 **Manifest and artifact**
