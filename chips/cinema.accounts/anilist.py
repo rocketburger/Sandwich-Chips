@@ -41,7 +41,7 @@ import urllib.error
 import urllib.request
 
 API_URL = 'https://graphql.anilist.co'
-USER_AGENT = 'Cinema-Accounts/0.12.1'
+USER_AGENT = 'Cinema-Accounts/0.12.2'
 SECRET_NAME = 'anilist'
 TIMEOUT = 10.0
 MAX_RESPONSE = {'viewer': 4096, 'list': 131072}

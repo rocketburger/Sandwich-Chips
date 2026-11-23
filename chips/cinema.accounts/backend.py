@@ -24,7 +24,12 @@ DESCRIBE_LIMIT = 0.5     # seconds per provider for describe()
 REQUEST_LIMIT = 5.0      # seconds a provider has for one request (operations not named below)
 # 2026-11-17 (Codex AZ review: a 77-source cache check failed as a whole while one resolve worked): a request's limit
 # must cover its provider's own request timeout (Premiumize: 10 s), or a slow but valid answer is always "timed_out".
-REQUEST_LIMITS = {'account.status': 12.0, 'debrid.availability': 15.0, 'debrid.resolve': 30.0}
+# 2026-11-22: the same rule for the list and record reads. AniList's request timeout is 10 s and Cadrame's 8 s, so a slow
+# but valid Lists page or film-editions read came back "timed_out" under the 5 s default. Each limit is its provider's own
+# request time plus 2 s (tests/test_cache_check.py checks every shipped provider), and stays under what its consumers wait
+# (Watchlists 15 s, Advanced Media 15 s a record read).
+REQUEST_LIMITS = {'account.status': 12.0, 'debrid.availability': 15.0, 'debrid.resolve': 30.0,
+                  'watchlist.read': 12.0, 'records.find': 10.0, 'records.read': 10.0}
 # The provider's own fixed refusal codes passed on as a safe `detail` (never a message, URL or response text).
 DETAILS = ('authentication_failed', 'permission_denied', 'rate_limited', 'network', 'service_error', 'bad_response', 'too_large',
            'not_connected', 'needs_attention', 'not_found', 'changed', 'redirect')

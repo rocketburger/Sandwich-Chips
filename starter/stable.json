@@ -14,9 +14,9 @@
     {"id": "cinema.markers.theintrodb", "version": "0.1.1"},
     {"id": "cinema.editions.cadrame", "version": "0.2.0"},
     {"id": "cinema.trailers.kinocheck", "version": "1.0.1"},
-    {"id": "cinema.advanced-playlist", "version": "0.10.6"},
+    {"id": "cinema.advanced-playlist", "version": "0.10.7"},
     {"id": "cinema.controller", "version": "0.4.2"},
-    {"id": "cinema.accounts", "version": "0.12.1"},
+    {"id": "cinema.accounts", "version": "0.12.2"},
     {"id": "cinema.watchlists", "version": "0.7.2"},
     {"id": "cinema.anime", "version": "0.6.0"},
     {"id": "cinema.advanced-media", "version": "0.13.0"}
