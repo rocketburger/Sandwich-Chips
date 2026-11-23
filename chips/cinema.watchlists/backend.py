@@ -1,4 +1,5 @@
-"""Watchlists (cinema.watchlists 0.3.0; 0.2.0 added continuity() for Home's rows, 0.3.0 following() to list and manage follows): list browsing, suggestions and tracking POLICY, as an optional module of its own.
+"""Watchlists (cinema.watchlists): list browsing, suggestions, tracking POLICY, local follows and their next episodes,
+as an optional module of its own.
 
 It provides cinema.watchlists major 1 (service.Watchlists) and, from 0.10.0 (chip standards step 6b), major 2: the same
 operations as one call each, answered with the envelope (the core's cinema_watchlists_contract.Over1 over this module's

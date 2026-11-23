@@ -76,6 +76,8 @@ class Transport(object):
 
 class CadrameProvider(object):
     LABEL = 'Cadrame'
+    # What a consumer may call through its service handle (D4; chip standards step 7a): the contract's operations only.
+    CONTRACT_OPERATIONS = ('describe', 'perform')
 
     def __init__(self, transport=None, clock=time.monotonic):
         self.transport, self.clock = transport or Transport(), clock

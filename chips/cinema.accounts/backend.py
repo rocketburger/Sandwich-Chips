@@ -1,10 +1,11 @@
-"""Accounts & Services (cinema.accounts 0.1.0): FOUNDATION ONLY.
+"""Accounts & Services (cinema.accounts).
 
-Provides the platform-neutral cinema.accounts/1 contract (cinema_accounts_contract) in the existing service registry
-and delegates allowlisted requests to account providers registered as cinema.accounts.provider/1. It ships no provider,
-reads no account, add-on, setting or profile file, stores nothing, and reaches no network: with no provider registered
-it reports exactly that, and every request is refused ("no_provider"). Real providers, sign-in, secret storage,
-persistent connections, the hand-over to add-ons and history are REQUIRED and OPEN (research/ACCOUNTS-FOUNDATION-2026-11-14.md).
+Provides the platform-neutral cinema.accounts contract (cinema_accounts_contract; majors 1 and 2) in the service registry
+and delegates allowlisted requests to account providers registered as cinema.accounts.provider/1: its own Real-Debrid,
+Premiumize and AniList providers (realdebrid.py, premiumize.py, anilist.py) and any other module's (Cadrame). Their keys
+and tokens are sealed in Cinema's secret store; Settings connects them (settings_action). Add-ons reach a connection only
+through the add-on grants below (addon_grant), and nothing ever writes watch history. With no provider registered it
+reports exactly that, and every request is refused ("no_provider").
 
 Lifecycle (cinema_backends): on while the user has it on; turning it off removes its service (handles held by
 consumers stop working), cancels every waiting request, and any provider answer that arrives afterwards is dropped.

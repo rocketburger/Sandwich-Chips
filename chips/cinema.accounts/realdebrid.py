@@ -138,6 +138,8 @@ class _Flow(object):
 class RealDebridProvider(object):
     """One instance per module instance. Contract surface: describe(), perform(operation, args, cancelled).
     Backend-only sign-in seam (no page or HTTP route reaches it yet): begin_sign_in(), sign_in_state(), cancel_sign_in()."""
+    # What a consumer may call through its service handle (D4; chip standards step 7a): the contract's operations only.
+    CONTRACT_OPERATIONS = ('describe', 'perform')
 
     LABEL = 'Real-Debrid'
 

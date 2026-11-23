@@ -7,10 +7,11 @@ This module holds the controller policy for Cinema. Cinema's core holds the mech
 - `engine/ControllerInput.cpp`: native SDL3 input, in the composition DLL.
 
 ## Files
-- `manifest.json`: capabilities `input.controller`, `storage` and `page.views`. Cinema's module validation accepts it.
+- `manifest.json`: capabilities `input.controller`, `storage`, `page.views` and `ui.surfaces`. Cinema's module validation
+  accepts it. Since 0.4.0 the view is a semantic surface (`ui.surfaces`); `page.views` is still declared but not used.
 - `ui/main.mjs`: the module.
   - **The view (0.3.0 layout)**: a summary, then one screen per area. Since 0.3.1 it opens from **Settings ›
-    Extensions › Cinema extensions › Controller › Open Controller** (`page.view` placement `settings`), not from Cinema's navigation;
+    Extensions › Cinema extensions › Controller › Open Controller** (`surfaces.view` placement `settings`; since 0.4.0 the active skin draws it), not from Cinema's navigation;
     closing it returns focus to that row. A Cinema without placement still shows it in the navigation, as before.
     - **Summary:** the first reported device and the input state (only what the host reports, each device marked
       unverified; honest text when there is no device, the input is not available, waiting or could not start), then
@@ -22,7 +23,7 @@ This module holds the controller policy for Cinema. Cinema's core holds the mech
     - **Advanced:** Steam Controllers (left to Windows/Steam, or read directly by Cinema, which needs no Steam), the
       Steam question, the status line, the device list and the hardware note.
     - **Back** (Esc, Backspace, the controller's Back, or the screen's own Back) returns from a screen to the summary,
-      with focus on the entry it came from; on the summary it closes the view. This uses the page's `page.view` `onBack`.
+      with focus on the entry it came from; on the summary it closes the view. This uses the view's `onBack`.
     - **Focus and selection:** focus is the page's filled control; the selected value has a ring and a check mark.
   - **When Steam is running.** If you chose "read directly", Advanced asks you explicitly before reading the controller anyway (`raw-despite-mapper`).
   - **Storage (0.2.0).** The button preset, both pads, the gyro activation, its button and its sensitivity are declared
@@ -39,7 +40,7 @@ This module holds the controller policy for Cinema. Cinema's core holds the mech
     value saved in Settings meanwhile is kept; a Settings change made while the module is starting is read once it is
     ready.
 - `ui/pads.mjs`: pure maths for the trackpads and the gyro (C1).
-- `ui/controller.css`: the view's layout, from skin tokens and this module's own `--m-controller-*` tokens only.
+- No stylesheet of its own (`styles` is empty): since 0.4.0 the active skin draws the view.
 
 ## Guarantees
 - **Input is read only while it is needed.** Cinema's host reads controllers only while this module is on, the page asks, and Cinema's window has the foreground.

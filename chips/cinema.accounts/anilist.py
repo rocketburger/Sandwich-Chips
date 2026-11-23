@@ -348,6 +348,8 @@ class AniListProvider(object):
     """One instance per module instance. Contract surface: describe(), perform(operation, args, cancelled).
     Settings seams (cinema.accounts.connect/1 through backend.settings_action): begin_connect, connect_state,
     cancel_connect, disconnect, begin_check, checking, connection_state."""
+    # What a consumer may call through its service handle (D4; chip standards step 7a): the contract's operations only.
+    CONTRACT_OPERATIONS = ('describe', 'perform')
 
     LABEL = 'AniList'
 

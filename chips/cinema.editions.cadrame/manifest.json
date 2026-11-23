@@ -2,7 +2,7 @@
   "id": "cinema.editions.cadrame",
   "type": "extension",
   "api": 2,
-  "version": "0.2.0",
+  "version": "0.2.1",
   "name": "Cadrame",
   "description": "Access to Cadrame's public read API (CC0 data), for Accounts & Services: other Cinema modules can look up Cadrame's records for a film by its exact IMDb id and read them (Advanced Media reads a film's editions and their timed points this way). No account and no key; nothing is sent but the id or record asked for. Off until you turn it on.",
   "backend": "backend.py",

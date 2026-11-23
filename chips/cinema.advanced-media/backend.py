@@ -934,6 +934,7 @@ def association(link):
 
 class Publisher(object):
     """What this instance publishes under the contract. Reads are in-memory."""
+    CONTRACT_OPERATIONS = ('describe', 'titles', 'manifest')   # cinema.curated-manifest 1 (D4; chip standards step 7a)
 
     def __init__(self, alive):
         self.alive = alive
@@ -1222,6 +1223,7 @@ def load_sets(folder, module_id):
 
 class SuppliedAssets(object):
     """The cinema.source-assets publisher: answers only an exact binding to its own packaged sets."""
+    CONTRACT_OPERATIONS = ('describe', 'assets', 'preview')   # cinema.source-assets 1 (D4; chip standards step 7a)
 
     def __init__(self, sets, dropped, frames=None, previews=None):
         self.sets, self.dropped, self.frames, self.previews = sets, dropped, frames, previews
@@ -1521,6 +1523,7 @@ def chapters_list(values):
 class SuppliedChapters(object):
     """The cinema.chapter-sets publisher: the user's imported sets, read from storage on each query, answered
     only for an exact binding. Two sets for the same bytes cannot be stored (one key per binding)."""
+    CONTRACT_OPERATIONS = ('describe', 'chapters')            # cinema.chapter-sets 1 (D4; chip standards step 7a)
 
     def __init__(self, ctx):
         self.ctx = ctx

@@ -287,6 +287,8 @@ class PremiumizeProvider(object):
     """One instance per module instance. Contract surface: describe(), perform(operation, args, cancelled).
     Backend-only seams (no page or HTTP route reaches them yet): begin_connect, connect_state, cancel_connect, disconnect,
     connection_state."""
+    # What a consumer may call through its service handle (D4; chip standards step 7a): the contract's operations only.
+    CONTRACT_OPERATIONS = ('describe', 'perform')
 
     LABEL = 'Premiumize'
 
