@@ -6,6 +6,9 @@ Every chip in `chips/` must pass these checks before its version is listed in a 
   contract kit against this checkout: the answer envelope and schema checks (`tests/test_contracts.py`), and every
   metadata chip's answers, recorded while its own offline tests run, read against `contracts/cinema.metadata/1.json`
   (`tests/test_metadata_contract.py`). A field the contract does not describe, or an answer it cannot read, fails.
+- **Type checks** (2026-11-23, chip standards step 7b): a new chip starts from core's starter for its type
+  (`templates/`: metadata, source, feature, account provider, skin), and core's `engine/chip_conformance.py <folder>`
+  runs that type's checks offline against its own fixtures. The shipped chips are not yet run through it.
 - **Behaviour checks:** install, update, remove and lifetime run in core's test suite (`tests/test_chips.py`, `tests/test_chips_routes.py`) and its local-catalogue validation (`research/provider-extraction-2026-11-18/lifecycle.py` in the Sandwich repository).
 
 **Manifest and artifact**
