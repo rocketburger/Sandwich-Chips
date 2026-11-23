@@ -1,11 +1,24 @@
 {
   "id": "cinema.metadata.franchises",
   "type": "metadata",
-  "api": 1,
-  "version": "1.2.0",
+  "api": 2,
+  "version": "2.0.0",
   "name": "Franchises (Wikidata)",
   "description": "Cross-media franchises and a title's other editions: films and series linked in Wikidata to a franchise's source works and series, told apart by country of origin and original title, each opened as its own title. Data from Wikidata (CC0); requests paced and identified, facts kept on this computer.",
   "module": "provider.py",
+  "implements": {
+    "contract": "cinema.metadata",
+    "major": 1,
+    "operations": {
+      "groups": {},
+      "group": {},
+      "versions": {}
+    }
+  },
+  "pace": {
+    "serial": true,
+    "per_minute": 150
+  },
   "data": {
     "bytes": 8388608
   },
@@ -34,7 +47,7 @@
       "host": ">=1.0 <2",
       "apis": {
         "metadata": [
-          1
+          2
         ]
       }
     },

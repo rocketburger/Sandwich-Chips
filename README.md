@@ -23,7 +23,7 @@ them from here, and the running app knows only installed packages.
 | Chip | Kind | Version |
 |---|---|---|
 | `cinema.metadata.tmdb` | metadata: details, groups, trailers, episode details, search standing, edition facts (TMDB; its attribution `notice` is in its manifest; metadata api 2) | 2.0.0 |
-| `cinema.metadata.franchises` | metadata: cross-media franchises and a title's other editions (Wikidata, CC0) | 1.2.0 |
+| `cinema.metadata.franchises` | metadata: cross-media franchises and a title's other editions (Wikidata, CC0) | 2.0.0 |
 | `cinema.metadata.tenrai` | metadata: anime information (Tenrai) | 0.2.0 |
 | `cinema.identity.anibridge` | identity: cross-ids and one season's episode correspondence (AniBridge, MIT; NOTICE.md) | 0.2.0 |
 | `cinema.chapters.chaptersdb` | chapters (ChaptersDB) | 0.1.1 |

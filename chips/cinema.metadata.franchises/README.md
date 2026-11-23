@@ -66,6 +66,11 @@ missing. That is a gap in the data; it is fixed in Wikidata, never with a rule h
   - A call that can wait within its own time limit waits and asks again, at most twice. Otherwise the card or Search
     says it could not be read just now, never that there is no franchise.
 
+**Since 2.0.0 (metadata api 2).** The gate, the cooldown and turning the plugin on and off are Cinema's own, the same for
+every chip: the manifest's `pace` declares one request in flight and at most 150 a minute, and the setting can only make
+it slower. The plugin keeps its own limits, facts and answers. It needs a Sandwich with metadata api 2. A cooldown that
+was running when you updated from 1.x is not carried over.
+
 ## Kept on this computer
 
 The data is in Cinema's own folder for this plugin (`metadata-data/cinema.metadata.franchises/data`, at most 8 MiB).
