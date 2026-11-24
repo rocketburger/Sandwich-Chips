@@ -42,6 +42,17 @@ export function nextCaption(i, section, origin) {
   return `${what} · ${from}`;
 }
 
+// Where a list comes from, said with its heading (0.11.1): the service and the media type it lists (the first kind the
+// service declares, the one this screen reads), or this device for what is followed here.
+const KIND_WORDS = {anime: 'anime', manga: 'manga', movies: 'films', shows: 'series', movie: 'films', tv: 'series'};
+export function listSource(section, service) {
+  if (section === 'following') return 'Followed on this device';
+  const kind = (service?.kinds || [])[0];
+  const account = service && usableConnection(service.connection) ? [service.label, KIND_WORDS[kind] || kind].filter(Boolean).join(' ') : '';
+  if (LOCAL_SECTIONS.includes(section)) return account ? `${account} and series followed on this device` : 'Series followed on this device';
+  return account || null;
+}
+
 // ---- The Lists screen ---------------------------------------------------------------------------------------------------
 const callId = () => { const b = new Uint8Array(12);globalThis.crypto.getRandomValues(b);return Array.from(b, x => x.toString(16).padStart(2, '0')).join(''); };
 export class ListsScreen {
@@ -149,10 +160,18 @@ export class ListsScreen {
     if (asked) sections.push({heading: `“${asked.title}”`, items: [{kind: 'text', text: STOP_NOTE, tone: 'muted'},
       ...(asked.follow.available ? [{kind: 'action', id: 'f.open', label: 'Open its title'}] : []),
       {kind: 'action', id: 'f.stop', label: 'Stop following', tone: 'danger'}, {kind: 'action', id: 'f.keep', label: 'Keep following'}]});
-    sections.push({items: [{kind: 'list', id: 'titles', layout: LOCAL_SECTIONS.includes(st.section) || st.section === 'following' ? 'rows' : 'tiles', label: SECTION_LABEL[st.section] || null,
+    // 0.11.1 (2026-11-24, user report): the list's heading names where it comes from (service and media type), and what
+    // the screen has to say (nothing on it, could not be read, a partial read) sits where the titles would be, below the
+    // tabs, never between the page title and the tabs.
+    const service = st.services.find(s => s.id === st.service);
+    const note = st.loading ? null : st.message || null;
+    sections.push({items: [{kind: 'list', id: 'titles', layout: LOCAL_SECTIONS.includes(st.section) || st.section === 'following' ? 'rows' : 'tiles',
+      label: [SECTION_LABEL[st.section], listSource(st.section, service)].filter(Boolean).join(' · ') || null,
       items: st.items.map((e, i) => ({id: 'e' + i, title: e.title, subtitle: e.subtitle, meta: e.meta || null, art: e.art || null})),
-      more: st.hasNext ? 'more' : null, moreLabel: 'More'}]});
-    return {title: 'Lists', lead: st.message || null, status: st.loading ? {state: 'pending', text: 'Loading…'} : null, sections};
+      more: st.hasNext ? 'more' : null, moreLabel: 'More'},
+      // a text right after the list (not the list's own `empty`, which is kept short: these explanations are longer)
+      ...(note ? [{kind: 'text', text: note, tone: 'muted'}] : [])]});
+    return {title: 'Lists', lead: null, status: st.loading ? {state: 'pending', text: 'Loading…'} : null, sections};
   }
   async stop(entry) {
     const st = this.state;
