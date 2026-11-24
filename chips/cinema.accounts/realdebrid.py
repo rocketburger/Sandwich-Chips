@@ -103,6 +103,14 @@ class Transport(object):
         return status, value if isinstance(value, dict) else None
 
 
+class StatusRefused(Exception):
+    """account.status not answered: cancelled | stopped (a fixed code only)."""
+
+    def __init__(self, code):
+        Exception.__init__(self, code)
+        self.code = code
+
+
 class SignInRefused(Exception):
     """client_identity_missing | already_pending | stopped"""
 
@@ -211,6 +219,11 @@ class RealDebridProvider(object):
     def perform(self, operation, args, cancelled):
         if operation != 'account.status' or args != {}:
             raise ValueError('not offered')
+        # 0.15.1: a status asked already cancelled, or of a stopped provider, answers nothing, never a connection state.
+        if cancelled is not None and cancelled.is_set():
+            raise StatusRefused('cancelled')
+        if self.stopped:
+            raise StatusRefused('stopped')
         return dict(connection=self.check(cancelled))
 
     def check(self, cancelled=None):

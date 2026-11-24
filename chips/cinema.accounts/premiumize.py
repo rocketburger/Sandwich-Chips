@@ -335,6 +335,12 @@ class PremiumizeProvider(object):
 
     def perform(self, operation, args, cancelled):
         if operation == 'account.status' and args == {}:
+            # 0.15.1: a status asked already cancelled, or of a stopped provider, answers nothing (as availability and
+            # resolve do), never a connection state it did not check.
+            if cancelled is not None and cancelled.is_set():
+                raise AvailabilityRefused('cancelled')
+            if self.stopped:
+                raise AvailabilityRefused('stopped')
             return dict(connection=self.check(cancelled))
         if operation == 'debrid.availability' and isinstance(args, dict) and set(args) == {'hashes'}:
             return dict(available=self.availability(args['hashes'], cancelled))

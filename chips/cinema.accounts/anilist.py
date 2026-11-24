@@ -41,7 +41,7 @@ import urllib.error
 import urllib.request
 
 API_URL = 'https://graphql.anilist.co'
-USER_AGENT = 'Cinema-Accounts/0.14.0'
+USER_AGENT = 'Cinema-Accounts/0.15.1'
 SECRET_NAME = 'anilist'
 TIMEOUT = 10.0
 MAX_RESPONSE = {'viewer': 4096, 'list': 262144, 'parts': 65536}   # list: 0.14.0 adds the related entries' bare facts
@@ -504,6 +504,12 @@ class AniListProvider(object):
 
     def perform(self, operation, args, cancelled):
         if operation == 'account.status' and args == {}:
+            # 0.15.1: a status asked already cancelled, or of a stopped provider, answers nothing (as the list read does),
+            # never a connection state it did not check.
+            if cancelled is not None and cancelled.is_set():
+                raise ReadRefused('cancelled')
+            if self.stopped:
+                raise ReadRefused('stopped')
             return dict(connection=self.check(cancelled))
         if operation == 'watchlist.read' and isinstance(args, dict) and set(args) == {'media_type', 'status', 'page'}:
             return self.read(args['media_type'], args['status'], args['page'], cancelled)

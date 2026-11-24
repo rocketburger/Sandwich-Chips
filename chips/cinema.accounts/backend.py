@@ -159,11 +159,15 @@ class Accounts(object):
     def call(self, operation, provider, args, cancelled=None):
         """Major 2: one operation, answered as the envelope once it has finished (or was cancelled, timed out or stopped:
         the same _finish as major 1). `cancelled`: a callable or threading.Event; once true, the request is cancelled."""
+        stop = cancelled.is_set if hasattr(cancelled, 'is_set') else cancelled if callable(cancelled) else (lambda: False)
+        if stop():
+            return contract.answer('cancelled')       # 0.15.1: cancelled before it was asked: nothing is started or sent
         refused, started = self._start(operation, provider, args)
         if refused is not None:
             return contract.answer(refused['code'])
         ident, request = started
-        stop = cancelled.is_set if hasattr(cancelled, 'is_set') else cancelled if callable(cancelled) else (lambda: False)
+        if stop():
+            self._finish(ident, request, refused='cancelled')
         while not request['done'].wait(0.05):
             if stop():
                 self._finish(ident, request, refused='cancelled')
