@@ -1,0 +1,158 @@
+{
+  "https://api.themoviedb.org/3/movie/1001": {
+    "status": 200,
+    "body": {
+      "id": 1001,
+      "imdb_id": "tt0001001",
+      "title": "Example Film",
+      "original_title": "Example Film",
+      "original_language": "en",
+      "origin_country": ["US"],
+      "release_date": "2001-05-04",
+      "overview": "A synthetic film that exists only in this fixture.",
+      "tagline": "An example.",
+      "runtime": 101,
+      "backdrop_path": "/exampleBackdrop1001.jpg",
+      "poster_path": "/examplePoster1001.jpg",
+      "genres": [{"id": 18, "name": "Drama"}],
+      "production_companies": [{"id": 9001, "name": "Example Pictures", "origin_country": "US"}],
+      "production_countries": [{"iso_3166_1": "US", "name": "United States of America"}],
+      "belongs_to_collection": null,
+      "vote_count": 120,
+      "popularity": 12.5,
+      "video": false,
+      "credits": {
+        "cast": [{"id": 7001, "name": "Example Actor", "character": "The Lead", "profile_path": "/exampleActor.jpg"}],
+        "crew": [{"id": 7002, "name": "Example Director", "job": "Director", "profile_path": null},
+                 {"id": 7003, "name": "Example Writer", "job": "Screenplay", "profile_path": null}]
+      },
+      "release_dates": {"results": [{"iso_3166_1": "US", "release_dates": [{"type": 3, "certification": "PG", "release_date": "2001-05-04T00:00:00.000Z"}]}]},
+      "recommendations": {"page": 1, "results": [{"id": 1010, "media_type": "movie", "title": "Example Film Two", "release_date": "2003-01-01", "poster_path": "/examplePoster1010.jpg"}], "total_pages": 1, "total_results": 1}
+    }
+  },
+  "https://api.themoviedb.org/3/movie/1002": {
+    "status": 404,
+    "body": {"success": false, "status_code": 34, "status_message": "The resource you requested could not be found."}
+  },
+  "https://api.themoviedb.org/3/movie/1003": {
+    "status": 500
+  },
+  "https://api.themoviedb.org/3/movie/1004": {
+    "status": 200,
+    "body": {
+      "id": 1999,
+      "title": "Another Film",
+      "original_title": "Another Film",
+      "original_language": "en",
+      "release_date": "1999-01-01",
+      "overview": "A different film than the one asked for.",
+      "credits": {"cast": [], "crew": []},
+      "release_dates": {"results": []},
+      "recommendations": {"results": []}
+    }
+  },
+  "https://api.themoviedb.org/3/movie/1005": {
+    "status": 200,
+    "body": null
+  },
+  "https://api.themoviedb.org/3/tv/3001/season/1": {
+    "status": 200,
+    "body": {
+      "_id": "example0000000000000003001",
+      "id": 30011,
+      "name": "Season 1",
+      "season_number": 1,
+      "air_date": "2020-01-06",
+      "episodes": [
+        {"id": 300101, "episode_number": 1, "season_number": 1, "name": "Pilot", "overview": "The first synthetic episode.", "air_date": "2020-01-06", "still_path": "/exampleStill1.jpg", "runtime": 44},
+        {"id": 300102, "episode_number": 2, "season_number": 1, "name": "Episode 2", "overview": "", "air_date": "2020-01-13", "still_path": null, "runtime": 44}
+      ]
+    }
+  },
+  "https://api.themoviedb.org/3/tv/3002/season/1": {
+    "status": 404,
+    "body": {"success": false, "status_code": 34, "status_message": "The resource you requested could not be found."}
+  },
+  "https://api.themoviedb.org/3/tv/3003/season/1": {
+    "status": 500
+  },
+  "https://api.themoviedb.org/3/tv/3004/season/1": {
+    "status": 200,
+    "body": {
+      "_id": "example0000000000000003004",
+      "id": 30042,
+      "name": "Season 2",
+      "season_number": 2,
+      "air_date": "2021-01-04",
+      "episodes": [
+        {"id": 300421, "episode_number": 1, "season_number": 2, "name": "Another Season's Opener", "air_date": "2021-01-04", "still_path": "/exampleStill2.jpg"}
+      ]
+    }
+  },
+  "https://api.themoviedb.org/3/movie/2001": {
+    "status": 200,
+    "body": {
+      "id": 2001,
+      "title": "Example Standing Film",
+      "original_title": "Exemple",
+      "original_language": "fr",
+      "origin_country": ["FR"],
+      "release_date": "2010-09-01",
+      "vote_count": 340,
+      "popularity": 8.25,
+      "video": false
+    }
+  },
+  "https://api.themoviedb.org/3/movie/2002": {
+    "status": 404,
+    "body": {"success": false, "status_code": 34, "status_message": "The resource you requested could not be found."}
+  },
+  "https://api.themoviedb.org/3/movie/2003": {
+    "status": 500
+  },
+  "https://api.themoviedb.org/3/movie/2004": {
+    "status": 200,
+    "body": {
+      "id": 2999,
+      "title": "Another Film",
+      "original_title": "Another Film",
+      "original_language": "en",
+      "release_date": "1999-01-01",
+      "vote_count": 5,
+      "popularity": 0.6,
+      "video": false
+    }
+  },
+  "https://api.themoviedb.org/3/movie/2005": {
+    "status": 429,
+    "headers": {"Retry-After": "3600"},
+    "body": {"success": false, "status_code": 25, "status_message": "Your request count is over the allowed limit."}
+  },
+  "https://api.themoviedb.org/3/movie/4001/videos": {
+    "status": 200,
+    "body": {
+      "id": 4001,
+      "results": [
+        {"iso_639_1": "en", "iso_3166_1": "US", "name": "Official Trailer", "key": "ExampleKey1", "site": "YouTube", "size": 1080, "type": "Trailer", "official": true, "published_at": "2001-03-01T00:00:00.000Z", "id": "example4001a"},
+        {"iso_639_1": "en", "iso_3166_1": "US", "name": "Teaser", "key": "ExampleKey2", "site": "YouTube", "size": 1080, "type": "Teaser", "official": true, "published_at": "2000-12-01T00:00:00.000Z", "id": "example4001b"},
+        {"iso_639_1": "en", "iso_3166_1": "US", "name": "Behind the scenes", "key": "ExampleKey3", "site": "YouTube", "size": 720, "type": "Featurette", "official": true, "published_at": "2001-04-01T00:00:00.000Z", "id": "example4001c"}
+      ]
+    }
+  },
+  "https://api.themoviedb.org/3/movie/4002/videos": {
+    "status": 200,
+    "body": {"id": 4002, "results": []}
+  },
+  "https://api.themoviedb.org/3/movie/4003/videos": {
+    "status": 500
+  },
+  "https://api.themoviedb.org/3/movie/4004/videos": {
+    "status": 200,
+    "body": {
+      "id": 4999,
+      "results": [
+        {"iso_639_1": "en", "iso_3166_1": "US", "name": "Official Trailer", "key": "AnotherKey1", "site": "YouTube", "size": 1080, "type": "Trailer", "official": true, "published_at": "1999-01-01T00:00:00.000Z", "id": "example4999a"}
+      ]
+    }
+  }
+}

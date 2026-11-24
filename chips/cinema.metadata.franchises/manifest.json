@@ -2,7 +2,7 @@
   "id": "cinema.metadata.franchises",
   "type": "metadata",
   "api": 2,
-  "version": "2.0.0",
+  "version": "2.0.1",
   "name": "Franchises (Wikidata)",
   "description": "Cross-media franchises and a title's other editions: films and series linked in Wikidata to a franchise's source works and series, told apart by country of origin and original title, each opened as its own title. Data from Wikidata (CC0); requests paced and identified, facts kept on this computer.",
   "module": "provider.py",
@@ -10,15 +10,26 @@
     "contract": "cinema.metadata",
     "major": 1,
     "operations": {
-      "groups": {},
-      "group": {},
-      "versions": {}
+      "groups": {
+        "budget_ms": 40000
+      },
+      "group": {
+        "budget_ms": 40000
+      },
+      "versions": {
+        "budget_ms": 30000
+      }
     }
   },
   "pace": {
     "serial": true,
     "per_minute": 150
   },
+  "ids": [
+    "tmdb",
+    "imdb",
+    "tvdb"
+  ],
   "data": {
     "bytes": 8388608
   },

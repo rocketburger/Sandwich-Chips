@@ -19,8 +19,9 @@ Rules (research/TENRAI-ENRICHMENT-PLAN-2026-11-15.md, revision 6a9a6ad):
   pauses every call of this chip for its Retry-After (else the host's backoff) without a request; the failure carries
   retry_after for the registry.
 - Cache (host.cache, this activation's, bounded by the manifest's "cache": 256 entries, 4 MiB): normalized answers,
-  keyed by endpoint and id, fresh for 24 h from retrieval, a "no record" (404 or a different id) for 6 h. A 200 that is
-  not the documented envelope (JSON null, no data object, no integer mal_id) is a transient failure, never cached. Every
+  keyed by endpoint and id, fresh for 24 h from retrieval, a "no record" (404) for 6 h. A 200 that is not the
+  documented envelope (JSON null, no data object, no integer mal_id) or is about a different id is a transient
+  failure, never cached. Every
   answer carries cache_seconds = what is left of that lifetime, so the registry's copy expires at the same moment.
 - Attribution and provenance: the registry names the plugin as the source; each answer carries retrieved_at (the
   UTC date Cinema retrieved it: not a claim about how current MyAnimeList's data is) and the score's own source.
@@ -87,8 +88,8 @@ def _entry(host, endpoint, mal, normalize):
         kept, left = held
         return kept['value'], kept['date'], max(1, int(left))
     body = _get(host, '/anime/%s/%s' % (mal, endpoint))
-    # normalize raises Malformed for a body that is not the envelope (nothing is cached); None means the answer is
-    # explicitly another entry (a different mal_id): a stated "no record", like a 404.
+    # normalize raises for a body that is not the envelope or is about another entry (a different mal_id): a failure,
+    # nothing is cached. Only a 404 is a stated "no record".
     value = normalize(body, mal) if body is not _ABSENT else None
     date = time.strftime('%Y-%m-%d', time.gmtime(wall()))
     lifetime = NO_RECORD if value is None else LIFETIME
@@ -136,13 +137,13 @@ def _candidate(raw, title, category):
 
 
 def full(body, mal):
-    """The normalized /full answer; None when it is explicitly ANOTHER entry (an integer mal_id that differs); raises
-    Malformed when the body is not the envelope at all."""
+    """The normalized /full answer; raises ProviderError when it is ANOTHER entry (an integer mal_id that differs) and
+    Malformed when the body is not the envelope at all: both failures, never cached."""
     data = body.get('data') if isinstance(body, dict) else None
     if not isinstance(data, dict) or type(data.get('mal_id')) is not int:
         raise Malformed('Tenrai answered an unexpected document')
     if data['mal_id'] != int(mal):
-        return None
+        raise ProviderError('Tenrai answered about another entry')   # a failure (never cached), never "no record"
     info = {}
     synopsis = data.get('synopsis')
     if isinstance(synopsis, str) and synopsis.strip():

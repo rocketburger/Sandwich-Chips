@@ -1,0 +1,130 @@
+{
+  "https://api.tenrai.org/v1/anime/5001/full": {
+    "status": 200,
+    "body": {
+      "data": {
+        "mal_id": 5001,
+        "url": "https://myanimelist.net/anime/5001/Example_Series",
+        "images": {
+          "jpg": {
+            "image_url": "https://cdn.myanimelist.net/images/anime/1/5001.jpg",
+            "large_image_url": "https://cdn.myanimelist.net/images/anime/1/5001l.jpg"
+          },
+          "webp": {
+            "image_url": "https://cdn.myanimelist.net/images/anime/1/5001.webp",
+            "large_image_url": "https://cdn.myanimelist.net/images/anime/1/5001l.webp"
+          }
+        },
+        "trailer": {
+          "youtube_id": "ExampleTr01",
+          "url": "https://www.youtube.com/watch?v=ExampleTr01",
+          "embed_url": "https://www.youtube-nocookie.com/embed/ExampleTr01?enablejsapi=1",
+          "title": "Example Series - Official Trailer",
+          "region_restriction": null,
+          "embeddable": true
+        },
+        "title": "Example Series",
+        "title_english": "Example Series",
+        "title_japanese": "Rei no Shiriizu",
+        "title_synonyms": ["Example Show"],
+        "type": "TV",
+        "episodes": 12,
+        "status": "Finished Airing",
+        "aired": {
+          "from": "2020-04-03T00:00:00+00:00",
+          "to": "2020-06-19T00:00:00+00:00",
+          "prop": {"from": {"day": 3, "month": 4, "year": 2020}, "to": {"day": 19, "month": 6, "year": 2020}}
+        },
+        "rating": "PG-13 - Teens 13 or older",
+        "score": 7.5,
+        "scored_by": 1200,
+        "synopsis": "A synthetic series that exists only in this fixture.\n\n[Written by MAL Rewrite]",
+        "studios": [{"mal_id": 1, "type": "anime", "name": "Example Studio"}],
+        "genres": [{"mal_id": 1, "type": "anime", "name": "Drama"}],
+        "themes": [{"mal_id": 2, "type": "anime", "name": "Example Theme"}]
+      }
+    }
+  },
+  "https://api.tenrai.org/v1/anime/5002/full": {
+    "status": 404,
+    "body": {"status": 404, "type": "BadResponseException", "message": "Resource does not exist"}
+  },
+  "https://api.tenrai.org/v1/anime/5003/full": {
+    "status": 500
+  },
+  "https://api.tenrai.org/v1/anime/5004/full": {
+    "status": 200,
+    "body": {
+      "data": {
+        "mal_id": 5999,
+        "title": "Another Series",
+        "synopsis": "A different entry than the one asked for."
+      }
+    }
+  },
+  "https://api.tenrai.org/v1/anime/5005/full": {
+    "status": 200,
+    "body": {"data": null}
+  },
+  "https://api.tenrai.org/v1/anime/5006/full": {
+    "status": 429,
+    "headers": {"Retry-After": "3600"}
+  },
+  "https://api.tenrai.org/v1/anime/5007/full": {
+    "status": 200,
+    "body": {
+      "data": {
+        "mal_id": 5007,
+        "title": "Example Film",
+        "type": "Movie",
+        "status": "Finished Airing",
+        "synopsis": "A synthetic film that lists its trailer only among its promotional videos.",
+        "trailer": {"youtube_id": null, "url": null, "embed_url": null}
+      }
+    }
+  },
+  "https://api.tenrai.org/v1/anime/5007/videos": {
+    "status": 200,
+    "body": {
+      "data": {
+        "promo": [
+          {"title": "PV 1", "trailer": {"youtube_id": "ExamplePv01", "url": "https://www.youtube.com/watch?v=ExamplePv01", "region_restriction": null, "embeddable": true}},
+          {"title": "PV 2 (not embeddable)", "trailer": {"youtube_id": "ExamplePv02", "region_restriction": null, "embeddable": false}}
+        ],
+        "episodes": [],
+        "music_videos": []
+      }
+    }
+  },
+  "https://api.tenrai.org/v1/anime/5008/full": {
+    "status": 200,
+    "body": {
+      "data": {
+        "mal_id": 5008,
+        "title": "Example Special",
+        "type": "Special",
+        "synopsis": "A synthetic special with no trailer anywhere.",
+        "trailer": {"youtube_id": null, "url": null, "embed_url": null}
+      }
+    }
+  },
+  "https://api.tenrai.org/v1/anime/5008/videos": {
+    "status": 200,
+    "body": {"data": {"promo": [], "episodes": [], "music_videos": []}}
+  },
+  "https://api.tenrai.org/v1/anime/5009/full": {
+    "status": 200,
+    "body": {
+      "data": {
+        "mal_id": 5009,
+        "title": "Example OVA",
+        "type": "OVA",
+        "synopsis": "A synthetic OVA whose promotional videos cannot be read just now.",
+        "trailer": {"youtube_id": null, "url": null, "embed_url": null}
+      }
+    }
+  },
+  "https://api.tenrai.org/v1/anime/5009/videos": {
+    "status": 500
+  }
+}

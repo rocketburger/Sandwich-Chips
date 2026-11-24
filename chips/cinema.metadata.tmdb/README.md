@@ -88,3 +88,23 @@ requests; each "More" is one.
 - Images are cached by Cinema's artwork cache.
 
 Only the error type is logged, never the key, URLs or responses.
+
+## Checklist
+
+The metadata starter's checklist, marked for this chip. `fixtures/` holds synthetic TMDB answers (no real key or
+person) for details, standing, episodes and trailers; run them offline from Cinema's folder with
+`python engine/chip_conformance.py <this folder>`.
+
+- [ ] **Ids only.** Not met: with no `tmdb`, `imdb` or `tvdb` id, `details` matches a Kodi library item by its title
+      (and year) through TMDB's search, so the manifest declares no `ids` (a recorded kit exception). With neither an
+      id it reads nor a title it asks nothing.
+- [ ] **Every fact has a source.** Not met: Cinema names this chip as the source and a film's details, standing,
+      trailers and a season's episodes fail when TMDB answers about another id, but answers carry no `retrieved_at`,
+      and a show's or an episode's record is not yet checked against the id asked.
+- [x] **`none` only for real absence.** Only a 404 (or TMDB listing no video) is a stated absence; a failure, a
+      throttle, a null or empty body and an answer about another film or season fail.
+- [x] **Budget declared.** Every operation declares `budget_ms` (30 s; 40 s for groups), within the contract, and every
+      request goes through `host.fetch`; the chip adds its own four requests and 12 s per lookup.
+- [x] **Pace declared.** `pace` is 20 requests a second, kept by the host for every call.
+- [x] **Nothing kept from a withdrawn activation.** No module state: each call builds its own client from `host`.
+- [x] **No presentation.** Plain values and TMDB's own fields only; its answers to the fixtures carry no markup.

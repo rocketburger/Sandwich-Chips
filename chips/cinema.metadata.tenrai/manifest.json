@@ -2,7 +2,7 @@
   "id": "cinema.metadata.tenrai",
   "type": "metadata",
   "api": 2,
-  "version": "0.2.0",
+  "version": "0.2.1",
   "name": "Tenrai (MyAnimeList data)",
   "description": "Anime facts, cover and trailers for titles that state a MyAnimeList id, from Tenrai's public API (beta; no account or key). Looked up by that exact id only: never by title. Data from MyAnimeList via Tenrai, with no uptime or freshness guarantee; artwork and text remain their owners'. Trailers play in YouTube's official embedded player.",
   "module": "provider.py",
@@ -10,8 +10,12 @@
     "contract": "cinema.metadata",
     "major": 1,
     "operations": {
-      "details": {},
-      "trailers": {}
+      "details": {
+        "budget_ms": 30000
+      },
+      "trailers": {
+        "budget_ms": 30000
+      }
     }
   },
   "pace": {

@@ -86,7 +86,12 @@ class Client(object):
         else:
             params['api_key'] = self.key
         try:
-            return self.fetch(API + path, params, headers)
+            data = self.fetch(API + path, params, headers)
+            if not isinstance(data, dict):
+                raise ProviderError('TMDB answered an unexpected document')   # a failure, never "no record"
+            return data
+        except ProviderError:
+            raise
         except Exception as exc:
             code = getattr(exc, 'code', None)
             if code == 404:
@@ -128,6 +133,14 @@ def _unique(results, title, year, title_keys, date_key):
     if year:
         exact = [r for r in exact if _year(r.get(date_key)) == year]
     return exact[0] if len(exact) == 1 else None
+
+
+def _same(data, ident):
+    """A record TMDB answered for `ident`: an empty one, or one that states another id, is a failure (never "no
+    record", never this title's facts)."""
+    if not data or _int(data.get('id')) not in (None, ident):
+        raise ProviderError('TMDB answered about another title')
+    return data
 
 
 def _find(client, external_id, source):
@@ -309,6 +322,8 @@ def _movie_id(client, identity, ids):
     if isinstance(imdb, str) and re.fullmatch(r'tt\d{5,10}', imdb):
         found = _find(client, imdb, 'imdb_id').get('movie_results') or []
         return found[0].get('id') if len(found) == 1 else None
+    if not _norm(identity.get('title')):
+        return None                  # no id it reads and no title: nothing to look up, nothing asked
     year = identity.get('year')
     search = client.get('/search/movie', query=identity.get('title'), year=year) or {}
     match = _unique(search.get('results'), identity.get('title'), year, ('title', 'original_title'), 'release_date')
@@ -330,8 +345,9 @@ def movie(client, identity, ids, region):
     if not ident:
         return None
     data = client.get('/movie/%d' % ident, append_to_response='credits,release_dates,recommendations')
-    if not data:
-        return None
+    if data is None:
+        return None                  # 404: TMDB states there is no such film
+    _same(data, _int(ident))
     credits = data.get('credits') or {}
     out = dict(
         imdb=_imdb(data.get('imdb_id')),
@@ -372,6 +388,8 @@ def _show_from_find(client, ids, prefix):
 
 
 def _show_search(client, title, year=None):
+    if not _norm(title):
+        return None                  # no title: nothing to search for, nothing asked
     search = client.get('/search/tv', query=title, first_air_date_year=year) or {}
     match = _unique(search.get('results'), title, year, ('name', 'original_name'), 'first_air_date')
     return match.get('id') if match else None
@@ -505,8 +523,10 @@ def episodes(query, host):
         return None
     show, season = int(m.group(1)), int(m.group(2))
     data = client.get('/tv/%d/season/%d' % (show, season))
-    if not isinstance(data, dict) or data.get('season_number') != season or not isinstance(data.get('episodes'), list):
-        return host.none('no_record', cache_seconds=21600)
+    if data is None:
+        return host.none('no_record', cache_seconds=21600)      # 404: TMDB states there is no such season
+    if data.get('season_number') != season or not isinstance(data.get('episodes'), list):
+        raise ProviderError('TMDB answered about another season')  # a failure, never "no record"
     today = time.strftime('%Y-%m-%d', time.gmtime())
     out, settled = [], True
     for e in data['episodes'][:500]:
@@ -571,7 +591,10 @@ def trailers(query, host):
     if season is not None:
         # An episode's season: that season's own trailers first (TMDB lists them per season), the show's after.
         rows = [dict(v, _season=True) for v in usable(client.get('/tv/%d/season/%d/videos' % (ident, season), include_video_language=langs))]
-    rows += usable(client.get('/%s/%d/videos' % ('movie' if kind == 'movie' else 'tv', ident), include_video_language=langs))
+    listed = client.get('/%s/%d/videos' % ('movie' if kind == 'movie' else 'tv', ident), include_video_language=langs)
+    if listed is not None and _int(listed.get('id')) not in (None, ident):
+        raise ProviderError('TMDB answered about another title')   # another title's videos: a failure
+    rows += usable(listed)
     seen, unique = set(), []
     for v in rows:
         if v['key'] not in seen:
@@ -740,6 +763,8 @@ def standing(query, host):
     ident, data = _int(ids.get('tmdb')), None
     if ident and ident > 0:
         data = client.get('/%s/%d' % ('movie' if kind == 'movie' else 'tv', ident))
+        if data is not None:
+            _same(data, ident)       # another title's (or an empty) record: a failure, never its counts
     elif IMDB_ID.fullmatch(ids.get('imdb', '')):
         found = _find(client, ids['imdb'], 'imdb_id').get('movie_results' if kind == 'movie' else 'tv_results') or []
         data = found[0] if len(found) == 1 else None

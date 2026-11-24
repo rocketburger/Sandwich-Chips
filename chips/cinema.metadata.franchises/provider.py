@@ -703,15 +703,17 @@ def _find_item(client, kind, ids):
         if not prop or not isinstance(value, str) or not re.fullmatch(r'tt\d{5,10}|\d{1,10}', value):
             continue
         found, _ = client.search('haswbstatement:%s=%s' % (prop, value), 2)
-        return found[0] if len(found) == 1 else None        # several items claim the id: none is taken
-    return None
+        return (found[0], prop, value) if len(found) == 1 else (None, None, None)   # several items claim the id: none is taken
+    return None, None, None
 
 
 def _versions_live(kind, ids, client):
-    qid = _find_item(client, kind, ids)
+    qid, prop_used, value = _find_item(client, kind, ids)
     if not qid:
         return dict(versions=[], absent=True)
     own = client.facts([qid], True).get(qid) or {}
+    if value not in [str(v) for v in _values(own, prop_used)]:
+        raise ServiceError('another-item')   # the search's item does not state the asked id: a failure, never its editions
     originals = [v for v in _values(own, 'P144') if isinstance(v, str) and QID.fullmatch(v)][:6]
     roots = [qid] + [q for q in originals if q != qid]
     prop = IDS['tmdb'][kind]

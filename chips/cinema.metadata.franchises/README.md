@@ -90,3 +90,27 @@ The data is in Cinema's own folder for this plugin (`metadata-data/cinema.metada
 
 **Never kept:** a throttled, failed or partial read is never kept as an answer, and "no franchise" is kept only when
 Wikidata's data says so.
+
+## Checklist
+
+The metadata starter's checklist, marked for this chip. `fixtures/` holds a synthetic Wikidata graph (no real
+franchise) answering groups, group and versions; run it offline from Cinema's folder with
+`python engine/chip_conformance.py <this folder>`. Every request is to the one API address with different parameters,
+so `fixtures/responses.json` is keyed by the full request URL (address and query string, as Cinema's fetch forms it).
+
+- [x] **Ids only.** `versions` looks a title up by the exact TMDB, IMDb or TheTVDB id it is given (the `ids` it
+      declares) and is not asked without one; `groups` takes a search's words, as that operation of the contract says,
+      and `group` only a key its own `groups` gave.
+- [ ] **Every fact has a source.** Not met: Cinema names this chip as the source and each member names its Wikidata
+      item, but answers carry no `retrieved_at` (only a stale card's `as_of`).
+- [x] **`none` only for real absence.** `none` is answered only for a seed item Wikidata states is missing;
+      failures, throttling, error answers and a search hit that states another id than the one asked fail. (A search
+      that finds nothing is answered as an empty list.)
+- [x] **Budget declared.** groups and group 40 s, versions 30 s, within the contract; every request goes through
+      `host.fetch`, and the chip adds its own request limits (8, 18 and 14).
+- [x] **Pace declared.** `pace`: one request in flight, at most 150 a minute; the "Gentle" setting makes it slower.
+- [ ] **Nothing kept from a withdrawn activation.** Not met: facts and answers are per activation (`host.local`,
+      `host.store`) and a withdrawn one writes nothing, but module globals still hold the latest search's key, the
+      in-flight and refreshing calls, and request counters across activations.
+- [ ] **No presentation.** Not met: values are plain (no markup), but a card or edition list that the data names no
+      title for is titled with the English word "Franchise".
