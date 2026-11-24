@@ -13,7 +13,11 @@ export const LIST_SECTIONS = [['current', 'Continue watching'], ['upcoming', 'Up
   ['completed', 'Completed'], ['paused', 'On hold'], ['dropped', 'Dropped'], ['repeating', 'Rewatching'], ['following', 'Following']];
 const SECTION_LABEL = Object.fromEntries(LIST_SECTIONS);
 const LOCAL_SECTIONS = ['current', 'upcoming'];   // also from the series followed on this device, no account needed
-const UPCOMING_FROM = ['current', 'planning'];    // the account lists Upcoming reads (their first page each)
+const UPCOMING_FROM = ['current', 'planning'];    // the account lists whose airing titles Upcoming lists (first page each)
+// 0.13.0 (2026-11-24, user report: "it should pick up new seasons too, but display the first episode of that season"):
+// the lists whose titles' unaired next parts Upcoming lists, and how many pages of Completed it reads for them.
+const SEASONS_FROM = ['current', 'completed'];
+const COMPLETED_PAGES = 5;
 // Following (2026-11-17, moved from the page core's "Manage following" screen): every local follow, to open or stop.
 export const STOP_NOTE = 'Only the follow on this device goes. Your lists on any list service, your tracking choice, where you stopped watching and the episodes you watched stay as they are.';
 // A connection a read may be tried with: "connected", or "unknown" (a stored connection not verified since Cinema
@@ -94,8 +98,20 @@ export function upcomingTile(entry, status) {
 }
 export const followedUpcomingTile = row => ({title: row.label || 'Untitled', badge: `Episode ${row.episode}`, at: row.at || null,
   subtitle: `${row.at ? 'Airs ' + day(row.at) : 'Date not announced'} · Followed on this device`, row, open: 'title'});
-// What airs soonest first; a title with no announced date last (in list order).
-export const bySoonest = tiles => tiles.map((t, i) => [t, i]).sort(([a, i], [b, j]) => (a.at || Infinity) - (b.at || Infinity) || i - j).map(([t]) => t);
+// A new season (0.13.0): the next part of a title on the list that has not aired yet, said as its first episode, with
+// its date when the service states one (the first episode's air time, else its stated start: a year, month or day).
+export function seasonTile(entry, part) {
+  const first = part.next_airing || null;
+  return {title: part.title || `${entry.title || 'Untitled'}: next season`, badge: `Episode ${first?.episode || 1}`, art: part.poster || null,
+    meta: [part.format, part.year].filter(Boolean).join(' · ') || null, ids: part.ids || null, at: first?.at || null, starts: first ? null : part.starts || null,
+    subtitle: `${first?.at ? 'Airs ' + day(first.at) : part.starts ? 'Starts ' + part.starts : 'Date not announced'} · New season of ${entry.title || 'a title on your list'}`};
+}
+// What airs soonest first: a dated episode by its time, then a stated start (year, month or day), then no date (in
+// list order).
+export const bySoonest = tiles => tiles.map((t, i) => [t, i]).sort(([a, i], [b, j]) => (a.at || Infinity) - (b.at || Infinity)
+  || (a.at || b.at ? 0 : startOrder(a.starts, b.starts)) || i - j).map(([t]) => t);
+// A stated start before none; two stated starts in date order (YYYY < YYYY-MM < YYYY-MM-DD of the same year compare as text).
+const startOrder = (a, b) => a && b ? (a < b ? -1 : a > b ? 1 : 0) : a ? -1 : b ? 1 : 0;
 
 // ---- The Lists screen ---------------------------------------------------------------------------------------------------
 const callId = () => { const b = new Uint8Array(12);globalThis.crypto.getRandomValues(b);return Array.from(b, x => x.toString(16).padStart(2, '0')).join(''); };
@@ -188,25 +204,47 @@ export class ListsScreen {
         // Upcoming (0.12.0): every title on Continue watching and Plan to watch that still airs, with its next episode
         // and when (the list's own airing facts: nothing else is read), whatever your progress; then what the series
         // followed on this device announce. Soonest first.
+        // 0.13.0: also every title on Continue watching and Completed whose next part (a new season) has not aired yet, as
+        // that part's first episode (Completed read up to COMPLETED_PAGES pages).
         const asked = usableConnection(service?.connection);
         const call = callId();this.calls = [call];
-        const reads = UPCOMING_FROM.map(status => asked ? this.lists.read('list', {service: service.id, kind: (service.kinds || [])[0] || null, status, page: 1})
-          .catch(error => ({state: 'refused', error: error.message, entries: []})) : Promise.resolve(null));
-        const [pages, local] = await Promise.all([Promise.all(reads), this.lists.read('upnext', {call}).catch(error => ({items: [], error: error.message}))]);
+        const read = (status, page) => this.lists.read('list', {service: service.id, kind: (service.kinds || [])[0] || null, status, page})
+          .catch(error => ({state: 'refused', error: error.message, entries: []}));
+        const completed = async () => {
+          const pages = [];
+          for (let page = 1; page <= COMPLETED_PAGES; page++) {
+            const got = await read('completed', page);pages.push(got);
+            if (got.state !== 'ok' || !got.has_next || !current()) break;
+          }
+          return pages;
+        };
+        const [current1, planning1, done, local] = await Promise.all([asked ? read('current', 1) : null, asked ? read('planning', 1) : null,
+          asked ? completed() : [], this.lists.read('upnext', {call}).catch(error => ({items: [], error: error.message}))]);
         if (!current()) return;
+        const read_ = {current: [current1].filter(Boolean), planning: [planning1].filter(Boolean), completed: done};
+        const entriesOf = status => read_[status].flatMap(p => p.state === 'ok' ? p.entries : []);
+        const keyOf = ids => Object.entries(ids || {}).map(([k, v]) => `${k}:${v}`).sort().join('|');
+        const listed = new Set(Object.keys(read_).flatMap(s => entriesOf(s).map(e => keyOf(e.media?.ids))));
         const tiles = [], seen = new Set();
-        pages.forEach((page, i) => { for (const e of (page?.state === 'ok' ? page.entries : [])) {
-          const key = [...pairsOf(e.media)].sort().join('|');
-          if ((e.airing === true || e.next_airing) && !seen.has(key)) { seen.add(key);tiles.push(upcomingTile(e, UPCOMING_FROM[i])); }
-        } });
+        for (const status of UPCOMING_FROM) for (const e of entriesOf(status)) {
+          const key = keyOf(e.media?.ids);
+          if ((e.airing === true || e.next_airing) && !seen.has(key)) { seen.add(key);tiles.push(upcomingTile(e, status)); }
+        }
+        for (const status of SEASONS_FROM) for (const e of entriesOf(status)) {
+          const key = keyOf(e.next_part?.ids);
+          // a new season already on one of your lists is said by its own entry (above, or as you listed it)
+          if (e.next_part?.ids && !listed.has(key) && !seen.has(key)) { seen.add(key);tiles.push(seasonTile(e, e.next_part)); }
+        }
         for (const r of local.items || []) if (r.state === 'upcoming' && !tiles.some(t => shares(pairsOf(t), pairsOf(r)))) tiles.push(followedUpcomingTile(r));
         items = bySoonest(tiles);
-        const failed = pages.map((p, i) => p && p.state !== 'ok' ? [UPCOMING_FROM[i], p] : null).filter(Boolean);
-        const anyMore = pages.some(p => p?.state === 'ok' && p.has_next);
-        message = [!items.length ? (asked && !failed.length ? 'Nothing on your Continue watching or Plan to watch lists is airing or announced, and nothing is announced for the series you follow on this device.'
+        const failed = Object.entries(read_).map(([s, pages]) => [s, pages.find(p => p.state !== 'ok')]).filter(([, p]) => p);
+        const firstOnly = [current1, planning1].some(p => p?.state === 'ok' && p.has_next);
+        const doneMore = done.length === COMPLETED_PAGES && done.at(-1)?.state === 'ok' && done.at(-1).has_next;
+        message = [!items.length ? (asked && !failed.length ? 'Nothing still to air on your lists: no new episode of what you are watching or planning, no new season of what you watched, and nothing announced for the series you follow on this device.'
           : 'Nothing announced for the series you follow on this device.') : '',
         failed.length ? `${failed.map(([s]) => SECTION_LABEL[s]).join(' and ')} could not be read: ${failed[0][1].error || listProblemText(service.label, failed[0][1].code)}` : '',
-        anyMore ? 'Only the first page of each list was read.' : '', local.error || ''].filter(Boolean).join(' ');
+        firstOnly ? 'Only the first page of Continue watching and Plan to watch was read.' : '',
+        doneMore ? `New seasons were looked for in the first ${COMPLETED_PAGES * 50} titles of Completed only.` : '', local.error || ''].filter(Boolean).join(' ');
       } else if (!service || !usableConnection(service.connection)) {
         message = service ? `Connect ${service.label} in Settings › Extensions › Accounts & Services to see this list. Connecting only reads it: nothing is tracked or sent.`
           : 'No list service can be read yet.';

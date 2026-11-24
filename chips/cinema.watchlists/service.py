@@ -64,8 +64,18 @@ class Watchlists(object):
                                 local=self._local(adapter.namespaces[0], str(entry['media_id'])),
                                 cover=entry.get('cover'), format=entry.get('format'), year=entry.get('year'),
                                 # 0.7.0: the service's stated airing facts (neutral terms), so Next up decides most rows from the list alone
-                                aired=entry.get('aired'), airing=entry.get('airing'), next_airing=entry.get('next_airing')))
+                                aired=entry.get('aired'), airing=entry.get('airing'), next_airing=entry.get('next_airing'),
+                                # 0.13.0: the next part of this title that has not aired yet (its new season), as the
+                                # service states it (cinema.accounts 2.1), with its own ids in the same namespace
+                                next_part=self._part(adapter, entry.get('next_part'))))
         return dict(state='ok', entries=entries, has_next=value['has_next'], truncated=value['truncated'])
+
+    @staticmethod
+    def _part(adapter, part):
+        if not isinstance(part, dict) or type(part.get('media_id')) is not int:
+            return None
+        return dict(ids={adapter.namespaces[0]: str(part['media_id'])}, title=part.get('title'), cover=part.get('cover'),
+                    format=part.get('format'), year=part.get('year'), next_airing=part.get('next_airing'), starts=part.get('starts'))
 
     def account_lists(self, service, cancelled=lambda: False):
         """The account's in-progress entries for Next up (0.5.0; this POLICY was Cinema core's until D2): the first page of

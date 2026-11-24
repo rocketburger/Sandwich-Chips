@@ -41,10 +41,10 @@ import urllib.error
 import urllib.request
 
 API_URL = 'https://graphql.anilist.co'
-USER_AGENT = 'Cinema-Accounts/0.13.1'
+USER_AGENT = 'Cinema-Accounts/0.14.0'
 SECRET_NAME = 'anilist'
 TIMEOUT = 10.0
-MAX_RESPONSE = {'viewer': 4096, 'list': 131072}
+MAX_RESPONSE = {'viewer': 4096, 'list': 262144, 'parts': 65536}   # list: 0.14.0 adds the related entries' bare facts
 TOKEN = re.compile(r'[A-Za-z0-9_-]{8,1400}\.[A-Za-z0-9_-]{8,1400}\.[A-Za-z0-9_-]{8,1400}')
 MAX_TOKEN = 2048
 CLIENT = re.compile(r'[1-9][0-9]{0,9}')          # an AniList application id (Cinema's own registration; anilist-app.json)
@@ -66,15 +66,23 @@ COOLDOWN_MAX = 120.0
 CONNECT_CODES = ('authentication_failed', 'token_expired', 'rate_limited', 'network', 'service_error', 'bad_response',
                  'save_failed', 'write_unconfirmed', 'stopped', 'internal')
 
-# The only two query texts this provider ever sends.
+# The only three query texts this provider ever sends.
+# 0.14.0 (2026-11-24, user report: "Upcoming should pick up new seasons too"): the list also reads each title's related
+# entries as bare facts (relation type, id, type, release status: a few bytes each), and `parts` then reads the stated
+# facts of only the sequels that have NOT aired yet, in one request for the page. No other sequel is read.
 QUERIES = {
     'viewer': 'query { Viewer { id name } }',
     'list': ('query ($userId: Int!, $type: MediaType!, $status: MediaListStatus!, $page: Int!, $perPage: Int!) '
              '{ Page(page: $page, perPage: $perPage) { pageInfo { hasNextPage } '
              'mediaList(userId: $userId, type: $type, status: $status, sort: [MEDIA_ID]) '
              '{ mediaId status progress media { id type episodes chapters title { userPreferred } '
-             'format seasonYear coverImage { large } status nextAiringEpisode { episode airingAt } } } } }'),
+             'format seasonYear coverImage { large } status nextAiringEpisode { episode airingAt } '
+             'relations { edges { relationType node { id type status } } } } } } }'),
+    'parts': ('query ($ids: [Int]) { Page(page: 1, perPage: 50) { media(id_in: $ids) { id type format status '
+              'title { userPreferred } coverImage { large } seasonYear startDate { year month day } '
+              'nextAiringEpisode { episode airingAt } } } }'),
 }
+MAX_PARTS = 50          # sequels read for one list page (one `parts` request)
 
 
 class TransportError(Exception):
@@ -116,6 +124,10 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
 def _variables(name, variables):
     if name == 'viewer':
         return variables is None
+    if name == 'parts':
+        ids = variables.get('ids') if isinstance(variables, dict) else None
+        return (set(variables or {}) == {'ids'} and isinstance(ids, list) and 0 < len(ids) <= MAX_PARTS and len(set(ids)) == len(ids)
+                and all(type(i) is int and 0 < i <= MAX_ID for i in ids))
     return (isinstance(variables, dict) and set(variables) == {'userId', 'type', 'status', 'page', 'perPage'}
             and type(variables['userId']) is int and 0 < variables['userId'] <= MAX_ID and variables['type'] in TYPES
             and variables['status'] in STATUSES and type(variables['page']) is int and 1 <= variables['page'] <= MAX_PAGES
@@ -123,7 +135,7 @@ def _variables(name, variables):
 
 
 class Transport(object):
-    """HTTPS POST to graphql.anilist.co only, the two named queries only, the token only in the Authorization header,
+    """HTTPS POST to graphql.anilist.co only, the named queries only, the token only in the Authorization header,
     bounded time and size, no redirects, no proxy-supplied credentials."""
 
     diagnoses = True   # request() fills `notes` (a consumer checks this flag; a substituted transport may not)
@@ -308,6 +320,75 @@ def page_entries(status, data, media_type, list_status):
     return entries, info['hasNextPage']
 
 
+def unaired_sequels(data, media_type):
+    """{entry media id: [sequel ids]} from a list answer already accepted by page_entries: the related entries AniList
+    calls SEQUEL, of the same type, NOT_YET_RELEASED. Anything unexpected in a relation is skipped (decorative)."""
+    out = {}
+    items = (((data or {}).get('data') or {}).get('Page') or {}).get('mediaList') or []
+    for item in items:
+        media = item.get('media') if isinstance(item, dict) else None
+        relations = media.get('relations') if isinstance(media, dict) else None
+        edges = relations.get('edges') if isinstance(relations, dict) else None
+        if not isinstance(edges, list):
+            continue
+        found = []
+        for edge in edges[:100]:
+            node = edge.get('node') if isinstance(edge, dict) else None
+            if (isinstance(node, dict) and edge.get('relationType') == 'SEQUEL' and node.get('type') == media_type
+                    and node.get('status') == 'NOT_YET_RELEASED' and type(node.get('id')) is int and 0 < node['id'] <= MAX_ID
+                    and node['id'] not in found):
+                found.append(node['id'])
+        if found:
+            out[media['id']] = found
+    return out
+
+
+def part_facts(status, data, media_type):
+    """{id: next_part} from a `parts` answer, in the contract's neutral terms; only entries still not released. Raises
+    ReadRefused on an answer that is not one (the caller leaves next_part out)."""
+    if status != 200 or not isinstance(data, dict) or data.get('errors'):
+        raise ReadRefused(_failure(status, data))
+    media = (((data.get('data') or {}).get('Page') or {}).get('media'))
+    if not isinstance(media, list) or len(media) > MAX_PARTS:
+        raise ReadRefused('bad_response')
+    out = {}
+    for m in media:
+        if not (isinstance(m, dict) and type(m.get('id')) is int and 0 < m['id'] <= MAX_ID and m.get('type') == media_type
+                and m.get('status') == 'NOT_YET_RELEASED'):
+            continue
+        title = m.get('title') if isinstance(m.get('title'), dict) else {}
+        name = title.get('userPreferred') if isinstance(title.get('userPreferred'), str) and TITLE.fullmatch(title['userPreferred']) else None
+        cover = m.get('coverImage') if isinstance(m.get('coverImage'), dict) else {}
+        cover = cover.get('large') if isinstance(cover.get('large'), str) and COVER.fullmatch(cover['large']) else None
+        form = m.get('format').lower() if isinstance(m.get('format'), str) and m['format'].lower() in FORMATS else None
+        year = m.get('seasonYear') if type(m.get('seasonYear')) is int and 1900 < m['seasonYear'] < 2200 else None
+        upcoming = m.get('nextAiringEpisode') if isinstance(m.get('nextAiringEpisode'), dict) else {}
+        ep, at = upcoming.get('episode'), upcoming.get('airingAt')
+        out[m['id']] = dict(media_id=m['id'], title=name, cover=cover, format=form, year=year,
+                            next_airing=dict(episode=ep, at=at) if type(ep) is int and 0 < ep <= 100000 and type(at) is int and 0 < at < MAX_AT else None,
+                            starts=_starts(m.get('startDate')))
+    return out
+
+
+def _starts(raw):
+    """AniList's startDate as far as it is stated: YYYY, YYYY-MM or YYYY-MM-DD, else None."""
+    raw = raw if isinstance(raw, dict) else {}
+    y, mo, d = raw.get('year'), raw.get('month'), raw.get('day')
+    if not (type(y) is int and 1900 < y < 2200):
+        return None
+    if not (type(mo) is int and 1 <= mo <= 12):
+        return '%04d' % y
+    if not (type(d) is int and 1 <= d <= 31):
+        return '%04d-%02d' % (y, mo)
+    return '%04d-%02d-%02d' % (y, mo, d)
+
+
+def _soonest(parts):
+    """Of a title's unaired sequels, the one stated to come first (a dated first episode, else a stated start)."""
+    key = lambda p: (p['next_airing']['at'] if p.get('next_airing') else float('inf'), p.get('starts') or '9999')
+    return min(parts, key=key) if parts else None
+
+
 def _detail(notes):
     """The attempt's privacy-safe diagnostic, or None: {http, media, bytes, reason}, each checked again here."""
     if not isinstance(notes, dict) or not notes:
@@ -489,7 +570,38 @@ class AniListProvider(object):
         with self.lock:
             if self.version == version and not self.stopped and self.connection == 'unknown':
                 self.connection = 'connected'
+        self._parts(entries, unaired_sequels(data, kind) if kind == 'ANIME' else {}, kind, version, cancelled)
         return dict(entries=entries, has_next=more and page < MAX_PAGES, truncated=more and page == MAX_PAGES)
+
+    def _parts(self, entries, sequels, kind, version, cancelled):
+        """0.14.0: each entry's next part that has not aired yet (`next_part`), from ONE `parts` request for the page's
+        unaired sequels. Decorative: when it is not sent or not answered, the entries are returned without it (the list
+        itself was read). Admission, stop and cancel are as for the list read."""
+        wanted = []
+        for mid in [e['media_id'] for e in entries]:
+            for sid in sequels.get(mid, ()):
+                if sid not in wanted and len(wanted) < MAX_PARTS:
+                    wanted.append(sid)
+        if not wanted:
+            return
+        with self.lock:
+            token = self.bundle['token'] if self.bundle is not None and self.version == version and not self.stopped else None
+        if token is None:
+            return
+        try:
+            status, data = self._send('parts', token, dict(ids=wanted), cancelled, self._stored(version))
+            facts = part_facts(status, data, kind)
+        except ReadRefused:
+            return
+        finally:
+            token = None
+        with self.lock:
+            if self.stopped or self.version != version:
+                return
+        for e in entries:
+            part = _soonest([facts[s] for s in sequels.get(e['media_id'], ()) if s in facts])
+            if part is not None:
+                e['next_part'] = part
 
     def check(self, cancelled=None):
         """The stored token's connection, verified with Viewer now: connected | not_connected | needs_attention | unknown.
