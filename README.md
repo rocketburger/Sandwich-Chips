@@ -35,6 +35,7 @@ them from here, and the running app knows only installed packages.
 | `cinema.accounts` | extension: Accounts & Services (Real-Debrid, Premiumize, AniList); sealed secrets, read-only list reads | 0.15.1 |
 | `cinema.watchlists` | extension: lists, tracking policy (read-only), follows, next episodes, the Lists page | 0.13.2 |
 | `cinema.advanced-media` | extension: curated manifests, library information, trailers, chapter imports, source editions, Cadrame editions | 0.15.1 |
+| `cinema.kodi-provider-bridge` | source: search and browse over the installed Kodi add-ons (consumes the platform listing service) | 1.0.0 |
 | `cinema.skin.cinema` | skin (pilot) | 1.1.0 |
 | `cinema.skin.atrium` | skin (pilot) | 1.0.1 |
 

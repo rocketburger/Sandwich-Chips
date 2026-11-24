@@ -1,0 +1,28 @@
+[
+  {
+    "about": "Synthetic: Cinema's platform listing service (cinema.addon-listings/1), as the kit's stand-in with the platform's rules (cancel and the consumer's lifetime checked, an unknown locator expired). Two example add-ons with a search; one lists two films and its next page, the other fails. Ids are stated only where a row's listing states them (identities per action token).",
+    "contract": "cinema.addon-listings", "major": 1, "name": "kodi",
+    "listings": {
+      "sources": [{"id": "plugin.video.example.catalog", "label": "Example Catalog"}, {"id": "plugin.video.example.other", "label": "Example Other"}],
+      "search": {
+        "orbit": [
+          {"source": "plugin.video.example.catalog", "source_label": "Example Catalog", "label": "Movies", "failed": null, "next": "tok-catalog-more",
+           "items": [
+             {"label": "A Quiet Orbit", "folder": false, "media_type": "movie", "detail": null, "metadata": {"title": "A Quiet Orbit", "year": 2026},
+              "actions": [{"id": "tok-play-1", "kind": "play"}, {"id": "tok-ctx-1", "kind": "run", "context": true, "label": "Information"}],
+              "identities": {"tok-play-1": {"item": {"tmdb": "900001"}}}},
+             {"label": "Orbit Beyond", "folder": false, "media_type": "movie", "detail": null, "metadata": {"title": "Orbit Beyond", "year": 2024},
+              "actions": [{"id": "tok-play-2", "kind": "play"}], "identities": {"tok-play-2": null}}
+           ]},
+          {"source": "plugin.video.example.other", "source_label": "Example Other", "label": "Results", "failed": "The addon could not list this.", "next": null, "items": []}
+        ]
+      },
+      "browse": {
+        "tok-catalog-more": {"source": "plugin.video.example.catalog", "next": null, "items": [
+          {"label": "Last Orbit", "folder": false, "media_type": "movie", "detail": null, "metadata": {"title": "Last Orbit", "year": 2023},
+           "actions": [{"id": "tok-play-3", "kind": "play"}], "identities": {}}
+        ]}
+      }
+    }
+  }
+]

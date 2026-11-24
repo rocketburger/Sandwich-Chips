@@ -2,7 +2,7 @@
   "format": 1,
   "id": "sandwich.starter",
   "name": "Sandwich starter (pilot)",
-  "description": "An optional, separate set of chips for a new Sandwich: the metadata and provider adapters, the two skins, Advanced Playlist, Controller, Accounts & Services, Watchlists, Anime and Advanced Media. Nothing in it is installed or turned on unless you trust its key, review its plan and choose.",
+  "description": "An optional, separate set of chips for a new Sandwich: the metadata and provider adapters, the two skins, Advanced Playlist, Controller, Accounts & Services, Watchlists, Anime, Advanced Media and the Kodi Provider Bridge. Nothing in it is installed or turned on unless you trust its key, review its plan and choose.",
   "chips": [
     {"id": "cinema.skin.cinema", "version": "1.1.0"},
     {"id": "cinema.skin.atrium", "version": "1.0.1"},
@@ -19,6 +19,7 @@
     {"id": "cinema.accounts", "version": "0.15.1"},
     {"id": "cinema.watchlists", "version": "0.13.2"},
     {"id": "cinema.anime", "version": "0.9.2"},
-    {"id": "cinema.advanced-media", "version": "0.15.1"}
+    {"id": "cinema.advanced-media", "version": "0.15.1"},
+    {"id": "cinema.kodi-provider-bridge", "version": "1.0.0"}
   ]
 }

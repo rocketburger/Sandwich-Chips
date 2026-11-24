@@ -1,0 +1,11 @@
+{
+  "about": "The listing walk starts from this search. Further calls: one source by name, the failing add-on a note (never the whole answer), an add-on that has no search unsupported, the next-page folder browsed, a play row's identity only as its listing stated it.",
+  "search": "orbit",
+  "calls": [
+    {"op": "search", "args": ["orbit"], "kwargs": {"source": "plugin.video.example.catalog"},
+     "expect": {"status": "ok", "titles": ["A Quiet Orbit", "Orbit Beyond", "More movies from Example Catalog"], "next": "tok-catalog-more"}},
+    {"op": "search", "args": ["orbit"], "expect": {"status": "ok", "note_codes": ["provider_failed"], "next": null}},
+    {"op": "search", "args": ["orbit"], "kwargs": {"source": "plugin.video.not-installed"}, "expect": {"status": "error", "code": "unsupported_operation"}},
+    {"op": "browse", "args": ["tok-catalog-more"], "expect": {"status": "ok", "titles": ["Last Orbit"]}}
+  ]
+}
