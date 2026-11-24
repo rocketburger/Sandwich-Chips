@@ -1,0 +1,35 @@
+{
+  "library": [
+    {"key": "lib-one", "media_type": "movie", "title": "Synthetic Film One", "year": 2001, "ids": {"tmdb": "900001"}},
+    {"media_type": "movie", "title": "Synthetic Library Only", "ids": {"tmdb": "900009"}},
+    {"media_type": "movie"}
+  ],
+  "kept.title-one": {
+    "schema": "cinema.kept-title/1", "key": "title-one", "media_type": "movie", "title": "Synthetic Film One", "year": 2001,
+    "ids": {"tmdb": "900001"}
+  },
+  "kept.title-two": {
+    "schema": "cinema.kept-title/1", "key": "title-two", "media_type": "tvshow", "title": "Synthetic Show Two", "year": 2010,
+    "ids": {"tvdb": "800002"}, "display": {"title": "My Show Two", "supplied": "user"}
+  },
+  "kept.title-bad": {"schema": "something-else", "key": "title-bad", "title": "Not a kept record"},
+  "link.title-one": {
+    "schema": "cinema.discovery-link/1", "key": "title-one", "confirmed": "user",
+    "kept": {"title": "Synthetic Film One", "media_type": "movie", "year": 2001, "ids": {"tmdb": "900001"}},
+    "candidate": {"title": "Synthetic Film One", "media_type": "movie", "year": 2001, "ids": {"tmdb": "900001"}},
+    "provenance": {"input": "discovery", "provider": "synthetic-provider", "provider_label": "Synthetic Provider",
+                   "source": "synthetic.source", "source_label": "Synthetic Source", "query": "Synthetic Film One"}
+  },
+  "link.title-two": {
+    "schema": "cinema.discovery-link/1", "key": "title-two", "confirmed": "user",
+    "kept": {"title": "Synthetic Show Two (renamed since)", "media_type": "tvshow", "year": 2010, "ids": {"tvdb": "800002"}},
+    "candidate": {"title": "Synthetic Show Two", "media_type": "tvshow", "year": 2010, "ids": {"tvdb": "800002"}},
+    "provenance": {"input": "discovery", "provider": "synthetic-provider", "provider_label": "Synthetic Provider", "query": "Synthetic Show Two"}
+  },
+  "chapters.cs0123456789abcdef": {
+    "schema": "cinema.chapter-set.stored/1", "key": "cs0123456789abcdef", "supplier": "user", "confidence": "supplied", "accuracy": "unverified",
+    "binding": {"algorithm": "sha256", "value": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef", "bytes": 1048576, "timeline": "player_clock"},
+    "provenance": {"producer": "Synthetic Producer", "method": "hand-made", "note": "Synthetic fixture"},
+    "chapters": [{"start_ms": 0, "title": "Opening"}, {"start_ms": 60000, "title": "Middle"}, {"start_ms": 120000, "title": "End"}]
+  }
+}

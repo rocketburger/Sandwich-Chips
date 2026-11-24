@@ -2059,6 +2059,12 @@ def start(ctx):
 def stop():
     if instance is not None:
         instance.publisher.stopping()
+        # 0.15.1: wake the workers that sleep on their own event (Enrichment and the kinds built on it, Trailers), so each
+        # sees ctx.stopping (already set by the host) and ends now, not up to a second later, past the host's join.
+        for worker in (instance.enrichment, instance.markers, instance.chapter_candidates, instance.edition_candidates, trailers):
+            wake = getattr(worker, 'wake', None)
+            if wake is not None and getattr(worker, 'ctx', None) is instance.ctx:
+                wake.set()
     if discovery is not None:
         discovery.close()
         discovery.client.close()  # its calls in flight are withdrawn; nobody else's
