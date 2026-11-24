@@ -6,10 +6,14 @@
 // from the page core (web/app.js Lists and title-card.mjs follow/tracking, alpha bf), which no longer knows any of it.
 
 // ---- Words (owned here) -----------------------------------------------------------------------------------------------
-export const LIST_SECTIONS = [['current', 'Continue watching'], ['next', 'Next up'], ['upcoming', 'Upcoming'], ['planning', 'Plan to watch'],
+// 0.12.0 (2026-11-24, user report: "Continue watching and Next up are pretty much the same thing"): Next up is part of
+// Continue watching (each title of the list says its next episode), and Upcoming lists what airs from Continue watching
+// and Plan to watch. Both are poster tiles, as every other list is.
+export const LIST_SECTIONS = [['current', 'Continue watching'], ['upcoming', 'Upcoming'], ['planning', 'Plan to watch'],
   ['completed', 'Completed'], ['paused', 'On hold'], ['dropped', 'Dropped'], ['repeating', 'Rewatching'], ['following', 'Following']];
 const SECTION_LABEL = Object.fromEntries(LIST_SECTIONS);
-const LOCAL_SECTIONS = ['next', 'upcoming'];   // from the series followed on this device, no account needed
+const LOCAL_SECTIONS = ['current', 'upcoming'];   // also from the series followed on this device, no account needed
+const UPCOMING_FROM = ['current', 'planning'];    // the account lists Upcoming reads (their first page each)
 // Following (2026-11-17, moved from the page core's "Manage following" screen): every local follow, to open or stop.
 export const STOP_NOTE = 'Only the follow on this device goes. Your lists on any list service, your tracking choice, where you stopped watching and the episodes you watched stay as they are.';
 // A connection a read may be tried with: "connected", or "unknown" (a stored connection not verified since Cinema
@@ -53,6 +57,46 @@ export function listSource(section, service) {
   return account || null;
 }
 
+// ---- Continue watching and Upcoming tiles (0.12.0) -----------------------------------------------------------------------
+const day = at => new Date(at * 1000).toISOString().slice(0, 10);
+// The stated ids of a list entry or a next-episode row ("ns:value"), and an installment locator when one is stated.
+export const pairsOf = i => new Set(Object.entries(i?.ids || i?.media?.ids || {}).map(([k, v]) => `${k}:${v}`).concat(i?.installment ? [`@${i.installment}`] : []));
+const shares = (a, b) => [...a].some(p => b.has(p));
+const AHEAD = {next_aired: 2, upcoming: 1};
+// Of the account's row and this device's row for one title, the one further along (a later episode; at the same
+// episode, an aired one): an episode finished in Cinema counts even though the service was never told.
+export function furthest(account, local) {
+  const rank = r => r && AHEAD[r.state] ? [r.episode || 0, AHEAD[r.state]] : null;
+  const a = rank(account), l = rank(local);
+  if (!l) return account || null;
+  if (!a) return local;
+  return l[0] > a[0] || (l[0] === a[0] && l[1] > a[1]) ? local : account;
+}
+// A Continue watching tile: the list entry (title, cover, the service's count) and what comes next for it.
+export function continueTile(entry, row, serviceLabel, followed = false) {
+  const base = {title: entry.title || 'Untitled', meta: [entry.format, entry.year].filter(Boolean).join(' · ') || null, art: entry.poster || null,
+    ids: entry.media?.ids || null};
+  const count = listCaption(entry, serviceLabel) + (followed && entry.local == null ? ' · also followed on this device' : '');
+  if (row?.state === 'next_aired') return {...base, badge: `Episode ${row.episode}`, subtitle: `Next to watch${row.returning ? ' (next part)' : ''} · ${count}`, row, open: 'next'};
+  if (row?.state === 'upcoming') return {...base, badge: 'Upcoming', subtitle: `Episode ${row.episode} ${row.at ? 'airs ' + day(row.at) : 'not aired yet'} · ${count}`};
+  if (row?.state === 'caught_up') return {...base, badge: 'Caught up', subtitle: count};
+  return {...base, subtitle: count};
+}
+// A series followed on this device that is not on the account's list: its next aired episode.
+export const followedTile = row => ({title: row.label || 'Untitled', badge: `Episode ${row.episode}`,
+  subtitle: `Next to watch${row.part && row.part !== row.label ? ' · ' + row.part : ''} · Followed on this device`, row, open: 'next'});
+// An Upcoming tile: a title on one of the account's lists that still airs, its next episode and when.
+export function upcomingTile(entry, status) {
+  const nxt = entry.next_airing || null;
+  return {title: entry.title || 'Untitled', badge: nxt?.episode ? `Episode ${nxt.episode}` : 'Upcoming', art: entry.poster || null,
+    meta: [entry.format, entry.year].filter(Boolean).join(' · ') || null, ids: entry.media?.ids || null, at: nxt?.at || null,
+    subtitle: `${nxt?.at ? 'Airs ' + day(nxt.at) : 'Date not announced'} · ${SECTION_LABEL[status]}`};
+}
+export const followedUpcomingTile = row => ({title: row.label || 'Untitled', badge: `Episode ${row.episode}`, at: row.at || null,
+  subtitle: `${row.at ? 'Airs ' + day(row.at) : 'Date not announced'} · Followed on this device`, row, open: 'title'});
+// What airs soonest first; a title with no announced date last (in list order).
+export const bySoonest = tiles => tiles.map((t, i) => [t, i]).sort(([a, i], [b, j]) => (a.at || Infinity) - (b.at || Infinity) || i - j).map(([t]) => t);
+
 // ---- The Lists screen ---------------------------------------------------------------------------------------------------
 const callId = () => { const b = new Uint8Array(12);globalThis.crypto.getRandomValues(b);return Array.from(b, x => x.toString(16).padStart(2, '0')).join(''); };
 export class ListsScreen {
@@ -73,7 +117,7 @@ export class ListsScreen {
     if (!mine()) return;
     const service = services.find(s => s.connection === 'connected') || services.find(s => usableConnection(s.connection)) || services[0] || null;
     this.state = {...this.state, opened: true, services, service: service?.id || null, page: 1, confirm: null,
-      section: hint === 'following' ? 'following' : usableConnection(service?.connection) ? 'current' : 'next'};
+      section: hint === 'following' ? 'following' : 'current'};
     return this.load(false);
   }
   choose(section) { if (!SECTION_LABEL[section]) return;this.state.section = section;return this.load(false); }
@@ -103,36 +147,66 @@ export class ListsScreen {
         hasNext = (r.page || 1) < (r.pages || 1);
         if (!items.length && !more) message = 'You follow no series on this device. Follow one from its card.';
         else if (!more) message = `${r.total} ${r.total === 1 ? 'series' : 'series'} on this device. Choose one to open it or stop following it.`;
-      } else if (LOCAL_SECTIONS.includes(want.section)) {
+      } else if (want.section === 'current') {
+        // Continue watching (0.12.0): the account's list as poster tiles, each saying what comes next for it (the
+        // account's next episode, or this device's when it is further along), then the series followed on this device
+        // that are not on the list. A later page decorates its titles with the rows read for the first.
+        const asked = usableConnection(service?.connection);
         const call = callId(), call2 = callId();
-        this.calls = [call, call2];
-        const fromAccount = usableConnection(service?.connection)
-          ? this.lists.read('accountnext', {service: service.id, call: call2}).catch(error => ({items: [], error: error.message})) : Promise.resolve({items: []});
-        const [account, local] = await Promise.all([fromAccount, this.lists.read('upnext', {call}).catch(error => ({items: [], error: error.message}))]);
+        if (!more) this.calls = [call, call2];
+        const listRead = asked ? this.lists.read('list', {service: service.id, kind: (service.kinds || [])[0] || null, status: 'current', page: want.page})
+          .catch(error => ({state: 'refused', code: null, error: error.message, entries: []})) : Promise.resolve(null);
+        const nextRead = more ? Promise.resolve(st.next || {account: {items: []}, local: {items: []}}) : Promise.all([
+          asked ? this.lists.read('accountnext', {service: service.id, call: call2}).catch(error => ({items: [], error: error.message})) : Promise.resolve({items: []}),
+          this.lists.read('upnext', {call}).catch(error => ({items: [], error: error.message}))]).then(([account, local]) => ({account, local}));
+        const [page, next] = await Promise.all([listRead, nextRead]);
         if (!current()) return;
-        const state = want.section === 'next' ? 'next_aired' : 'upcoming', seen = [];
-        // The same installment and episode from both the account and this device is one tile that says both. Matched by
-        // a shared stated id (2026-11-21): an account row decided from the list alone has ids but no installment locator.
-        const pairs = i => new Set(Object.entries(i.ids || {}).map(([k, v]) => `${k}:${v}`).concat(i.installment ? [`@${i.installment}`] : []));
-        for (const [origin, list] of [['account', account.items || []], ['local', local.items || []]]) for (const i of list) {
-          if (i.state !== state) continue;
-          const mine = pairs(i), row = seen.find(s => s.episode === i.episode && [...mine].some(p => s.pairs.has(p)))?.made;
-          if (row) { row.subtitle += ' · also followed on this device';continue; }
-          const made = {title: i.label || 'Untitled', subtitle: nextCaption(i, want.section, origin), row: i, open: want.section === 'next' ? 'next' : 'title'};
-          seen.push({pairs: mine, episode: i.episode, made});items.push(made);
+        st.next = next;
+        const accountRows = next.account.items || [], localRows = next.local.items || [];
+        const placed = new Set();
+        for (const e of (page?.state === 'ok' ? page.entries : [])) {
+          const mine = pairsOf(e.media);
+          const account = accountRows.find(r => shares(pairsOf(r), mine)), local = localRows.find(r => shares(pairsOf(r), mine));
+          if (local) placed.add(local);
+          items.push(continueTile(e, furthest(account, local), service.label, !!local));
         }
-        const uncertain = (account.items || []).filter(i => i.state === 'uncertain' || i.state === 'unavailable').length;
-        // An account list that was not READ is never "nothing new": only what was read is. A list read only in part keeps
-        // its rows, names the lists not read, and says nothing is new only about what was read.
-        const asked = usableConnection(service?.connection), readState = account.error ? 'refused' : (account.account?.state || 'ok');
-        const unread = asked && readState !== 'ok';
-        const empty = want.section === 'next'
-          ? (asked && !unread ? 'Nothing new to watch from your list or the series you follow.' : 'Nothing new to watch from the series you follow on this device.')
-          : (asked && !unread ? 'Nothing announced yet.' : 'Nothing announced yet for the series you follow on this device.');
-        const missing = (account.account?.failed || []).map(f => SECTION_LABEL[f.status] || f.status);
-        const partial = readState === 'partial' ? `Only part of your ${service.label} list could be read: ${missing.join(' and ')} could not be read. ${listProblemText(service.label, account.account.code)}` : '';
-        message = [!items.length ? empty : '', unread ? (account.error || partial || listProblemText(service.label, account.account.code)) : '',
-          uncertain ? `${uncertain} of your list's titles could not be placed exactly (not guessed).` : '', local.error || ''].filter(Boolean).join(' ');
+        if (!more) for (const r of localRows) if (!placed.has(r) && r.state === 'next_aired' && !items.some(t => t.row && shares(pairsOf(t.row), pairsOf(r)))) items.push(followedTile(r));
+        hasNext = page?.state === 'ok' && !!page.has_next;
+        const uncertain = accountRows.filter(i => i.state === 'uncertain' || i.state === 'unavailable').length;
+        const readState = next.account.error ? 'refused' : (next.account.account?.state || 'ok');
+        const missing = (next.account.account?.failed || []).map(f => SECTION_LABEL[f.status] || f.status);
+        const nextProblem = asked && readState !== 'ok' && !more ? (readState === 'partial'
+          ? `Only part of your ${service.label} list could be read: ${missing.join(' and ')} could not be read. ${listProblemText(service.label, next.account.account.code)}`
+          : `What comes next could not be read: ${next.account.error || listProblemText(service.label, next.account.account?.code)}`) : '';
+        const empty = asked ? (page.state === 'ok' ? 'Nothing on this list.' : '') : localRows.length ? ''
+          : service ? `Nothing to continue: you follow no series on this device. Connect ${service.label} in Settings › Extensions › Accounts & Services to see your list.`
+            : 'Nothing to continue: you follow no series on this device.';
+        message = [!items.length && !more ? empty : '', asked && page.state !== 'ok' ? (page.error || listProblemText(service.label, page.code)) : '', nextProblem,
+          uncertain && !more ? `For ${uncertain} of your list's titles, what comes next could not be placed exactly (not guessed).` : '',
+          !more ? next.local.error || '' : ''].filter(Boolean).join(' ');
+      } else if (want.section === 'upcoming') {
+        // Upcoming (0.12.0): every title on Continue watching and Plan to watch that still airs, with its next episode
+        // and when (the list's own airing facts: nothing else is read), whatever your progress; then what the series
+        // followed on this device announce. Soonest first.
+        const asked = usableConnection(service?.connection);
+        const call = callId();this.calls = [call];
+        const reads = UPCOMING_FROM.map(status => asked ? this.lists.read('list', {service: service.id, kind: (service.kinds || [])[0] || null, status, page: 1})
+          .catch(error => ({state: 'refused', error: error.message, entries: []})) : Promise.resolve(null));
+        const [pages, local] = await Promise.all([Promise.all(reads), this.lists.read('upnext', {call}).catch(error => ({items: [], error: error.message}))]);
+        if (!current()) return;
+        const tiles = [], seen = new Set();
+        pages.forEach((page, i) => { for (const e of (page?.state === 'ok' ? page.entries : [])) {
+          const key = [...pairsOf(e.media)].sort().join('|');
+          if ((e.airing === true || e.next_airing) && !seen.has(key)) { seen.add(key);tiles.push(upcomingTile(e, UPCOMING_FROM[i])); }
+        } });
+        for (const r of local.items || []) if (r.state === 'upcoming' && !tiles.some(t => shares(pairsOf(t), pairsOf(r)))) tiles.push(followedUpcomingTile(r));
+        items = bySoonest(tiles);
+        const failed = pages.map((p, i) => p && p.state !== 'ok' ? [UPCOMING_FROM[i], p] : null).filter(Boolean);
+        const anyMore = pages.some(p => p?.state === 'ok' && p.has_next);
+        message = [!items.length ? (asked && !failed.length ? 'Nothing on your Continue watching or Plan to watch lists is airing or announced, and nothing is announced for the series you follow on this device.'
+          : 'Nothing announced for the series you follow on this device.') : '',
+        failed.length ? `${failed.map(([s]) => SECTION_LABEL[s]).join(' and ')} could not be read: ${failed[0][1].error || listProblemText(service.label, failed[0][1].code)}` : '',
+        anyMore ? 'Only the first page of each list was read.' : '', local.error || ''].filter(Boolean).join(' ');
       } else if (!service || !usableConnection(service.connection)) {
         message = service ? `Connect ${service.label} in Settings › Extensions › Accounts & Services to see this list. Connecting only reads it: nothing is tracked or sent.`
           : 'No list service can be read yet.';
@@ -165,9 +239,9 @@ export class ListsScreen {
     // tabs, never between the page title and the tabs.
     const service = st.services.find(s => s.id === st.service);
     const note = st.loading ? null : st.message || null;
-    sections.push({items: [{kind: 'list', id: 'titles', layout: LOCAL_SECTIONS.includes(st.section) || st.section === 'following' ? 'rows' : 'tiles',
+    sections.push({items: [{kind: 'list', id: 'titles', layout: st.section === 'following' ? 'rows' : 'tiles',
       label: [SECTION_LABEL[st.section], listSource(st.section, service)].filter(Boolean).join(' · ') || null,
-      items: st.items.map((e, i) => ({id: 'e' + i, title: e.title, subtitle: e.subtitle, meta: e.meta || null, art: e.art || null})),
+      items: st.items.map((e, i) => ({id: 'e' + i, title: e.title, badge: e.badge || null, subtitle: e.subtitle, meta: e.meta || null, art: e.art || null})),
       more: st.hasNext ? 'more' : null, moreLabel: 'More'},
       // a text right after the list (not the list's own `empty`, which is kept short: these explanations are longer)
       ...(note ? [{kind: 'text', text: note, tone: 'muted'}] : [])]});
