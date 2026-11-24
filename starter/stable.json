@@ -6,19 +6,19 @@
   "chips": [
     {"id": "cinema.skin.cinema", "version": "1.1.0"},
     {"id": "cinema.skin.atrium", "version": "1.0.1"},
-    {"id": "cinema.metadata.tmdb", "version": "2.0.0"},
-    {"id": "cinema.metadata.franchises", "version": "2.0.0"},
-    {"id": "cinema.metadata.tenrai", "version": "0.2.0"},
+    {"id": "cinema.metadata.tmdb", "version": "2.0.1"},
+    {"id": "cinema.metadata.franchises", "version": "2.0.1"},
+    {"id": "cinema.metadata.tenrai", "version": "0.2.1"},
     {"id": "cinema.identity.anibridge", "version": "0.2.0"},
-    {"id": "cinema.chapters.chaptersdb", "version": "0.1.1"},
-    {"id": "cinema.markers.theintrodb", "version": "0.1.1"},
+    {"id": "cinema.chapters.chaptersdb", "version": "0.1.2"},
+    {"id": "cinema.markers.theintrodb", "version": "0.1.2"},
     {"id": "cinema.editions.cadrame", "version": "0.2.1"},
-    {"id": "cinema.trailers.kinocheck", "version": "1.0.1"},
+    {"id": "cinema.trailers.kinocheck", "version": "1.0.2"},
     {"id": "cinema.advanced-playlist", "version": "0.11.0"},
-    {"id": "cinema.controller", "version": "0.4.3"},
-    {"id": "cinema.accounts", "version": "0.14.0"},
-    {"id": "cinema.watchlists", "version": "0.13.1"},
-    {"id": "cinema.anime", "version": "0.9.1"},
-    {"id": "cinema.advanced-media", "version": "0.15.0"}
+    {"id": "cinema.controller", "version": "0.4.4"},
+    {"id": "cinema.accounts", "version": "0.15.1"},
+    {"id": "cinema.watchlists", "version": "0.13.2"},
+    {"id": "cinema.anime", "version": "0.9.2"},
+    {"id": "cinema.advanced-media", "version": "0.15.1"}
   ]
 }

@@ -8,7 +8,14 @@ Every chip in `chips/` must pass these checks before its version is listed in a 
   (`tests/test_metadata_contract.py`). A field the contract does not describe, or an answer it cannot read, fails.
 - **Type checks** (2026-11-23, chip standards step 7b): a new chip starts from core's starter for its type
   (`templates/`: metadata, source, feature, account provider, skin), and core's `engine/chip_conformance.py <folder>`
-  runs that type's checks offline against its own fixtures. The shipped chips are not yet run through it.
+  runs that type's checks offline against its own fixtures. Since 2026-11-24 it checks EVERY role a chip plays
+  (metadata, metadata-legacy for api 1, account, source, service:<contract>, backend, page, signals, skin), and every
+  shipped chip carries its own `fixtures/` (synthetic, offline) and a README `## Checklist`: run it over `chips/*`.
+  Metadata api 1 chips are reported `legacy` (read through core's cinema_compat, pending migration), never as api 2
+  conformant. A rule a chip does not meet on purpose is excused only in the kit's own EXCEPTIONS table, and printed.
+- **Runtime boundary** (2026-11-24): a chip folder's root `README.md`, `fixtures/` and `tests/` are developer-only
+  (`tools/build_catalogue.py` DEVELOPER_ONLY): never packaged. An artifact holds exactly the runtime files; a change to
+  developer files leaves its bytes, a runtime change needs a new version.
 - **Behaviour checks:** install, update, remove and lifetime run in core's test suite (`tests/test_chips.py`, `tests/test_chips_routes.py`) and its local-catalogue validation (`research/provider-extraction-2026-11-18/lifecycle.py` in the Sandwich repository).
 
 **Manifest and artifact**

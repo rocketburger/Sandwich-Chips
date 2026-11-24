@@ -22,19 +22,19 @@ them from here, and the running app knows only installed packages.
 
 | Chip | Kind | Version |
 |---|---|---|
-| `cinema.metadata.tmdb` | metadata: details, groups, trailers, episode details, search standing, edition facts (TMDB; its attribution `notice` is in its manifest; metadata api 2) | 2.0.0 |
-| `cinema.metadata.franchises` | metadata: cross-media franchises and a title's other editions (Wikidata, CC0) | 2.0.0 |
-| `cinema.metadata.tenrai` | metadata: anime information (Tenrai) | 0.2.0 |
+| `cinema.metadata.tmdb` | metadata: details, groups, trailers, episode details, search standing, edition facts (TMDB; its attribution `notice` is in its manifest; metadata api 2) | 2.0.1 |
+| `cinema.metadata.franchises` | metadata: cross-media franchises and a title's other editions (Wikidata, CC0) | 2.0.1 |
+| `cinema.metadata.tenrai` | metadata: anime information (Tenrai) | 0.2.1 |
 | `cinema.identity.anibridge` | identity: cross-ids and one season's episode correspondence (AniBridge, MIT; NOTICE.md) | 0.2.0 |
-| `cinema.chapters.chaptersdb` | chapters (ChaptersDB) | 0.1.1 |
-| `cinema.markers.theintrodb` | markers (TheIntroDB) | 0.1.1 |
+| `cinema.chapters.chaptersdb` | chapters (ChaptersDB) | 0.1.2 |
+| `cinema.markers.theintrodb` | markers (TheIntroDB) | 0.1.2 |
 | `cinema.editions.cadrame` | Accounts provider: access to Cadrame's public API (CC0), records only; Advanced Media reads what they mean | 0.2.1 |
-| `cinema.trailers.kinocheck` | trailers (KinoCheck) | 1.0.1 |
+| `cinema.trailers.kinocheck` | trailers (KinoCheck) | 1.0.2 |
 | `cinema.advanced-playlist` | page extension: Next Up, continuation, playlists | 0.11.0 |
-| `cinema.controller` | page extension: controller layouts and pointer (core keeps the controller host) | 0.4.3 |
-| `cinema.accounts` | extension: Accounts & Services (Real-Debrid, Premiumize, AniList); sealed secrets, read-only list reads | 0.14.0 |
-| `cinema.watchlists` | extension: lists, tracking policy (read-only), follows, next episodes, the Lists page | 0.13.1 |
-| `cinema.advanced-media` | extension: curated manifests, library information, trailers, chapter imports, source editions, Cadrame editions | 0.15.0 |
+| `cinema.controller` | page extension: controller layouts and pointer (core keeps the controller host) | 0.4.4 |
+| `cinema.accounts` | extension: Accounts & Services (Real-Debrid, Premiumize, AniList); sealed secrets, read-only list reads | 0.15.1 |
+| `cinema.watchlists` | extension: lists, tracking policy (read-only), follows, next episodes, the Lists page | 0.13.2 |
+| `cinema.advanced-media` | extension: curated manifests, library information, trailers, chapter imports, source editions, Cadrame editions | 0.15.1 |
 | `cinema.skin.cinema` | skin (pilot) | 1.1.0 |
 | `cinema.skin.atrium` | skin (pilot) | 1.0.1 |
 
