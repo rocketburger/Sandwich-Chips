@@ -3,7 +3,7 @@
   "type": "metadata",
   "provides": "markers",
   "api": 1,
-  "version": "0.1.1",
+  "version": "0.1.2",
   "name": "TheIntroDB",
   "description": "Intro, recap, credits and preview times for a title, from TheIntroDB's public API (v4). Title-level information about the release TheIntroDB measured, not verified for the video you play. Off until you turn it on; an API key is optional.",
   "module": "provider.py",

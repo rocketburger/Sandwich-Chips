@@ -101,15 +101,18 @@ def parse(data, identity):
         raise ValueError('unexpected media type')
     if identity.get('media_type') == 'episode' and (data.get('season') != identity.get('season') or data.get('episode') != identity.get('episode')):
         raise ValueError('coordinates not echoed')  # the API echoes the caller's coordinates; anything else is not this query
-    markers = []
+    markers, listed = [], 0
     for kind in KINDS:
         entries = data.get(kind)
         if entries is None:
             continue
         if not isinstance(entries, list):
             raise ValueError('unexpected segment list')
+        listed += sum(1 for e in entries[:MAX_PER_KIND] if not (isinstance(e, dict) and e.get('end_ms') == 0))
         markers.extend(m for m in (_segment(kind, e) for e in entries[:MAX_PER_KIND]) if m)
     if not markers:
+        if listed:
+            raise ValueError('no usable segment')  # segments were listed but none is readable: a failure, never none
         return None
     measured = data.get('group_duration_ms')
     return dict(measured_ms=measured if type(measured) is int and measured > 0 else None, markers=markers)

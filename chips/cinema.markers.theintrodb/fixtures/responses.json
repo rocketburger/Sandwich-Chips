@@ -1,0 +1,87 @@
+{
+  "https://api.theintrodb.org/v4/media?tvdb_id=7200001&season=1&episode=1&mapping=default&details=true": {
+    "status": 200,
+    "body": {
+      "tvdb_id": 7200001,
+      "type": "tv",
+      "season": 1,
+      "episode": 1,
+      "group_duration_ms": 1380000,
+      "intro": [
+        {"start_ms": 60000, "end_ms": 90000, "confidence": 0.9, "submission_count": 4}
+      ],
+      "recap": [
+        {"start_ms": null, "end_ms": 45000, "confidence": 0.7, "submission_count": 2}
+      ],
+      "credits": [
+        {"start_ms": 1320000, "end_ms": null, "confidence": 0.8, "submission_count": 3},
+        {"start_ms": 1300000, "end_ms": 0, "confidence": 0.2, "submission_count": 1}
+      ]
+    }
+  },
+  "https://api.theintrodb.org/v4/media?tvdb_id=7200001&season=1&episode=2&mapping=default&details=true": {
+    "status": 404,
+    "body": {"error": "Episode not found", "code": "episode_not_found"}
+  },
+  "https://api.theintrodb.org/v4/media?tvdb_id=7200001&season=1&episode=3&mapping=default&details=true": {
+    "status": 200,
+    "body": {
+      "tvdb_id": 7200001,
+      "type": "tv",
+      "season": 1,
+      "episode": 1,
+      "intro": [{"start_ms": 60000, "end_ms": 90000}]
+    }
+  },
+  "https://api.theintrodb.org/v4/media?tmdb_id=720002&details=true": {
+    "status": 200,
+    "body": {
+      "tvdb_id": 7200002,
+      "type": "movie",
+      "group_duration_ms": 6000000,
+      "credits": [
+        {"start_ms": 5700000, "end_ms": null, "confidence": 0.95, "submission_count": 6}
+      ]
+    }
+  },
+  "https://api.theintrodb.org/v4/media?tmdb_id=720003&details=true": {
+    "status": 404,
+    "body": {"error": "No submissions", "code": "no_submissions"}
+  },
+  "https://api.theintrodb.org/v4/media?tmdb_id=720004&details=true": {
+    "status": 500,
+    "body": {"error": "Internal server error"}
+  },
+  "https://api.theintrodb.org/v4/media?tmdb_id=720005&details=true": {
+    "status": 429,
+    "headers": {"Retry-After": "10"},
+    "body": {"error": "Too many requests"}
+  },
+  "https://api.theintrodb.org/v4/media?tmdb_id=720006&details=true": {
+    "status": 200,
+    "body": {
+      "tvdb_id": 7200006,
+      "type": "tv",
+      "season": 1,
+      "episode": 1,
+      "intro": [{"start_ms": 60000, "end_ms": 90000}]
+    }
+  },
+  "https://api.theintrodb.org/v4/media?tmdb_id=720007&details=true": {
+    "status": 200,
+    "body": {
+      "tvdb_id": 7200007,
+      "type": "movie",
+      "intro": [{"start_ms": 90000, "end_ms": 60000}],
+      "credits": [{"start_ms": "late", "end_ms": null}]
+    }
+  },
+  "https://api.theintrodb.org/v4/media?tmdb_id=720008&details=true": {
+    "status": 200,
+    "body": {
+      "tvdb_id": 7200008,
+      "type": "movie",
+      "credits": [{"start_ms": 5000000, "end_ms": 0}]
+    }
+  }
+}

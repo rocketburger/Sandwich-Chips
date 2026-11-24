@@ -73,7 +73,10 @@ def _get(fetch, path):
 def _sets(listed, title_ref):
     if not isinstance(listed, list):
         raise ValueError('unexpected chapters')
-    return [s for s in (parse_set(x, title_ref) for x in listed[:MAX_SETS]) if s]
+    sets = [s for s in (parse_set(x, title_ref) for x in listed[:MAX_SETS]) if s]
+    if listed and not sets:
+        raise ValueError('no usable chapter set')  # sets were listed but none is readable: a failure, never none
+    return sets
 
 
 def lookup(identity, settings, fetch):

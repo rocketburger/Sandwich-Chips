@@ -1,0 +1,16 @@
+[
+  {"about": "the first lookup, before any dataset is published (its download only starts now): no data yet is a failure, retried, never none",
+   "before_dataset": true, "operation": "identity", "query": {"media_type": "tvshow", "ids": {"anilist": "940009"}}, "expect": {"state": "failed"}},
+  {"about": "an AniList entry the dataset maps to one regular season of one show (TMDB, TVDB, IMDb): work and installment relations, with the season's plain episode ranges",
+   "operation": "identity", "query": {"media_type": "tvshow", "ids": {"anilist": "940001"}}, "expect": {"state": "ok"}},
+  {"about": "a MyAnimeList entry the dataset maps to exactly one movie: an item relation",
+   "operation": "identity", "query": {"media_type": "movie", "ids": {"mal": "940002"}}, "expect": {"state": "ok"}},
+  {"about": "the dataset states the entry explicitly unmapped (every range null): a stated absence",
+   "operation": "identity", "query": {"media_type": "tvshow", "ids": {"anilist": "940003"}}, "expect": {"state": "none", "code": "no_record"}},
+  {"about": "the whole published dataset has no entry for this AniList id: a stated absence",
+   "operation": "identity", "query": {"media_type": "tvshow", "ids": {"anilist": "940004"}}, "expect": {"state": "none", "code": "no_record"}},
+  {"about": "the entry maps to two different shows: nothing unambiguous is stated, so no relation is answered",
+   "operation": "identity", "query": {"media_type": "tvshow", "ids": {"anilist": "940005"}}, "expect": {"state": "none", "code": "no_record"}},
+  {"about": "a title with no id it reads (a TMDB id only): it is not asked",
+   "operation": "identity", "query": {"media_type": "tvshow", "ids": {"tmdb": "840001"}}, "expect": {"state": "none", "code": "unsupported"}}
+]

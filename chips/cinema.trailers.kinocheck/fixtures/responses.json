@@ -1,0 +1,71 @@
+{
+  "https://api.kinocheck.com/movies?tmdb_id=730001&language=en": {
+    "status": 200,
+    "body": {
+      "id": "syn1",
+      "tmdb_id": 730001,
+      "imdb_id": "tt0730001",
+      "language": "en",
+      "title": "Example Film",
+      "url": "https://www.kinocheck.com/film/syn1/example-film",
+      "trailer": {
+        "youtube_video_id": "SynTrailr01",
+        "title": "Example Film Official Trailer",
+        "language": "en",
+        "categories": ["Trailer"],
+        "thumbnail": "https://img.example.invalid/syn1.jpg",
+        "url": "https://www.kinocheck.com/trailer/syn1/example-film-trailer"
+      },
+      "videos": [
+        {"youtube_video_id": "SynTrailr01", "title": "Example Film Official Trailer", "language": "en", "categories": ["Trailer"]},
+        {"youtube_video_id": "SynTrailr02", "title": "Example Film Trailer 2", "language": "en", "categories": ["Trailer"]},
+        {"youtube_video_id": "SynTrailrNL", "title": "Example Film Teaser Trailer", "categories": ["Trailer"]},
+        {"youtube_video_id": "SynFeature1", "title": "Example Film Featurette", "language": "en", "categories": ["Featurette"]},
+        {"youtube_video_id": "SynTrailrDE", "title": "Example Film Trailer (German)", "language": "de", "categories": ["Trailer"]}
+      ]
+    }
+  },
+  "https://api.kinocheck.com/movies?imdb_id=tt0730005&language=en": {
+    "status": 200,
+    "body": {
+      "id": "syn5",
+      "tmdb_id": 730005,
+      "imdb_id": "tt0730005",
+      "language": "en",
+      "title": "Example Film Five",
+      "trailer": {"youtube_video_id": "SynTrailr05", "title": "Example Film Five Trailer", "language": "en", "categories": ["Trailer"]},
+      "videos": []
+    }
+  },
+  "https://api.kinocheck.com/movies?tmdb_id=730002&language=en": {
+    "status": 200,
+    "body": {"error": "Movie not found", "message": "No movie with this id"}
+  },
+  "https://api.kinocheck.com/movies?tmdb_id=730003&language=en": {
+    "status": 200,
+    "body": {
+      "id": "syn1",
+      "tmdb_id": 730001,
+      "imdb_id": "tt0730001",
+      "language": "en",
+      "title": "Example Film",
+      "trailer": {"youtube_video_id": "SynTrailr01", "title": "Example Film Official Trailer", "language": "en", "categories": ["Trailer"]},
+      "videos": []
+    }
+  },
+  "https://api.kinocheck.com/movies?tmdb_id=730006&language=en": {
+    "status": 200,
+    "body": ["unexpected", "list"]
+  },
+  "https://api.kinocheck.com/movies?tmdb_id=730007&language=en": {
+    "status": 500,
+    "body": {"error": "Internal server error"}
+  },
+  "https://api.kinocheck.com/movies?tmdb_id=730008&language=en": {
+    "status": 404
+  },
+  "https://api.kinocheck.com/shows?tmdb_id=730004&language=en": {
+    "status": 429,
+    "headers": {"Retry-After": "60"}
+  }
+}

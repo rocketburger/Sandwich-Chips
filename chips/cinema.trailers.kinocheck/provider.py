@@ -61,8 +61,11 @@ def _video(raw, language):
         return None
     categories = [c for c in raw.get('categories') or [] if isinstance(c, str)][:4] if isinstance(raw.get('categories'), list) else []
     title = raw.get('title') if isinstance(raw.get('title'), str) else None
-    return dict(transport='youtube', video=raw['youtube_video_id'], title=(title or '').strip()[:160] or None,
-                language=(lang or language).lower()[:2], categories=categories)
+    video = dict(transport='youtube', video=raw['youtube_video_id'], title=(title or '').strip()[:160] or None,
+                 categories=categories)
+    if lang:
+        video['language'] = lang.lower()[:2]  # only a language the service states (none is never filled in)
+    return video
 
 
 def trailers(body, language):
@@ -119,5 +122,12 @@ def lookup(identity, settings, fetch):
         if code:
             raise ProviderError('KinoCheck answered %s' % code)  # status only, never the URL or key
         raise
+    if not isinstance(body, dict):
+        raise ProviderError('KinoCheck answered an unreadable body')
+    if body.get('error'):
+        return None  # documented: an unknown id (no match)
+    asked_key, asked_id = next(iter(asked[1].items()))
+    if str(body.get(asked_key)) != asked_id:
+        raise ProviderError('KinoCheck answered another title')  # the asked id must be echoed
     found = trailers(body, language)
     return dict(trailers=found) if found else None

@@ -1,0 +1,175 @@
+{
+  "https://chaptersdb.com/api/v1/show/tt0900101": {
+    "status": 200,
+    "body": {
+      "id": "syn-show-101",
+      "slug": "example-film-one",
+      "title": "Example Film One",
+      "type": "movie",
+      "year": 2001,
+      "tvdbId": null,
+      "imdbId": "tt0900101",
+      "chapterCount": 2,
+      "chapters": [
+        {
+          "id": "syn-set-1001",
+          "entries": [
+            {"time": "00:00:00.000", "name": "Opening"},
+            {"time": "00:12:30.500", "name": "The Middle"},
+            {"time": "01:05:00.250", "name": "Ending"}
+          ],
+          "note": "Synthetic set",
+          "upvotes": 3,
+          "downvotes": 0,
+          "uploaderName": "synthetic-uploader",
+          "createdAt": "2026-01-01T00:00:00Z"
+        },
+        {
+          "id": "syn-set-1002",
+          "entries": [
+            {"time": "00:00:00.000", "name": "Start"},
+            {"time": "0:10", "name": "Not a strict time"}
+          ],
+          "note": null,
+          "upvotes": 0,
+          "downvotes": 1,
+          "uploaderName": "synthetic-uploader",
+          "createdAt": "2026-01-02T00:00:00Z"
+        }
+      ]
+    }
+  },
+  "https://chaptersdb.com/api/v1/show/tt0900102": {
+    "status": 404,
+    "body": {"error": "Show not found or not approved"}
+  },
+  "https://chaptersdb.com/api/v1/show/tt0900103": {
+    "status": 200,
+    "body": {
+      "id": "syn-show-103",
+      "slug": "example-film-three",
+      "title": "Example Film Three",
+      "type": "movie",
+      "year": 2003,
+      "tvdbId": null,
+      "imdbId": "tt0900103",
+      "chapterCount": 0,
+      "chapters": []
+    }
+  },
+  "https://chaptersdb.com/api/v1/show/tt0900104": {
+    "status": 500,
+    "body": {"error": "Internal server error"}
+  },
+  "https://chaptersdb.com/api/v1/show/tt0900105": {
+    "status": 429
+  },
+  "https://chaptersdb.com/api/v1/show/tt0900106": {
+    "status": 200,
+    "body": {
+      "id": "syn-show-999",
+      "slug": "another-film",
+      "title": "Another Film",
+      "type": "movie",
+      "year": 1999,
+      "tvdbId": null,
+      "imdbId": "tt0900999",
+      "chapterCount": 1,
+      "chapters": [
+        {"id": "syn-set-9991", "entries": [{"time": "00:00:00.000", "name": "Elsewhere"}], "note": null, "upvotes": 1, "downvotes": 0}
+      ]
+    }
+  },
+  "https://chaptersdb.com/api/v1/show/tt0900107": {
+    "status": 200,
+    "body": {
+      "id": "syn-show-107",
+      "slug": "example-film-seven",
+      "title": "Example Film Seven",
+      "type": "movie",
+      "year": 2007,
+      "tvdbId": null,
+      "imdbId": "tt0900107",
+      "chapterCount": 1,
+      "chapters": "unexpected"
+    }
+  },
+  "https://chaptersdb.com/api/v1/show/tt0900108": {
+    "status": 200,
+    "body": {
+      "id": "syn-show-108",
+      "slug": "example-film-eight",
+      "title": "Example Film Eight",
+      "type": "movie",
+      "year": 2008,
+      "tvdbId": null,
+      "imdbId": "tt0900108",
+      "chapterCount": 2,
+      "chapters": [
+        {"id": "not a usable id!", "entries": [{"time": "00:00:00.000", "name": "Start"}], "note": null, "upvotes": 0, "downvotes": 0},
+        "not a set"
+      ]
+    }
+  },
+  "https://chaptersdb.com/api/v1/show/tt0900109": {
+    "status": 200,
+    "body": {
+      "id": "syn-show-109",
+      "slug": "example-film-nine",
+      "title": "Example Film Nine",
+      "type": "movie",
+      "year": 2009,
+      "tvdbId": null,
+      "imdbId": "tt0900109",
+      "chapterCount": 1,
+      "chapters": [
+        {"id": "syn-set-1091", "entries": [{"time": "0:00", "name": "Start"}, {"time": "00:10:00.000", "name": "Later"}], "note": null, "upvotes": 0, "downvotes": 0}
+      ]
+    }
+  },
+  "https://chaptersdb.com/api/v1/episode/7100001": {
+    "status": 200,
+    "body": {
+      "id": "syn-ep-7100001",
+      "slug": "example-show-s01e01",
+      "title": "Pilot of an Example Show",
+      "tvdbId": "7100001",
+      "show": {"id": "syn-show-710", "slug": "example-show", "title": "Example Show", "type": "show"}
+    }
+  },
+  "https://chaptersdb.com/api/v1/chapters/syn-ep-7100001": {
+    "status": 200,
+    "body": {
+      "episodeId": "syn-ep-7100001",
+      "episodeTitle": "Pilot of an Example Show",
+      "count": 1,
+      "chapters": [
+        {
+          "id": "syn-set-2001",
+          "entries": [
+            {"time": "00:21:00.000", "name": "Credits"},
+            {"time": "00:00:00.000", "name": "Cold open"},
+            {"time": "00:01:30.000", "name": "Part One"}
+          ],
+          "note": "Synthetic episode set",
+          "upvotes": 2,
+          "downvotes": 0
+        }
+      ]
+    }
+  },
+  "https://chaptersdb.com/api/v1/episode/7100002": {
+    "status": 404,
+    "body": {"error": "Episode not found"}
+  },
+  "https://chaptersdb.com/api/v1/episode/7100003": {
+    "status": 200,
+    "body": {
+      "id": "syn-ep-7100999",
+      "slug": "another-show-s02e05",
+      "title": "Another Episode",
+      "tvdbId": "7100999",
+      "show": {"id": "syn-show-799", "slug": "another-show", "title": "Another Show", "type": "show"}
+    }
+  }
+}
