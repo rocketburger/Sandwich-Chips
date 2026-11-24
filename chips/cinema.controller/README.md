@@ -61,3 +61,23 @@ This module holds the controller policy for Cinema. Cinema's core holds the mech
 - Synthetic only: an SDL3 virtual-joystick replay through the real native code, `research/controller-native-replay.jsonl`, plus the page tests.
 - No real controller, transport or Steam setup has been tested.
 - Full write-up: `research/CONTROLLER-C2-C3-2026-11-14.md`.
+
+## Conformance
+
+From a Sandwich core checkout: `python engine/chip_conformance.py <path>/chips/cinema.controller`. Its role is a page
+part only (no backend, no service): the run reads `ui/` against `web/capabilities.json` and the capabilities this
+manifest declares. Developer documentation: this README is not part of the installed package.
+
+## Checklist
+
+- [x] **Ids only.** It finds no title or item at all: it works with the devices and settings the host reports.
+- [x] **Every fact has a source.** Devices and input state are only what the host reports, each device marked
+      unverified.
+- [x] **`none` only for real absence.** "No device", "input not available", "waiting" and "could not start" are
+      separate states, never one empty list.
+- [x] **Budget declared.** No backend and no service call; the host bounds its page actions.
+- [x] **Pace declared.** It reaches no service.
+- [x] **Nothing kept from a withdrawn activation.** Its state is in `cinema.storage`; `unmount()` ends it, and the
+      host hands a Steam Controller back when the module is turned off.
+- [x] **No presentation.** No stylesheet of its own (`styles` is empty since 0.4.0): it states a semantic surface and
+      the active skin draws it.
