@@ -1,0 +1,43 @@
+[
+  {
+    "about": "A synthetic video extension (cinema.media-provider 2) the stored follow was made with. Its detail answers the followed series (synthetic AniList-style ids 810001/810002): season 1 finished (12 of 12 aired), season 2 releasing (6 of 12 aired). A peer answers the same value whatever it is asked, so only the followed series' locator is meaningful here.",
+    "contract": "cinema.media-provider",
+    "major": 2,
+    "name": "conformance-anime",
+    "answers": {
+      "describe": {
+        "state": "ok",
+        "value": {
+          "label": "Conformance anime",
+          "operations": {
+            "search": {"state": "supported"},
+            "detail": {"state": "supported"}
+          },
+          "sources": []
+        }
+      },
+      "detail": {
+        "state": "ok",
+        "value": {
+          "item": {"title": "Harbor Lights", "kind": "folder", "locator": {"browse": "cf:810001"}},
+          "work": {
+            "ids": {"anilist": "810001"},
+            "identity": "established",
+            "complete": true,
+            "label": "Harbor Lights",
+            "order": "linear",
+            "installments": [
+              {"locator": "cf:810001", "ids": {"anilist": "810001"}, "label": "Harbor Lights", "order": 1,
+               "status": "finished", "episodes": 12, "aired": 12},
+              {"locator": "cf:810002", "ids": {"anilist": "810002"}, "label": "Harbor Lights Season 2", "order": 2,
+               "status": "releasing", "episodes": 12, "aired": 6}
+            ],
+            "related": [],
+            "provenance": [],
+            "notes": []
+          }
+        }
+      }
+    }
+  }
+]

@@ -1,0 +1,145 @@
+[
+  {
+    "about": "The next episode heard for cf-req-1 (signals.json), while cf-req-1 plays: offered as heard.",
+    "read": "next_episode",
+    "args": {
+      "request": "cf-req-1"
+    },
+    "expect": {
+      "state": "ok",
+      "request": "cf-req-1",
+      "basis": "followed",
+      "note": null,
+      "next": {
+        "provider": "conformance-anime",
+        "installment": "cf:810002",
+        "ids": {
+          "anilist": "810002"
+        },
+        "episode": 4,
+        "part": "Harbor Lights Season 2",
+        "label": "Harbor Lights"
+      }
+    }
+  },
+  {
+    "about": "A next episode for a request that is not the one playing (cf-req-0): stale, nothing offered.",
+    "read": "next_episode",
+    "args": {
+      "request": "cf-req-0"
+    },
+    "expect": {
+      "state": "stale",
+      "request": "cf-req-0"
+    }
+  },
+  {
+    "about": "Bad arguments: no request. The read answers state invalid (it does not raise), so this is not a \"refused\" case.",
+    "read": "next_episode",
+    "args": {},
+    "expect": {
+      "state": "invalid"
+    }
+  },
+  {
+    "about": "Curated information for the playing request, which states no identity: no_identity, no publisher asked.",
+    "read": "information",
+    "args": {
+      "request": "cf-req-1"
+    },
+    "expect": {
+      "state": "no_identity",
+      "request": "cf-req-1"
+    }
+  },
+  {
+    "about": "Curated information for a request that is not playing: stale.",
+    "read": "information",
+    "args": {
+      "request": "cf-req-0"
+    },
+    "expect": {
+      "state": "stale",
+      "request": "cf-req-0"
+    }
+  },
+  {
+    "about": "Curated information without a request: invalid.",
+    "read": "information",
+    "args": {
+      "request": ""
+    },
+    "expect": {
+      "state": "invalid"
+    }
+  },
+  {
+    "about": "Supplied assets for an observation that is not the one playing (cf-req-0): stale, no identity asked.",
+    "read": "assets",
+    "args": {
+      "request": "cf-req-0",
+      "generation": 1,
+      "token": "obs1",
+      "duration_ms": 1440000
+    },
+    "expect": {
+      "state": "stale",
+      "request": "cf-req-0"
+    }
+  },
+  {
+    "about": "Supplied assets with a generation that is not a whole number: invalid.",
+    "read": "assets",
+    "args": {
+      "request": "cf-req-1",
+      "generation": "1",
+      "token": "obs1"
+    },
+    "expect": {
+      "state": "invalid"
+    }
+  },
+  {
+    "about": "Supplied chapters for an observation that is not the one playing (cf-req-0): stale.",
+    "read": "supplied_chapters",
+    "args": {
+      "request": "cf-req-0",
+      "generation": 1,
+      "token": "obs1",
+      "duration_ms": 1440000
+    },
+    "expect": {
+      "state": "stale",
+      "request": "cf-req-0"
+    }
+  },
+  {
+    "about": "A scrub preview for an observation that is not the one playing (cf-req-0): stale, no publisher asked.",
+    "read": "preview",
+    "args": {
+      "request": "cf-req-0",
+      "generation": 1,
+      "token": "obs1",
+      "duration_ms": 1440000,
+      "at_ms": 60000
+    },
+    "expect": {
+      "state": "stale",
+      "request": "cf-req-0"
+    }
+  },
+  {
+    "about": "A scrub preview past the end of the video: invalid.",
+    "read": "preview",
+    "args": {
+      "request": "cf-req-1",
+      "generation": 1,
+      "token": "obs1",
+      "duration_ms": 1440000,
+      "at_ms": 1440000
+    },
+    "expect": {
+      "state": "invalid"
+    }
+  }
+]

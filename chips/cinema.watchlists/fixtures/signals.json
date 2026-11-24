@@ -1,0 +1,69 @@
+{
+  "about": [
+    "Event 1: episode 3 of season 2 (anilist 810002) of the followed series 810001 starts (request cf-req-1). Watchlists reads the series from conformance-anime (peers.json) and must announce episode 4 of cf:810002 (aired 6, so 4 has aired).",
+    "Event 2: the same request again as av_started: announced once per request, so it adds no second emission.",
+    "Event 3: an episode of a series NOT followed (anilist 820001/820002, request cf-req-2): nothing may be emitted for it. The kit's expect cannot assert absence; it waits for exactly one emission, so this event only shows that it does not break the expected one."
+  ],
+  "playback": [
+    {
+      "type": "started",
+      "request": "cf-req-1",
+      "media_ref": {
+        "kind": "episode",
+        "ids": {},
+        "work": {"ids": {"anilist": "810001"}, "label": "Harbor Lights"},
+        "installment": {"ids": {"anilist": "810002"}, "label": "Harbor Lights Season 2"},
+        "episode": {"number": 3, "season": null, "special": false},
+        "label": "Episode 3",
+        "classifications": [],
+        "provenance": []
+      }
+    },
+    {
+      "type": "av_started",
+      "request": "cf-req-1",
+      "media_ref": {
+        "kind": "episode",
+        "ids": {},
+        "work": {"ids": {"anilist": "810001"}, "label": "Harbor Lights"},
+        "installment": {"ids": {"anilist": "810002"}, "label": "Harbor Lights Season 2"},
+        "episode": {"number": 3, "season": null, "special": false},
+        "label": "Episode 3",
+        "classifications": [],
+        "provenance": []
+      }
+    },
+    {
+      "type": "started",
+      "request": "cf-req-2",
+      "media_ref": {
+        "kind": "episode",
+        "ids": {},
+        "work": {"ids": {"anilist": "820001"}, "label": "Quiet Orchard"},
+        "installment": {"ids": {"anilist": "820002"}, "label": "Quiet Orchard Season 2"},
+        "episode": {"number": 2, "season": null, "special": false},
+        "label": "Episode 2",
+        "classifications": [],
+        "provenance": []
+      }
+    }
+  ],
+  "expect": [
+    {
+      "signal": "cinema.next-episode",
+      "major": 1,
+      "value": {
+        "request": "cf-req-1",
+        "basis": "followed",
+        "next": {
+          "provider": "conformance-anime",
+          "installment": "cf:810002",
+          "ids": {"anilist": "810002"},
+          "episode": 4,
+          "part": "Harbor Lights Season 2",
+          "label": "Harbor Lights"
+        }
+      }
+    }
+  ]
+}

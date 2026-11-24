@@ -1,0 +1,69 @@
+[
+  {
+    "about": "records.find by an exact IMDb id: the catalogue's records as opaque refs with its kind word; an entry without a valid id is left out.",
+    "provider": "cadrame",
+    "operation": "records.find",
+    "args": {"scheme": "imdb", "value": "tt999999901"},
+    "expect": {"state": "ok", "value": {"records": [
+      {"ref": "00000000-0000-4000-8000-000000000001", "kind": "oeuvre"},
+      {"ref": "00000000-0000-4000-8000-000000000002", "kind": "version"}
+    ], "truncated": false}}
+  },
+  {
+    "about": "records.find for an id the catalogue does not know (HTTP 404): an empty list, a value (the contract has no none for find).",
+    "provider": "cadrame",
+    "operation": "records.find",
+    "args": {"scheme": "imdb", "value": "tt999999902"},
+    "expect": {"state": "ok", "value": {"records": [], "truncated": false}}
+  },
+  {
+    "about": "The catalogue throttles (HTTP 429): failed rate_limited, never an empty list.",
+    "provider": "cadrame",
+    "operation": "records.find",
+    "args": {"scheme": "imdb", "value": "tt999999903"},
+    "expect": {"state": "failed", "code": "rate_limited"}
+  },
+  {
+    "about": "The catalogue fails (HTTP 503): failed, service_error.",
+    "provider": "cadrame",
+    "operation": "records.find",
+    "args": {"scheme": "imdb", "value": "tt999999904"},
+    "expect": {"state": "failed", "code": "provider_failed", "detail": "service_error"}
+  },
+  {
+    "about": "The catalogue answers a body that is not JSON: failed, bad_response.",
+    "provider": "cadrame",
+    "operation": "records.find",
+    "args": {"scheme": "imdb", "value": "tt999999905"},
+    "expect": {"state": "failed", "code": "provider_failed", "detail": "bad_response"}
+  },
+  {
+    "about": "The catalogue answers a redirect: not followed; failed with the fixed reason redirect.",
+    "provider": "cadrame",
+    "operation": "records.find",
+    "args": {"scheme": "imdb", "value": "tt999999906"},
+    "expect": {"state": "failed", "code": "provider_failed", "detail": "redirect"}
+  },
+  {
+    "about": "records.read: one record as published.",
+    "provider": "cadrame",
+    "operation": "records.read",
+    "args": {"ref": "00000000-0000-4000-8000-000000000001"},
+    "expect": {"state": "ok", "value": {"record": {"id": "00000000-0000-4000-8000-000000000001", "sorte": "oeuvre", "titre": "Synthetic Film",
+                                                   "annee": 2001, "versions": [{"id": "00000000-0000-4000-8000-000000000002", "duree_s": 7200}]}}}
+  },
+  {
+    "about": "records.read of a record the catalogue states is not there (HTTP 404): none, not_found.",
+    "provider": "cadrame",
+    "operation": "records.read",
+    "args": {"ref": "00000000-0000-4000-8000-0000000000ff"},
+    "expect": {"state": "none", "code": "not_found"}
+  },
+  {
+    "about": "records.read when the catalogue fails (HTTP 500): failed, service_error, never none.",
+    "provider": "cadrame",
+    "operation": "records.read",
+    "args": {"ref": "00000000-0000-4000-8000-0000000000ee"},
+    "expect": {"state": "failed", "code": "provider_failed", "detail": "service_error"}
+  }
+]

@@ -1,0 +1,28 @@
+{
+  "about": "A cinema.next-episode 1 value for request cf-req-1 (synthetic: episode 4 of a followed series' season 2), as Watchlists would emit it. Delivered before the reads run; reads.json then asks next_episode for that request. \"current\" is what the stand-in host states is playing: request cf-req-1 (no identity stated).",
+  "deliver": [
+    {
+      "signal": "cinema.next-episode",
+      "major": 1,
+      "value": {
+        "request": "cf-req-1",
+        "basis": "followed",
+        "next": {
+          "provider": "conformance-anime",
+          "installment": "cf:810002",
+          "ids": {
+            "anilist": "810002"
+          },
+          "episode": 4,
+          "part": "Harbor Lights Season 2",
+          "label": "Harbor Lights"
+        }
+      }
+    }
+  ],
+  "current": {
+    "request": "cf-req-1",
+    "generation": 1,
+    "token": "obs1"
+  }
+}

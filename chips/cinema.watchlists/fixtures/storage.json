@@ -1,0 +1,11 @@
+{
+  "local_progress": "followed",
+  "follows": {
+    "anilist:810001": {
+      "ids": {"anilist": "810001"},
+      "label": "Harbor Lights",
+      "provider": "conformance-anime",
+      "locator": "cf:810001"
+    }
+  }
+}

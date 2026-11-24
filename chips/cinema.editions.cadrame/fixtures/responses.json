@@ -1,0 +1,42 @@
+{
+  "GET https://cadrame.org/api/v1/ids/imdb_title_id/tt999999901": {
+    "body": {"resultats": [
+      {"id": "00000000-0000-4000-8000-000000000001", "sorte": "oeuvre", "titre": "Synthetic Film"},
+      {"id": "00000000-0000-4000-8000-000000000002", "sorte": "version"},
+      {"id": "NOT-A-UUID", "sorte": "version"}
+    ]}
+  },
+  "GET https://cadrame.org/api/v1/ids/imdb_title_id/tt999999902": {
+    "status": 404,
+    "body": {"detail": "synthetic: no such id"}
+  },
+  "GET https://cadrame.org/api/v1/ids/imdb_title_id/tt999999903": {
+    "status": 429,
+    "headers": {"Retry-After": "30"},
+    "body": {"detail": "synthetic: slow down"}
+  },
+  "GET https://cadrame.org/api/v1/ids/imdb_title_id/tt999999904": {
+    "status": 503,
+    "text": "synthetic upstream unavailable"
+  },
+  "GET https://cadrame.org/api/v1/ids/imdb_title_id/tt999999905": {
+    "headers": {"Content-Type": "text/html"},
+    "text": "synthetic garbled answer {"
+  },
+  "GET https://cadrame.org/api/v1/ids/imdb_title_id/tt999999906": {
+    "status": 302,
+    "headers": {"Location": "https://example.invalid/elsewhere"}
+  },
+  "GET https://cadrame.org/api/v1/entites/00000000-0000-4000-8000-000000000001": {
+    "body": {"id": "00000000-0000-4000-8000-000000000001", "sorte": "oeuvre", "titre": "Synthetic Film", "annee": 2001,
+             "versions": [{"id": "00000000-0000-4000-8000-000000000002", "duree_s": 7200}]}
+  },
+  "GET https://cadrame.org/api/v1/entites/00000000-0000-4000-8000-0000000000ff": {
+    "status": 404,
+    "body": {"detail": "synthetic: no such record"}
+  },
+  "GET https://cadrame.org/api/v1/entites/00000000-0000-4000-8000-0000000000ee": {
+    "status": 500,
+    "body": {"detail": "synthetic failure"}
+  }
+}
