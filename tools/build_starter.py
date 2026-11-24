@@ -60,7 +60,7 @@ def artifact(files, root):
         # os.walk order, as build_catalogue.artifact writes: a folder's files (sorted), then its sub-folders (sorted).
         walk_order = lambda rel: tuple((0 if i == len(rel.split('/')) - 1 else 1, part) for i, part in enumerate(rel.split('/')))
         for rel in sorted(files, key=walk_order):
-            if rel.endswith(('.pyc', '.tmp')) or '__pycache__' in rel.split('/'):
+            if not bc.runtime(rel):          # developer-only files (README.md, fixtures/, tests/) are never packaged
                 continue
             info = zipfile.ZipInfo('%s/%s' % (root, rel), date_time=(1980, 1, 1, 0, 0, 0))
             info.compress_type = zipfile.ZIP_DEFLATED

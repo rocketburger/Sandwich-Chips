@@ -10,6 +10,9 @@ Writes, under --out:
     index-<channel>.json.sig              raw 64-byte Ed25519 signature of the exact index bytes
 
 Rules:
+- The artifact holds a chip's RUNTIME files only (runtime() below): its root README.md, fixtures/ and tests/ are for its
+  developers (the conformance checklist and offline inputs) and are never packaged. Sandwich core bundles a chip by the
+  same rule (engine/chips_sources.DEVELOPER_ONLY; core's tests/test_runtime_boundary.py compares the two).
 - An artifact is immutable. If <id>-<version>.zip already exists under --out with other bytes, the build stops: a
   changed chip needs a new version.
 - The serial must be higher than the one of any index already in --out.
@@ -36,19 +39,41 @@ def _inside_repo(path):
     return path == os.path.normcase(HERE) or path.startswith(os.path.normcase(HERE) + os.sep)
 
 
+# The runtime-artifact boundary (2026-11-24). Developer-only: the root README.md and everything under fixtures/ or tests/.
+# Never packaged: caches and temporary files. Everything else in a chip folder is runtime and ships byte for byte.
+DEVELOPER_ONLY = dict(files=('README.md',), folders=('fixtures', 'tests'))
+
+
+def runtime(rel):
+    """Whether a chip folder's file (its path relative to the folder, '/'-separated) belongs in the package."""
+    parts = rel.split('/')
+    if len(parts) > 1 and parts[0] in DEVELOPER_ONLY['folders']:
+        return False
+    if len(parts) == 1 and parts[0] in DEVELOPER_ONLY['files']:
+        return False
+    return not (rel.endswith(('.pyc', '.tmp')) or '__pycache__' in parts or '.git' in parts)
+
+
+def runtime_files(folder):
+    """The chip folder's runtime files, '/'-separated, in the order the artifact writes them."""
+    out = []
+    for base, dirs, files in os.walk(folder):
+        dirs[:] = sorted(d for d in dirs if d not in ('__pycache__', '.git'))
+        for name in sorted(files):
+            rel = os.path.relpath(os.path.join(base, name), folder).replace(os.sep, '/')
+            if runtime(rel):
+                out.append(rel)
+    return out
+
+
 def artifact(folder, root):
     out = io.BytesIO()
     with zipfile.ZipFile(out, 'w', zipfile.ZIP_DEFLATED) as z:
-        for base, dirs, files in os.walk(folder):
-            dirs[:] = sorted(d for d in dirs if d not in ('__pycache__', '.git'))
-            for name in sorted(files):
-                if name.endswith(('.pyc', '.tmp')):
-                    continue
-                path = os.path.join(base, name)
-                info = zipfile.ZipInfo('%s/%s' % (root, os.path.relpath(path, folder).replace(os.sep, '/')), date_time=(1980, 1, 1, 0, 0, 0))
-                info.compress_type = zipfile.ZIP_DEFLATED
-                with open(path, 'rb') as stream:
-                    z.writestr(info, stream.read())
+        for rel in runtime_files(folder):
+            info = zipfile.ZipInfo('%s/%s' % (root, rel), date_time=(1980, 1, 1, 0, 0, 0))
+            info.compress_type = zipfile.ZIP_DEFLATED
+            with open(os.path.join(folder, *rel.split('/')), 'rb') as stream:
+                z.writestr(info, stream.read())
     return out.getvalue()
 
 

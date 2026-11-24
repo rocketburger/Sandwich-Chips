@@ -7,7 +7,8 @@ Per chip, without running any of its code:
   with type and publisher (category is an optional Settings hint);
 - source only: no caches, compiled files, keys, environment files, built artifacts or nested repositories;
 - every file the manifest names (module, ui, backend, styles, renderer...) is there;
-- the artifact is deterministic: built twice, byte-identical (tools/build_catalogue.artifact);
+- the artifact is deterministic: built twice, byte-identical (tools/build_catalogue.artifact), and holds the chip's
+  runtime files only: no developer-only file (README.md, fixtures/, tests/) and every file the manifest names;
 - with --core: the manifest validates in Sandwich core's own installer (cinema_modules.validate), the same check
   core runs before installing, and core derives the same access the catalogue builder states.
 Exit status 1 when any chip fails. Behaviour checks (install off, update, rollback, lifetime) run in core's test suite
@@ -78,6 +79,10 @@ def check(ident, core=None):
             problems.append('names %s, which is not there' % rel)
     if build_catalogue.artifact(folder, ident) != build_catalogue.artifact(folder, ident):
         problems.append('the artifact is not deterministic')
+    shipped = set(build_catalogue.runtime_files(folder))
+    for rel in named_files(manifest) + ['manifest.json']:
+        if rel.split('?')[0] not in shipped:
+            problems.append('names %s, which the package would not hold (developer-only)' % rel)
     if core:
         sys.path.insert(0, core)
         import cinema_modules
