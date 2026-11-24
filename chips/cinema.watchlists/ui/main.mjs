@@ -92,22 +92,47 @@ export function continueTile(entry, row, serviceLabel, followed = false) {
 // A series followed on this device that is not on the account's list: its next aired episode.
 export const followedTile = row => ({title: row.label || 'Untitled', badge: `Episode ${row.episode}`,
   subtitle: `Next to watch${row.part && row.part !== row.label ? ' · ' + row.part : ''} · Followed on this device`, row, open: 'next'});
-// An Upcoming tile: a title on one of the account's lists that still airs, its next episode and when.
-export function upcomingTile(entry, status) {
-  const nxt = entry.next_airing || null;
-  return {title: entry.title || 'Untitled', badge: nxt?.episode ? `Episode ${nxt.episode}` : 'Upcoming', art: entry.poster || null,
-    meta: [entry.format, entry.year].filter(Boolean).join(' · ') || null, ids: entry.media?.ids || null, at: nxt?.at || null,
-    subtitle: `${nxt?.at ? 'Airs ' + day(nxt.at) : 'Date not announced'} · ${SECTION_LABEL[status]}`};
+// Upcoming's words (0.13.2, 2026-11-24, user report: the Upcoming labels were hard to read). A tile's title is the
+// title alone (no badge: the skin joins a badge into the title line, which wrapped), and ONE short caption says what
+// and when: "Episode 10 · Sun, Nov 29", "Season premiere · April 2027", "Film · Date not announced". The date is the
+// viewer's own calendar day (an air time late in the evening is not shown as the next day's UTC date), with the year
+// only when it is not this year, and "Today"/"Tomorrow" when it is that close. Where a tile comes from is said only when
+// it is not the account's list: "Followed on this device". No raw format codes ("tv", "movie") and no repeated parent title.
+const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+const midnight = d => new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
+export function airDate(at, now = Date.now()) {
+  const d = new Date(at * 1000), today = new Date(now);
+  const days = Math.round((midnight(d) - midnight(today)) / 86400000);
+  if (days === 0) return 'Today';
+  if (days === 1) return 'Tomorrow';
+  const opts = {weekday: 'short', month: 'short', day: 'numeric', ...(d.getFullYear() !== today.getFullYear() ? {year: 'numeric'} : {})};
+  return d.toLocaleDateString('en-US', opts);
 }
-export const followedUpcomingTile = row => ({title: row.label || 'Untitled', badge: `Episode ${row.episode}`, at: row.at || null,
-  subtitle: `${row.at ? 'Airs ' + day(row.at) : 'Date not announced'} · Followed on this device`, row, open: 'title'});
-// A new season (0.13.0): the next part of a title on the list that has not aired yet, said as its first episode, with
-// its date when the service states one (the first episode's air time, else its stated start: a year, month or day).
-export function seasonTile(entry, part) {
+// A stated start: "2027", "2027-04" -> "April 2027", "2027-04-05" -> "Apr 5, 2027" (or this year's "Mon, Apr 5").
+export function startDate(starts, now = Date.now()) {
+  const [y, m, d] = String(starts).split('-').map(Number);
+  if (!m) return String(y);
+  if (!d) return `${MONTHS[m - 1]} ${y}`;
+  return airDate(new Date(y, m - 1, d, 12).getTime() / 1000, now);
+}
+const when = (at, starts, now) => at ? airDate(at, now) : starts ? startDate(starts, now) : 'Date not announced';
+// An Upcoming tile: a title on Continue watching that still airs, its next episode and when.
+export function upcomingTile(entry, status, now = Date.now()) {
+  const nxt = entry.next_airing || null;
+  return {title: entry.title || 'Untitled', badge: null, art: entry.poster || null, meta: null, ids: entry.media?.ids || null, at: nxt?.at || null,
+    subtitle: [nxt?.episode ? `Episode ${nxt.episode}` : null, when(nxt?.at, null, now)].filter(Boolean).join(' · ')};
+}
+export const followedUpcomingTile = (row, now = Date.now()) => ({title: row.label || 'Untitled', badge: null, at: row.at || null,
+  subtitle: `Episode ${row.episode} · ${when(row.at, null, now)}`, meta: 'Followed on this device', row, open: 'title'});
+// A new season (0.13.0): the next part of a title on the list that has not aired yet, said as its premiere (its first
+// episode), with its date when the service states one (the first episode's air time, else its stated start: a year,
+// month or day). A film is said as a film, not as a season or an episode.
+export function seasonTile(entry, part, now = Date.now()) {
   const first = part.next_airing || null;
-  return {title: part.title || `${entry.title || 'Untitled'}: next season`, badge: `Episode ${first?.episode || 1}`, art: part.poster || null,
-    meta: [part.format, part.year].filter(Boolean).join(' · ') || null, ids: part.ids || null, at: first?.at || null, starts: first ? null : part.starts || null,
-    subtitle: `${first?.at ? 'Airs ' + day(first.at) : part.starts ? 'Starts ' + part.starts : 'Date not announced'} · New season of ${entry.title || 'a title on your list'}`};
+  const what = part.format === 'movie' ? 'Film' : (first?.episode || 1) > 1 ? `Episode ${first.episode}` : 'Season premiere';
+  return {title: part.title || `${entry.title || 'Untitled'}: next season`, badge: null, art: part.poster || null, meta: null,
+    ids: part.ids || null, at: first?.at || null, starts: first ? null : part.starts || null,
+    subtitle: `${what} · ${when(first?.at, part.starts, now)}`};
 }
 // What airs soonest first: a dated episode by its time, then a stated start (year, month or day), then no date (in
 // list order).
@@ -123,6 +148,7 @@ export class ListsScreen {
     Object.assign(this, {lists, titles, onChange});
     this.state = {services: [], service: null, section: null, page: 1, items: [], hasNext: false, message: '', loading: false, opened: false};
     this.generation = 0;this.calls = [];this.closed = false;
+    this.now = () => Date.now();   // the clock Upcoming's dates are said against ("Today", this year's dates without a year)
   }
   // Every read this screen has in flight is withdrawn (both legs of Next up, or a list page).
   withdraw() { for (const call of this.calls) this.lists.cancel(call);this.calls = []; }
@@ -231,14 +257,14 @@ export class ListsScreen {
         const tiles = [], seen = new Set();
         for (const status of UPCOMING_FROM) for (const e of entriesOf(status)) {
           const key = keyOf(e.media?.ids);
-          if ((e.airing === true || e.next_airing) && !seen.has(key)) { seen.add(key);tiles.push(upcomingTile(e, status)); }
+          if ((e.airing === true || e.next_airing) && !seen.has(key)) { seen.add(key);tiles.push(upcomingTile(e, status, this.now())); }
         }
         for (const status of SEASONS_FROM) for (const e of entriesOf(status)) {
           const key = keyOf(e.next_part?.ids);
           // a new season already on one of your lists is said by its own entry (above, or as you listed it)
-          if (e.next_part?.ids && !listed.has(key) && !seen.has(key)) { seen.add(key);tiles.push(seasonTile(e, e.next_part)); }
+          if (e.next_part?.ids && !listed.has(key) && !seen.has(key)) { seen.add(key);tiles.push(seasonTile(e, e.next_part, this.now())); }
         }
-        for (const r of local.items || []) if (r.state === 'upcoming' && !tiles.some(t => shares(pairsOf(t), pairsOf(r)))) tiles.push(followedUpcomingTile(r));
+        for (const r of local.items || []) if (r.state === 'upcoming' && !tiles.some(t => shares(pairsOf(t), pairsOf(r)))) tiles.push(followedUpcomingTile(r, this.now()));
         items = bySoonest(tiles);
         const failed = Object.entries(read_).map(([s, pages]) => [s, pages.find(p => p.state !== 'ok')]).filter(([, p]) => p);
         const firstOnly = current1?.state === 'ok' && current1.has_next;
