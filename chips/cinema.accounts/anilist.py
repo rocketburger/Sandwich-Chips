@@ -75,14 +75,35 @@ QUERIES = {
     'list': ('query ($userId: Int!, $type: MediaType!, $status: MediaListStatus!, $page: Int!, $perPage: Int!) '
              '{ Page(page: $page, perPage: $perPage) { pageInfo { hasNextPage } '
              'mediaList(userId: $userId, type: $type, status: $status, sort: [MEDIA_ID]) '
-             '{ mediaId status progress media { id type episodes chapters title { userPreferred } '
+             '{ mediaId status progress media { id type episodes chapters title { userPreferred english romaji native } '
              'format seasonYear coverImage { large } status nextAiringEpisode { episode airingAt } '
              'relations { edges { relationType node { id type status } } } } } } }'),
     'parts': ('query ($ids: [Int]) { Page(page: 1, perPage: 50) { media(id_in: $ids) { id type format status '
-              'title { userPreferred } coverImage { large } seasonYear startDate { year month day } '
+              'title { userPreferred english romaji native } coverImage { large } seasonYear startDate { year month day } '
               'nextAiringEpisode { episode airingAt } } } }'),
 }
 MAX_PARTS = 50          # sequels read for one list page (one `parts` request)
+# 0.15.0 (2026-11-24, user report: list titles were a mix of Japanese and English): which of AniList's title forms is
+# the entry's `title`, by this module's preference `title_language`. AniList's userPreferred follows the account's own
+# setting, and its English title is missing for many entries, so a list read as userPreferred mixed the two. Each choice
+# falls back in a fixed order when the entry has no title in that form, so every title is still shown.
+TITLE_LANGUAGES = {
+    'english': ('english', 'romaji', 'userPreferred', 'native'),
+    'romaji': ('romaji', 'userPreferred', 'english', 'native'),
+    'native': ('native', 'romaji', 'userPreferred', 'english'),
+    'account': ('userPreferred', 'romaji', 'english', 'native'),
+}
+DEFAULT_TITLE_LANGUAGE = 'english'
+
+
+def pick_title(title, language):
+    """The entry's title in the chosen form (TITLE_LANGUAGES), or None when AniList states none that is plain text."""
+    title = title if isinstance(title, dict) else {}
+    for form in TITLE_LANGUAGES.get(language, TITLE_LANGUAGES[DEFAULT_TITLE_LANGUAGE]):
+        value = title.get(form)
+        if isinstance(value, str) and value.strip() and TITLE.fullmatch(value):
+            return value
+    return None
 
 
 class TransportError(Exception):
@@ -272,9 +293,9 @@ class ReadRefused(Exception):
         self.code = code
 
 
-def page_entries(status, data, media_type, list_status):
+def page_entries(status, data, media_type, list_status, language=DEFAULT_TITLE_LANGUAGE):
     """One list answer for (media_type, list_status) -> (entries, has_next). Only the queried fields are read; every
-    entry must be of the type and status asked for. Raises ReadRefused."""
+    entry must be of the type and status asked for. Each title in `language` (pick_title). Raises ReadRefused."""
     if status != 200 or not isinstance(data, dict) or data.get('errors'):
         raise ReadRefused(_failure(status, data))
     found = data.get('data')
@@ -298,6 +319,7 @@ def page_entries(status, data, media_type, list_status):
                 and (name is None or (isinstance(name, str) and TITLE.fullmatch(name)))):
             raise ReadRefused('bad_response')
         seen.add(mid)
+        name = pick_title(title, language)
         # What the list's title cards show (0.10.4): decorative, so a missing or unexpected value is left out (None),
         # never a refusal of the page. The cover only from AniList's own image CDN.
         cover = media.get('coverImage') if isinstance(media.get('coverImage'), dict) else {}
@@ -343,7 +365,7 @@ def unaired_sequels(data, media_type):
     return out
 
 
-def part_facts(status, data, media_type):
+def part_facts(status, data, media_type, language=DEFAULT_TITLE_LANGUAGE):
     """{id: next_part} from a `parts` answer, in the contract's neutral terms; only entries still not released. Raises
     ReadRefused on an answer that is not one (the caller leaves next_part out)."""
     if status != 200 or not isinstance(data, dict) or data.get('errors'):
@@ -356,8 +378,7 @@ def part_facts(status, data, media_type):
         if not (isinstance(m, dict) and type(m.get('id')) is int and 0 < m['id'] <= MAX_ID and m.get('type') == media_type
                 and m.get('status') == 'NOT_YET_RELEASED'):
             continue
-        title = m.get('title') if isinstance(m.get('title'), dict) else {}
-        name = title.get('userPreferred') if isinstance(title.get('userPreferred'), str) and TITLE.fullmatch(title['userPreferred']) else None
+        name = pick_title(m.get('title'), language)
         cover = m.get('coverImage') if isinstance(m.get('coverImage'), dict) else {}
         cover = cover.get('large') if isinstance(cover.get('large'), str) and COVER.fullmatch(cover['large']) else None
         form = m.get('format').lower() if isinstance(m.get('format'), str) and m['format'].lower() in FORMATS else None
@@ -559,8 +580,9 @@ class AniListProvider(object):
                 raise ReadRefused('changed')
         if cancelled.is_set():
             raise ReadRefused('cancelled')
+        language = self.title_language()
         try:
-            entries, more = page_entries(status, data, kind, wanted)
+            entries, more = page_entries(status, data, kind, wanted, language)
         except ReadRefused as refused:
             if refused.code == 'authentication_failed':
                 self._record('needs_attention', version, cancelled)
@@ -570,10 +592,18 @@ class AniListProvider(object):
         with self.lock:
             if self.version == version and not self.stopped and self.connection == 'unknown':
                 self.connection = 'connected'
-        self._parts(entries, unaired_sequels(data, kind) if kind == 'ANIME' else {}, kind, version, cancelled)
+        self._parts(entries, unaired_sequels(data, kind) if kind == 'ANIME' else {}, kind, version, cancelled, language)
         return dict(entries=entries, has_next=more and page < MAX_PAGES, truncated=more and page == MAX_PAGES)
 
-    def _parts(self, entries, sequels, kind, version, cancelled):
+    def title_language(self):
+        """This module's preference `title_language` (0.15.0), or the default when unset or unknown."""
+        try:
+            chosen = (self.ctx.storage.get() or {}).get('title_language')
+        except Exception:
+            chosen = None
+        return chosen if chosen in TITLE_LANGUAGES else DEFAULT_TITLE_LANGUAGE
+
+    def _parts(self, entries, sequels, kind, version, cancelled, language=DEFAULT_TITLE_LANGUAGE):
         """0.14.0: each entry's next part that has not aired yet (`next_part`), from ONE `parts` request for the page's
         unaired sequels. Decorative: when it is not sent or not answered, the entries are returned without it (the list
         itself was read). Admission, stop and cancel are as for the list read."""
@@ -590,7 +620,7 @@ class AniListProvider(object):
             return
         try:
             status, data = self._send('parts', token, dict(ids=wanted), cancelled, self._stored(version))
-            facts = part_facts(status, data, kind)
+            facts = part_facts(status, data, kind, language)
         except ReadRefused:
             return
         finally:
