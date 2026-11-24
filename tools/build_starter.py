@@ -108,7 +108,7 @@ def main():
         sha = hashlib.sha256(data).hexdigest()
         entries.append(dict(id=ident, version=version, kind=manifest['type'], api=manifest['api'], name=manifest['name'], chip=manifest['chip'],
                             access=bc.access(manifest), artifact=dict(path=rel, bytes=len(data), sha256=sha)))
-        receipt.append(dict(id=ident, version=version, artifact_sha256=sha, files=sorted(files)))
+        receipt.append(dict(id=ident, version=version, artifact_sha256=sha, files=sorted(f for f in files if bc.runtime(f))))   # what the package holds
     index_path = os.path.join(o.out, 'index-stable.json')
     if os.path.isfile(index_path) and json.load(open(index_path, encoding='utf-8')).get('serial', 0) >= o.serial:
         sys.exit('refused: serial %d is not higher than the existing one' % o.serial)
