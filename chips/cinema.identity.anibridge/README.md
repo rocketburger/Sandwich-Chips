@@ -1,18 +1,31 @@
 # AniBridge identity mappings for Cinema
 
-A metadata chip (`"provides": "identity"`) that answers typed cross-service relations (work, installment, item) for an
-anime title by its exact AniList or MyAnimeList id, from AniBridge's open mappings dataset (MIT; see NOTICE.md). Cinema
-downloads and validates the dataset (manifest `"dataset"`); the chip reads only that local copy. It is off until you
-turn it on.
+A metadata chip that answers typed cross-service relations (work, installment, item) for an anime title by its exact
+AniList or MyAnimeList id, from AniBridge's open mappings dataset (MIT; see NOTICE.md). It is off until you turn it on.
 
-It is **metadata api 1**: Cinema reads it through `cinema_compat` as the `identity` operation of
-`contracts/cinema.metadata/1.json`. The conformance kit reports it `legacy` at best, never api 2 conformant.
+It is **metadata api 2** (0.3.0; api 1 until 0.2.0). It implements the `identity` operation of
+`contracts/cinema.metadata/1.json` as `identity(query, host)` and needs host 1.2.
 
-**Why it is still api 1 (2026-11-24):** api 2's host has no identity dataset. Core refuses `"dataset"` in an api 2
-manifest, `host` offers no `dataset()` (api 1's `fetch.dataset()` gives the bounded, background-refreshed, last-good
-file of up to 12 MiB, keyed by its generation in Cinema's cache), and `host.fetch` is the 2 MB JSON fetch. Moving it
-would mean writing its own download and cache, which chips must not. It moves when the host offers the dataset (a core
-contract change).
+## Where its data comes from
+
+It never downloads anything itself.
+
+- **Its declared fetch:** its manifest declares one fetch, `mappings`: the release URL, its three GitHub hosts (also in
+  `chip.network`) and 12 MiB, kind `dataset`. It consumes `cinema.datasets` 1.
+- **On a lookup:** it asks whichever chip provides `cinema.datasets` 1 (the Downloader, for example; none is named) to
+  keep that fetch at most a day old. It passes a grant from Cinema for exactly that fetch, and never waits for the
+  download.
+- **Its answers** come from its own last good copy (`host.fetched`), which is its own, with or without a provider.
+- **Without a provider,** it keeps answering from that copy. With no copy at all, a lookup fails (retried), never
+  `none`, and Settings says what is missing.
+- **Before a copy is published,** Cinema runs its `validate_fetch`:
+  - the whole payload must parse, state schema v3, and index at least 1000 sources;
+  - its index is written into the staged folder, so it becomes visible only together with that copy.
+- **From 0.2.0:** Cinema adopts the 0.2.0 copy (size, sha256, the same URL, this version's check) without a download,
+  and keeps the 0.2.0 files, so going back to 0.2.0 still works.
+
+The answers are those of 0.2.0: Sandwich-Chips' `tests/test_downloader_anibridge.py` compares every query over the
+same recorded mappings with 0.2.0, frozen in `tests/frozen/`.
 
 ## Conformance
 
@@ -22,25 +35,24 @@ From the core folder:
 python engine/chip_conformance.py <this folder>
 ```
 
-`fixtures/responses.json` holds a synthetic v3 dataset (invented ids, over the chip's 1000-source minimum) keyed by the
-dataset URL, which the kit serves to Cinema's dataset store; `fixtures/cases.json` lists each call and the contract
-outcome it must give: the first lookup, before the dataset is published, fails; the rest expect it published. Cinema
-publishes the dataset in the background (a lookup never waits for it), so the later cases pass only once the kit
-waits for publication before them.
+- `fixtures/responses.json` holds a synthetic v3 dataset (invented ids, over the chip's 1000-source minimum), keyed by
+  the fetch's URL.
+- The kit publishes it the way a refresh provider would: staged, this chip's `validate_fetch`, then the commit.
+- `fixtures/cases.json` lists each call and the contract outcome it must give. The first lookup, before anything is
+  published, fails; the rest expect the copy.
 
 ## Checklist
 
 - [x] **Ids only.** It reads only the `anilist` and `mal` ids it declares, and only mappings whose source is that id;
       never a title, never a reverse edge.
-- [x] **Every fact has a source.** Every relation is one the dataset states, and the answer names the dataset
-      generation and digest it came from (`revision`); Cinema names the chip as the source.
-- [x] **`none` only for real absence.** `no_record` only when the whole validated dataset has no unambiguous mapping
-      for the id; no dataset yet is a failure (retried), never `none`.
-- [ ] **Budget declared.** api 1 cannot declare a `budget_ms`; Cinema applies the contract's default budget until the
-      chip moves to api 2.
-- [ ] **Pace declared.** api 1 cannot declare `pace`; the dataset's refresh is bounded by the manifest's
-      `max_age_hours` instead, and lookups are local.
-- [ ] **Nothing kept from a withdrawn activation.** The built index is held in a module global (provider.py:27) and
-      written as index files under the dataset folder; both outlive turning the chip off (api 1 has no lifecycle: a
-      legacy limitation pending migration to api 2).
+- [x] **Every fact has a source.** Every relation is one the dataset states, and the answer names the generation and
+      digest it came from (`revision`); Cinema names the chip as the source.
+- [x] **`none` only for real absence.** `no_record` only when the whole validated copy has no unambiguous mapping for
+      the id; no copy yet is a failure (retried), never `none`.
+- [x] **Budget declared.** `identity`: 30 s (lookups are local; the download is never waited for).
+- [x] **Pace declared.** It makes no request of its own (`pace` 1 a second is declared for the kit); its refresh is the
+      provider's, at most daily.
+- [x] **Declared dependencies.** It consumes `cinema.datasets` 1 and declares its one fetch; it names no provider.
+- [x] **Nothing kept from a withdrawn activation.** Its index is kept in `host.local` (gone with the activation) and,
+      on disk, only in its committed derived folder; the module keeps no global state.
 - [x] **No presentation.** Ids and plain episode ranges only.

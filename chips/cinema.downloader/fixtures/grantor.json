@@ -1,0 +1,31 @@
+{
+ "about": "A stand-in consumer for the conformance kit: core grants these fetches to this chip, as a consumer's host does. Synthetic addresses only.",
+ "grantor": "conformance.grantor",
+ "accept": true,
+ "fetches": {
+  "data": {
+   "url": "https://data.example/data.json",
+   "hosts": [
+    "data.example"
+   ],
+   "max_bytes": 65536,
+   "kind": "dataset"
+  },
+  "broken": {
+   "url": "https://data.example/broken.json",
+   "hosts": [
+    "data.example"
+   ],
+   "max_bytes": 65536,
+   "kind": "dataset"
+  },
+  "limited": {
+   "url": "https://data.example/limited.json",
+   "hosts": [
+    "data.example"
+   ],
+   "max_bytes": 65536,
+   "kind": "dataset"
+  }
+ }
+}

@@ -1,0 +1,28 @@
+{
+ "https://data.example/data.json": {
+  "status": 200,
+  "body": {
+   "synthetic": true,
+   "rows": [
+    1,
+    2,
+    3
+   ]
+  }
+ },
+ "https://data.example/broken.json": {
+  "status": 500,
+  "body": {
+   "error": "synthetic server error"
+  }
+ },
+ "https://data.example/limited.json": {
+  "status": 429,
+  "headers": {
+   "Retry-After": "120"
+  },
+  "body": {
+   "error": "synthetic rate limit"
+  }
+ }
+}

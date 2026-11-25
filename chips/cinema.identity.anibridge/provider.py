@@ -1,4 +1,13 @@
-"""AniBridge mappings as a Cinema identity plugin (provides "identity"; cinema_identity). See NOTICE.md.
+"""AniBridge mappings as a Cinema identity chip: metadata api 2, the "identity" operation of cinema.metadata 1
+(0.3.0, 2026-11-24; api 1 until 0.2.0). See NOTICE.md.
+
+How it gets its data (0.3.0). Its manifest declares ONE fetch ("mappings": the URL, its three hosts, 12 MiB, kind
+dataset) and consumes cinema.datasets/1. It never downloads: on a lookup it asks whichever chip provides
+cinema.datasets/1 (if any; none is named) to keep that fetch at most a day old, with a grant from Cinema for exactly that
+fetch, and answers from its own last good published copy (host.fetched), which Cinema keeps whether or not a provider is
+installed. Cinema runs validate_fetch on every new copy before publishing it: the index is built there, into the staged
+derived folder, and becomes visible only WITH that data. Its earlier api 1 copy is adopted by Cinema (copied and checked)
+without a download; the api 1 files stay for a rollback to 0.2.0.
 
 Dataset (v3, mappings.schema.json): {"$meta": {...}, "$schema": ..., "$includes": [...], "<source>": {"<target>":
 {"<source range>": "<target range>" | null}}}, descriptors "provider:id[:scope]". Mappings are DIRECTIONAL: only the
@@ -24,7 +33,9 @@ SEASONS = {'tmdb_show': 'tmdb.tv.season', 'tvdb_show': 'tvdb.season'}
 MOVIES = {'tmdb_movie': 'tmdb.movie', 'imdb_movie': 'imdb'}
 INDEX_VERSION = 2          # 2: each target keeps its plain episode ranges (0.2.0)
 RANGE = re.compile(r'^([1-9][0-9]{0,3})(?:-([1-9][0-9]{0,3}))?$')
-_held = {'digest': None, 'index': None}
+FETCH = 'mappings'
+DATASETS = ('cinema.datasets', 1)
+MAX_AGE_S = 86400          # a day, as its api 1 dataset's max_age_hours (24)
 
 
 class NoData(Exception):
@@ -96,48 +107,59 @@ def _load(path):
     return build_index(raw)
 
 
-def _save(cache_dir, digest, index):
-    os.makedirs(cache_dir, exist_ok=True)
-    cached = os.path.join(cache_dir, 'index-%s.json' % digest[:16])
-    tmp = cached + '.part'
-    with open(tmp, 'w', encoding='utf-8') as stream:
-        json.dump(dict(version=INDEX_VERSION, index=index), stream)
-    os.replace(tmp, cached)
-
-
-def validate_dataset(path, digest, cache_dir):
-    """Cinema's publication check (cinema_identity.Dataset): the WHOLE payload parses, states schema v3, and indexes
-    enough sources; its index is built now (so the first search after a refresh does not build it). False: not published."""
+def validate_fetch(name, path, digest, derived, host):
+    """Cinema's publication check of a staged copy: the WHOLE payload parses, states schema v3, and indexes enough sources;
+    the index is written into `derived` (staged: visible only together with this data). False: nothing is published."""
+    if name != FETCH:
+        return False
     try:
         index = _load(path)
     except (OSError, ValueError, TypeError, AttributeError):
         return False
     if len(index) < MIN_SOURCES:
         return False
-    _save(cache_dir, digest, index)
+    with open(os.path.join(derived, 'index.json'), 'w', encoding='utf-8') as stream:
+        json.dump(dict(version=INDEX_VERSION, digest=digest, index=index), stream)
     return True
 
 
-def _index(fetch, path, meta):
-    digest = meta.get('digest')
-    if _held['digest'] == digest and _held['index'] is not None:
-        return _held['index']
-    cached = os.path.join(fetch.cache_dir, 'index-%s.json' % digest[:16]) if fetch.cache_dir and digest else None
+def _index(host, snapshot):
+    """The index of the snapshot's generation: kept in this activation (host.local), else read from its committed derived
+    file, else (a copy published without one) built from the data."""
+    digest = snapshot.meta.get('digest')
+    held = host.local.get('index')
+    if held is not None and held[0] == digest:
+        return held[1]
     index = None
-    if cached and os.path.isfile(cached):
+    if snapshot.derived:
         try:
-            with open(cached, 'r', encoding='utf-8') as stream:
-                held = json.load(stream)
-            if held.get('version') == INDEX_VERSION:
-                index = held['index']
-        except (OSError, ValueError, KeyError):
+            with open(os.path.join(snapshot.derived, 'index.json'), 'r', encoding='utf-8') as stream:
+                kept = json.load(stream)
+            if kept.get('version') == INDEX_VERSION and kept.get('digest') == digest:
+                index = kept['index']
+        except (OSError, ValueError, KeyError, AttributeError):
             index = None
-    if index is None:            # a dataset published before indexes existed, or a lost index file
-        index = _load(path)
-        if fetch.cache_dir and digest:
-            _save(fetch.cache_dir, digest, index)
-    _held.update(digest=digest, index=index)
+    if index is None:
+        index = _load(snapshot.path)
+    host.local['index'] = (digest, index)
     return index
+
+
+def _keep_fresh(host):
+    """Ask the refresh provider (any chip providing cinema.datasets/1; none is named) to keep the fetch fresh. Never waits
+    for a download and never fails a lookup: without a provider it answers from what it has."""
+    try:
+        services = host.services
+        provider = services.get_one(*DATASETS) if services is not None else None
+        if provider is None:
+            return
+        provider.ensure({'grant': host.grant(FETCH, provider), 'max_age_s': MAX_AGE_S, 'priority': 'background'})
+    except Exception as exc:          # a provider that is stopping, or refuses: the lookup goes on with what is published
+        host.log('refresh not asked: %s' % type(exc).__name__)
+
+
+def start(host):
+    _keep_fresh(host)
 
 
 def relations(targets):
@@ -177,17 +199,22 @@ def relations(targets):
     return out
 
 
-def lookup(identity, settings, fetch):
-    ids = identity.get('ids') or {}
+def identity(query, host):
+    """cinema.metadata 1 "identity" (api 2): the same answers as 0.2.0's lookup, from the held last good copy."""
+    ids = query.get('ids') or {}
     keys = ['%s:%s' % (ns, ids[ns]) for ns in SOURCES if isinstance(ids.get(ns), str) and ids[ns].isdigit()]
     if not keys:
         return None
-    path, meta = fetch.dataset()
-    if path is None:
+    _keep_fresh(host)
+    snapshot = host.fetched(FETCH)
+    if snapshot is None:
         raise NoData()
-    index = _index(fetch, path, meta)
+    with snapshot:
+        index = _index(host, snapshot)
+        meta = snapshot.meta
     for key in keys:      # AniList first: the anime provider's own id
         found = relations(index.get(key) or [])
         if found:
-            return dict(relations=found, revision='%s (digest %s)' % (meta.get('generation'), (meta.get('digest') or '')[:12]), cache_seconds=86400)
-    return {'no_record': True, 'cache_seconds': 86400}
+            return host.ok(dict(relations=found, revision='%s (digest %s)' % (meta.get('generation'), (meta.get('digest') or '')[:12])),
+                           cache_seconds=86400)
+    return host.none('no_record', cache_seconds=86400)

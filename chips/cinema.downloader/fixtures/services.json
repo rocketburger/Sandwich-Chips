@@ -1,0 +1,92 @@
+[
+ {
+  "about": "keep a fetch fresh: answered at once (never waits for the download)",
+  "contract": "cinema.datasets",
+  "major": 1,
+  "operation": "ensure",
+  "args": [
+   {
+    "grant": "$grant:data",
+    "max_age_s": 3600,
+    "priority": "background"
+   }
+  ],
+  "expect": {
+   "state": "ok"
+  }
+ },
+ {
+  "about": "its facts, starting nothing",
+  "contract": "cinema.datasets",
+  "major": 1,
+  "operation": "status",
+  "args": [
+   {
+    "grant": "$grant:data"
+   }
+  ],
+  "expect": {
+   "state": "ok"
+  }
+ },
+ {
+  "about": "the viewer's check now",
+  "contract": "cinema.datasets",
+  "major": 1,
+  "operation": "refresh",
+  "args": [
+   {
+    "grant": "$grant:data"
+   }
+  ],
+  "expect": {
+   "state": "ok"
+  }
+ },
+ {
+  "about": "a grant whose consumer ended is worth nothing",
+  "contract": "cinema.datasets",
+  "major": 1,
+  "operation": "ensure",
+  "args": [
+   {
+    "grant": "$grant:revoked",
+    "max_age_s": 3600
+   }
+  ],
+  "expect": {
+   "state": "refused",
+   "code": "invalid_grant"
+  }
+ },
+ {
+  "about": "a request that does not fit the contract",
+  "contract": "cinema.datasets",
+  "major": 1,
+  "operation": "ensure",
+  "args": [
+   {
+    "grant": "$grant:data",
+    "max_age_s": 5
+   }
+  ],
+  "expect": {
+   "state": "refused",
+   "code": "invalid_request"
+  }
+ },
+ {
+  "about": "stop keeping it fresh (the consumer's copy stays its own)",
+  "contract": "cinema.datasets",
+  "major": 1,
+  "operation": "forget",
+  "args": [
+   {
+    "grant": "$grant:data"
+   }
+  ],
+  "expect": {
+   "state": "ok"
+  }
+ }
+]
