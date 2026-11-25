@@ -2,7 +2,7 @@
   "id": "cinema.markers.theintrodb",
   "type": "metadata",
   "api": 2,
-  "version": "0.2.0",
+  "version": "0.2.1",
   "name": "TheIntroDB",
   "description": "Intro, recap, credits and preview times for a title, from TheIntroDB's public API (v4). Title-level information about the release TheIntroDB measured, not verified for the video you play. Off until you turn it on; an API key is optional.",
   "module": "provider.py",
@@ -19,6 +19,11 @@
     "per_second": 2,
     "per_minute": 120
   },
+  "ids": [
+    "tvdb",
+    "tmdb",
+    "imdb"
+  ],
   "episode_numbering": [
     "tvdb-default"
   ],
@@ -36,7 +41,7 @@
     "publisher": "rocketburger",
     "category": "playback",
     "requires": {
-      "host": ">=1.0 <2",
+      "host": ">=1.1 <2",
       "apis": {
         "metadata": [
           2

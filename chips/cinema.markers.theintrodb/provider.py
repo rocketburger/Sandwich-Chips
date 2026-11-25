@@ -1,5 +1,5 @@
 """TheIntroDB marker provider: a Cinema metadata chip of api 2 implementing the "markers" operation of cinema.metadata 1
-(0.2.0, 2026-11-24: migrated from api 1; same requests, rules and answers).
+(0.2.0, 2026-11-24: migrated from api 1; same requests, rules and answers; 0.2.1: declares its ids).
 
 API v4, read from its public OpenAPI document (https://theintrodb.org/openapi.yaml, 4.0.0, read 2026-11-11)
 and its package docs (theintrodb.github.io/theintrodb-npm: functions, migration v3 to v4):
@@ -22,9 +22,9 @@ per 10 s and 5,000 per day anonymous.
 
 api 2: markers(query, host) reads through host.fetch, the host's paced gate (the manifest's "pace", under the documented
 30 per 10 s; a 429 or 503 is the host's shared, Retry-After-honouring pause). The optional key is a sealed secret the
-host unseals into host.settings. It declares no "ids": a declared-ids query is given only ids, season and episode, and
-this service must also see the numbering it was asked in (only "tvdb-default" is placed). read() is the same logic over
-any fetch (the core's recorded-response test stages call it).
+host unseals into host.settings. It declares the ids it reads (tvdb, tmdb, imdb, and their tvshow. forms for an
+episode); it needs host 1.1, which also gives a declared-ids plugin the query's episode numbering (only "tvdb-default"
+is placed). read() is the same logic over any fetch (the core's recorded-response test stages call it).
 """
 import re
 

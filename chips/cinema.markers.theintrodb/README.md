@@ -8,9 +8,10 @@ It is **metadata api 2** (0.2.0, 2026-11-24; api 1 until 0.1.2): it implements t
 `contracts/cinema.metadata/1.json` as `markers(query, host)`, reading through the host's paced fetch. Its requests,
 rules and answers are those of 0.1.2.
 
-It declares **no `ids`** (an exception the conformance kit names and prints): a plugin that declares them is given only
-its ids, season and episode, and an episode's markers query must also reach it with the numbering it is asked in (it
-places only `tvdb-default`). That ends when core's declared-ids forwarding carries the numbering.
+Since 0.2.1 it declares its `ids` (`tvdb`, `tmdb`, `imdb`; an episode's `tvshow.` forms come with them), so Cinema asks
+it nothing for any other id. It needs **host 1.1** (`"requires": {"host": ">=1.1 <2"}`), which gives a declared-ids
+plugin the markers query's episode `numbering` as well (it places only `tvdb-default`); an older host lists 0.2.1 as
+incompatible and keeps 0.2.0.
 
 ## Conformance
 

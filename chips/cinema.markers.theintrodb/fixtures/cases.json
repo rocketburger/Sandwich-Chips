@@ -25,6 +25,6 @@
   {"about": "an episode in an order it cannot place (TMDB's own numbering): it is not asked, and answers nothing",
    "operation": "markers", "query": {"media_type": "episode", "ids": {"tvshow.tvdb": "7200001"}, "season": 1, "episode": 1, "numbering": "tmdb"},
    "expect": {"state": "none", "code": "no_record"}},
-  {"about": "a movie with no id it reads (an AniList id only): it is not asked, and answers nothing",
-   "operation": "markers", "query": {"media_type": "movie", "ids": {"anilist": "720009"}}, "expect": {"state": "none", "code": "no_record"}}
+  {"about": "a movie with no id it reads (an AniList id only): Cinema does not ask it (api 2 declared ids) and says so",
+   "operation": "markers", "query": {"media_type": "movie", "ids": {"anilist": "720009"}}, "expect": {"state": "none", "code": "unsupported"}}
 ]

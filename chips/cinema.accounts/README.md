@@ -16,7 +16,7 @@ python engine/chip_conformance.py <this folder>
 | `fixtures/services.json` | `cinema.accounts` 2 calls through a consumer's handle (positional `args`, `cancelled`) |
 | `fixtures/reads.json` | the `status` and `connect` reads, including refused arguments |
 | `fixtures/responses.json` | AniList (one POST URL, chosen by the GraphQL body with `when`) and Premiumize answers |
-| `fixtures/secrets.json` | synthetic sealed values only: an AniList token bundle and a Premiumize key bundle; none for Real-Debrid |
+| `fixtures/sealed-values.json` | synthetic sealed values only: an AniList token bundle and a Premiumize key bundle; none for Real-Debrid |
 | `fixtures/storage.json` | `title_language: romaji`, so the AniList list case shows the preference at work |
 
 What the cases show:
