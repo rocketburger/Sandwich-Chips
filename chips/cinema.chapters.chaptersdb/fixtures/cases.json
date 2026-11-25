@@ -23,8 +23,8 @@
    "operation": "chapters", "query": {"media_type": "episode", "ids": {"episode.tvdb": "7100002"}}, "expect": {"state": "none", "code": "no_record"}},
   {"about": "the episode record names another TVDB id than the one asked: a failure, never none",
    "operation": "chapters", "query": {"media_type": "episode", "ids": {"episode.tvdb": "7100003"}}, "expect": {"state": "failed"}},
-  {"about": "a movie with no id it reads (a TMDB id only): it is not asked, and answers nothing",
-   "operation": "chapters", "query": {"media_type": "movie", "ids": {"tmdb": "900108"}}, "expect": {"state": "none", "code": "no_record"}},
-  {"about": "an episode with only its show's TVDB id (no episode-scoped id): it is not asked, and answers nothing",
-   "operation": "chapters", "query": {"media_type": "episode", "ids": {"tvshow.tvdb": "7100"}}, "expect": {"state": "none", "code": "no_record"}}
+  {"about": "a movie with no id it reads (a TMDB id only): Cinema does not ask it (api 2 declared ids) and says so",
+   "operation": "chapters", "query": {"media_type": "movie", "ids": {"tmdb": "900108"}}, "expect": {"state": "none", "code": "unsupported"}},
+  {"about": "an episode with only its show's TVDB id (no episode-scoped id): Cinema does not ask it (api 2 declared ids) and says so",
+   "operation": "chapters", "query": {"media_type": "episode", "ids": {"tvshow.tvdb": "7100"}}, "expect": {"state": "none", "code": "unsupported"}}
 ]

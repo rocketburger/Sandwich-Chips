@@ -6,8 +6,13 @@ downloads and validates the dataset (manifest `"dataset"`); the chip reads only 
 turn it on.
 
 It is **metadata api 1**: Cinema reads it through `cinema_compat` as the `identity` operation of
-`contracts/cinema.metadata/1.json`, pending its migration to api 2. The conformance kit reports it `legacy` at best,
-never api 2 conformant.
+`contracts/cinema.metadata/1.json`. The conformance kit reports it `legacy` at best, never api 2 conformant.
+
+**Why it is still api 1 (2026-11-24):** api 2's host has no identity dataset. Core refuses `"dataset"` in an api 2
+manifest, `host` offers no `dataset()` (api 1's `fetch.dataset()` gives the bounded, background-refreshed, last-good
+file of up to 12 MiB, keyed by its generation in Cinema's cache), and `host.fetch` is the 2 MB JSON fetch. Moving it
+would mean writing its own download and cache, which chips must not. It moves when the host offers the dataset (a core
+contract change).
 
 ## Conformance
 

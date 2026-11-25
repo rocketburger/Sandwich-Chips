@@ -7,14 +7,14 @@
    "operation": "title_trailers", "query": {"media_type": "movie", "ids": {"tmdb": "730002"}}, "expect": {"state": "none", "code": "no_record"}},
   {"about": "the service answers 404 for the movie",
    "operation": "title_trailers", "query": {"media_type": "movie", "ids": {"tmdb": "730008"}}, "expect": {"state": "none", "code": "no_record"}},
-  {"about": "a movie with no id it reads (a TVDB id only): it is not asked, and answers nothing",
-   "operation": "title_trailers", "query": {"media_type": "movie", "ids": {"tvdb": "730009"}}, "expect": {"state": "none", "code": "no_record"}},
+  {"about": "a movie with no id it reads (a TVDB id only): Cinema does not ask it (api 2 declared ids) and says so",
+   "operation": "title_trailers", "query": {"media_type": "movie", "ids": {"tvdb": "730009"}}, "expect": {"state": "none", "code": "unsupported"}},
   {"about": "the service answers about another movie (tmdb_id 730001 for 730003 asked): a failure, never someone else's trailers",
    "operation": "title_trailers", "query": {"media_type": "movie", "ids": {"tmdb": "730003"}}, "expect": {"state": "failed"}},
   {"about": "the service answers an unreadable body (a list): a failure, never none",
    "operation": "title_trailers", "query": {"media_type": "movie", "ids": {"tmdb": "730006"}}, "expect": {"state": "failed"}},
   {"about": "the service fails (500): a failure, never none",
    "operation": "title_trailers", "query": {"media_type": "movie", "ids": {"tmdb": "730007"}}, "expect": {"state": "failed"}},
-  {"about": "the service throttles (429 with Retry-After): a failure, never none (last: the chip then backs off every lookup)",
+  {"about": "the service throttles (429 with Retry-After): a failure, never none (last: the host then pauses every lookup of this chip)",
    "operation": "title_trailers", "query": {"media_type": "tvshow", "ids": {"tmdb": "730004"}}, "expect": {"state": "failed"}}
 ]

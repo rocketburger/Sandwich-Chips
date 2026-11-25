@@ -1,12 +1,16 @@
 # TheIntroDB markers for Cinema
 
-A metadata chip (`"provides": "markers"`) that answers intro, recap, credits and preview times for one title from
+A metadata chip that answers intro, recap, credits and preview times for one title from
 TheIntroDB's public API (v4): a movie by its TVDB, TMDB or IMDb id, an episode by its show's id and its coordinates in
 TVDB's default order. An API key is optional. It is off until you turn it on.
 
-It is **metadata api 1**: Cinema reads it through `cinema_compat` as the `markers` operation of
-`contracts/cinema.metadata/1.json`, pending its migration to api 2. The conformance kit reports it `legacy`, never
-api 2 conformant.
+It is **metadata api 2** (0.2.0, 2026-11-24; api 1 until 0.1.2): it implements the `markers` operation of
+`contracts/cinema.metadata/1.json` as `markers(query, host)`, reading through the host's paced fetch. Its requests,
+rules and answers are those of 0.1.2.
+
+It declares **no `ids`** (an exception the conformance kit names and prints): a plugin that declares them is given only
+its ids, season and episode, and an episode's markers query must also reach it with the numbering it is asked in (it
+places only `tvdb-default`). That ends when core's declared-ids forwarding carries the numbering.
 
 ## Conformance
 
@@ -29,9 +33,11 @@ must give: records, stated absences (404, a segment documented as none), 5xx and
       own; Cinema names the chip as the source (the `markers` output has no `retrieved_at` field).
 - [x] **`none` only for real absence.** Only a 404 or segments the service documents as none (end_ms 0) are `none`;
       other failures, unechoed coordinates and segments of which none is readable fail.
-- [ ] **Budget declared.** api 1 cannot declare a `budget_ms`; Cinema applies the contract's default budget until the
-      chip moves to api 2.
-- [ ] **Pace declared.** api 1 cannot declare `pace`; TheIntroDB's documented limit (30 per 10 s) is not stated to or
-      kept by Cinema until api 2.
-- [x] **Nothing kept from a withdrawn activation.** It keeps no state: no module globals, no cache, no store.
+- [x] **Budget declared.** `markers`: 30 s (the contract's default).
+- [x] **Pace declared.** 2 a second, 120 a minute: under TheIntroDB's documented 30 per 10 s (its 5,000 a day is not a
+      pace the host can state). A 429 or 503 is the host's pause for every caller, its Retry-After in full.
+- [x] **Secrets sealed.** The optional key is a sealed secret the host unseals into `host.settings`; it is sent only as
+      the `Authorization` header.
+- [x] **Nothing kept from a withdrawn activation.** It keeps no state: no module globals, no cache, no store; a
+      request on the wire when it is turned off is the host's to drop.
 - [x] **No presentation.** Numbers and segment kinds only.

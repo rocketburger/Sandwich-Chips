@@ -1,4 +1,5 @@
-"""ChaptersDB.com chapter-candidate provider (a Cinema metadata plugin that "provides": "chapters").
+"""ChaptersDB.com chapter-candidate provider: a Cinema metadata chip of api 2 implementing the "chapters" operation
+of cinema.metadata 1 (0.2.0, 2026-11-24: migrated from api 1; same requests, rules and answers).
 
 The current ChaptersDB.com (not the defunct original ChapterDb/Plex archive). Its public read API v1 is documented
 in the site's own API page (https://chaptersdb.com/api, a client-rendered page whose text was read from the public
@@ -22,6 +23,11 @@ title or a parsed SxxEyy label; a bare number is ambiguous on /show/). Times mus
 HH:MM:SS.mmm; a set with any entry that does not is handed on as unusable (the core drops it whole). Entries are
 returned as the API lists them (sometimes out of order); the core sorts. uploaderName and createdAt are not
 carried. A 404 is no match; any other failure raises (retried later by the registry).
+
+api 2: chapters(query, host) reads through host.fetch, the host's paced gate (the manifest's "pace": the service
+states no limit, so a modest one; a 429 or 503 is the host's shared, Retry-After-honouring pause). The host owns the
+deadline, cancellation and withdrawal; nothing is kept in module state. read() is the same logic over any fetch (the
+core's recorded-response test stages call it).
 """
 import re
 
@@ -79,7 +85,8 @@ def _sets(listed, title_ref):
     return sets
 
 
-def lookup(identity, settings, fetch):
+def read(identity, settings, fetch):
+    """The chapter sets for one movie (by exact IMDb id) or episode (by its own TVDB id), or None."""
     kind, ids = identity.get('media_type'), identity.get('ids') or {}
     if kind == 'movie':
         imdb = ids.get('imdb')
@@ -110,3 +117,8 @@ def lookup(identity, settings, fetch):
         sets = _sets(data.get('chapters', []), episode['id'])
         return dict(sets=sets) if sets else None
     return None
+
+
+def chapters(query, host):
+    """cinema.metadata 1 "chapters" (api 2)."""
+    return read(query, host.settings, host.fetch)

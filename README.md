@@ -25,11 +25,11 @@ them from here, and the running app knows only installed packages.
 | `cinema.metadata.tmdb` | metadata: details, groups, trailers, episode details, search standing, edition facts (TMDB; its attribution `notice` is in its manifest; metadata api 2) | 2.0.1 |
 | `cinema.metadata.franchises` | metadata: cross-media franchises and a title's other editions (Wikidata, CC0) | 2.0.1 |
 | `cinema.metadata.tenrai` | metadata: anime information (Tenrai) | 0.2.1 |
-| `cinema.identity.anibridge` | identity: cross-ids and one season's episode correspondence (AniBridge, MIT; NOTICE.md) | 0.2.0 |
-| `cinema.chapters.chaptersdb` | chapters (ChaptersDB) | 0.1.2 |
-| `cinema.markers.theintrodb` | markers (TheIntroDB) | 0.1.2 |
+| `cinema.identity.anibridge` | identity: cross-ids and one season's episode correspondence (AniBridge, MIT; NOTICE.md; metadata api 1: api 2 has no identity dataset yet) | 0.2.0 |
+| `cinema.chapters.chaptersdb` | chapters (ChaptersDB; metadata api 2) | 0.2.0 |
+| `cinema.markers.theintrodb` | markers (TheIntroDB; metadata api 2) | 0.2.0 |
 | `cinema.editions.cadrame` | Accounts provider: access to Cadrame's public API (CC0), records only; Advanced Media reads what they mean | 0.2.1 |
-| `cinema.trailers.kinocheck` | trailers (KinoCheck) | 1.0.2 |
+| `cinema.trailers.kinocheck` | trailers (KinoCheck; metadata api 2) | 2.0.0 |
 | `cinema.advanced-playlist` | page extension: Next Up, continuation, playlists | 0.11.0 |
 | `cinema.controller` | page extension: controller layouts and pointer (core keeps the controller host) | 0.4.4 |
 | `cinema.accounts` | extension: Accounts & Services (Real-Debrid, Premiumize, AniList); sealed secrets, read-only list reads | 0.15.1 |

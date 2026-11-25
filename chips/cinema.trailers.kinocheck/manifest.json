@@ -1,12 +1,29 @@
 {
   "id": "cinema.trailers.kinocheck",
   "type": "metadata",
-  "provides": "trailers",
-  "api": 1,
-  "version": "1.0.2",
+  "api": 2,
+  "version": "2.0.0",
   "name": "KinoCheck",
   "description": "Movie and show trailers listed by KinoCheck (api.kinocheck.com), looked up by TMDB or IMDb id only. Trailers play in YouTube's official embedded player; Cinema never downloads or extracts them. No key needed (about 1000 lookups a day); a KinoCheck API key raises that.",
   "module": "provider.py",
+  "implements": {
+    "contract": "cinema.metadata",
+    "major": 1,
+    "operations": {
+      "title_trailers": {
+        "budget_ms": 30000
+      }
+    }
+  },
+  "pace": {
+    "per_second": 1,
+    "per_minute": 20,
+    "serial": true
+  },
+  "ids": [
+    "tmdb",
+    "imdb"
+  ],
   "settings": [
     {
       "id": "language",
@@ -32,7 +49,7 @@
       "host": ">=1.0 <2",
       "apis": {
         "metadata": [
-          1
+          2
         ]
       }
     }

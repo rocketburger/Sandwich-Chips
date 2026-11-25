@@ -1,4 +1,5 @@
-"""TheIntroDB marker provider (a Cinema metadata plugin that "provides": "markers").
+"""TheIntroDB marker provider: a Cinema metadata chip of api 2 implementing the "markers" operation of cinema.metadata 1
+(0.2.0, 2026-11-24: migrated from api 1; same requests, rules and answers).
 
 API v4, read from its public OpenAPI document (https://theintrodb.org/openapi.yaml, 4.0.0, read 2026-11-11)
 and its package docs (theintrodb.github.io/theintrodb-npm: functions, migration v3 to v4):
@@ -18,6 +19,12 @@ and its package docs (theintrodb.github.io/theintrodb-npm: functions, migration 
     400 / 422 / 429 / 5xx: failures (raised: the registry remembers them briefly and the lookup is retried).
 Bearer key optional (only adds the caller's own pending submissions). Rate limits (documented): 30 requests
 per 10 s and 5,000 per day anonymous.
+
+api 2: markers(query, host) reads through host.fetch, the host's paced gate (the manifest's "pace", under the documented
+30 per 10 s; a 429 or 503 is the host's shared, Retry-After-honouring pause). The optional key is a sealed secret the
+host unseals into host.settings. It declares no "ids": a declared-ids query is given only ids, season and episode, and
+this service must also see the numbering it was asked in (only "tvdb-default" is placed). read() is the same logic over
+any fetch (the core's recorded-response test stages call it).
 """
 import re
 
@@ -118,7 +125,8 @@ def parse(data, identity):
     return dict(measured_ms=measured if type(measured) is int and measured > 0 else None, markers=markers)
 
 
-def lookup(identity, settings, fetch):
+def read(identity, settings, fetch):
+    """The markers of one movie or episode (by exact id), or None."""
     params = request(identity)
     if params is None:
         return None
@@ -131,3 +139,8 @@ def lookup(identity, settings, fetch):
             return None  # documented "nothing to return" (no submissions, episode or media not found)
         raise
     return parse(data, identity)
+
+
+def markers(query, host):
+    """cinema.metadata 1 "markers" (api 2)."""
+    return read(query, host.settings, host.fetch)

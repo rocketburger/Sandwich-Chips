@@ -23,14 +23,16 @@ The settings are optional:
   (`youtube-nocookie.com`). Cinema allows only that one player address to load. Nothing is downloaded, extracted or
   rehosted.
 - **Limits:**
-  - The free limit is about 1000 lookups a day. After a "too many requests" answer, Cinema waits before asking again.
+  - The free limit is about 1000 lookups a day. After a "too many requests" answer, Cinema waits before asking again:
+    the time KinoCheck states, or 5 seconds doubled up to 5 minutes.
   - When a video is blocked in your region or cannot be embedded, the card says so and keeps its picture.
 
 ## Conformance
 
-This is a **metadata api 1** chip: Cinema reads it through `cinema_compat` as the `title_trailers` operation of
-`contracts/cinema.metadata/1.json`, pending its migration to api 2. The conformance kit reports it `legacy` at best,
-never api 2 conformant. From the core folder:
+This is a **metadata api 2** chip (2.0.0, 2026-11-24; api 1 until 1.0.2): it implements the `title_trailers`
+operation of `contracts/cinema.metadata/1.json` as `title_trailers(query, host)`, reading through the host's paced
+fetch. It declares the ids it reads (`tmdb`, `imdb`). Its requests, rules and answers are those of 1.0.2; only its
+back-off moved to the host. From the core folder:
 
 ```
 python engine/chip_conformance.py <this folder>
@@ -38,7 +40,8 @@ python engine/chip_conformance.py <this folder>
 
 `fixtures/responses.json` answers each request by its full URL (query parameters included) with synthetic values in
 KinoCheck's shape; `fixtures/cases.json` lists each call and the contract outcome it must give: records by TMDB and
-IMDb id, stated absences (an `error` body, 404), an answer about another title, an unreadable body, 500 and 429.
+IMDb id, stated absences (an `error` body, 404), a query with no id it reads (Cinema does not ask it:
+`none`/`unsupported`), an answer about another title, an unreadable body, 500 and 429.
 
 ## Checklist
 
@@ -47,11 +50,13 @@ IMDb id, stated absences (an `error` body, 404), an answer about another title, 
       with no stated language carries none), and the answer must echo the id asked.
 - [x] **`none` only for real absence.** Only a 404 or an `error` body is `none`; 429, other failures, an unreadable
       body and an answer about another title fail.
-- [ ] **Budget declared.** api 1 cannot declare a `budget_ms`; Cinema applies the contract's default budget until the
-      chip moves to api 2.
-- [ ] **Pace declared.** api 1 cannot declare `pace`; the chip honours Retry-After itself, but no rate is stated to
-      or kept by Cinema until api 2.
-- [ ] **Nothing kept from a withdrawn activation.** The Retry-After backoff is a module global (provider.py:30) that
-      outlives turning the chip off and on: api 1 has no lifecycle, a legacy limitation pending migration to api 2.
+- [x] **Budget declared.** `title_trailers`: 30 s (the contract's default).
+- [x] **Pace declared.** One a second, 20 a minute, one at a time: the free allowance is per day, which the host cannot
+      state, so requests are spaced well apart. A 429 or 503 is the host's pause for every caller, its Retry-After in
+      full.
+- [x] **Nothing kept from a withdrawn activation.** No module state: the back-off that was a module global until 1.0.2
+      is the host's gate; a request on the wire when it is turned off is the host's to drop.
+- [x] **Secrets sealed.** The optional key is a sealed secret the host unseals into `host.settings`; it is sent only as
+      the `X-Api-Key` header, and an error names only the HTTP status.
 - [x] **No presentation.** YouTube ids, plain titles, language codes and categories; the KinoCheck page `url` is never
       returned.
