@@ -267,6 +267,37 @@ class Integration(unittest.TestCase):
         time.sleep(0.3)
         self.assertEqual(self.network.count(), 1, 'the back-off is kept in its storage across a restart')
 
+    def test_a_servers_wait_over_an_hour_or_as_a_date_is_kept_in_full_across_a_restart(self):
+        # Downloader 0.1.1 / cinema.transfer/1 minor 2: the server's not-before minimum is never shortened; its own
+        # back-off (at most an hour) is separate. Modeled clock: an hour and a minute later is still before the server's time.
+        import email.utils
+        from urllib.error import HTTPError
+        for header, wait in (('7200', 7200), (email.utils.formatdate(time.time() + 3 * 3600, usegmt=True), 3 * 3600)):
+            root = tempfile.mkdtemp()
+            try:
+                network = Network(HTTPError(URL, 503, 'Unavailable', {'Retry-After': header}, None))
+                world = World(root, network)
+                world.anibridge()
+                module = world.downloader()
+                world.ask({'anilist': '940001'})
+                handle = world.services.get('cinema.datasets', 1, 'downloader')
+                grant = world.metadata.plugins[ANIBRIDGE].activation.host().grant('mappings', handle)
+                facts = eventually(lambda: (lambda a: a['value'] if a['value']['state'] == 'failed' else None)(handle.status({'grant': grant})))
+                self.assertGreaterEqual(facts['retry_at'] - time.time(), wait - 5, 'in full: %s' % header)
+                world.downloader(False)
+                module = world.downloader()                               # restarted
+                module._wall = lambda: time.time() + 3660                 # past its own one-hour back-off, before the server's time
+                for i in range(5):
+                    world.ask({'anilist': '940001'})
+                time.sleep(0.3)
+                self.assertEqual(network.count(), 1, 'never before the server\'s time, also after a restart')
+                module._wall = lambda: time.time() + wait + 60             # after it
+                world.ask({'anilist': '940001'})
+                self.assertTrue(eventually(lambda: network.count() == 2), 'asked again once it has passed')
+                world.close()
+            finally:
+                shutil.rmtree(root, ignore_errors=True)
+
     def test_without_a_provider_it_answers_from_what_it_has_and_says_so(self):
         world = self.world
         world.anibridge()

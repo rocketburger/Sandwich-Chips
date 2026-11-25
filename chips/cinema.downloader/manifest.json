@@ -2,7 +2,7 @@
   "id": "cinema.downloader",
   "type": "extension",
   "api": 2,
-  "version": "0.1.0",
+  "version": "0.1.1",
   "name": "Downloader",
   "description": "Keeps the data other chips declare fresh, for them: when a chip that needs a dataset (AniBridge's anime mappings, for example) asks, it refreshes that chip's own copy at most as often as the chip asks, retries failures with growing pauses, and honours a service's request to slow down. Cinema does the downloading itself, only from the addresses that chip declares, and publishes the copy only after that chip checks it; the Downloader never sees the data. Without it those chips keep the copy they have. Off by default.",
   "backend": "backend.py",
@@ -29,7 +29,7 @@
     "publisher": "rocketburger",
     "category": "network",
     "requires": {
-      "host": ">=1.2 <2",
+      "host": ">=1.2.1 <2",
       "apis": {
         "extension": [
           2

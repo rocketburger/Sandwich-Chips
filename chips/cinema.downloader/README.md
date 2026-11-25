@@ -9,7 +9,8 @@ off until you turn it on.
   only then: one refresh at a time for each chip's fetch, however often that chip asks. It never refreshes a fresh copy,
   including one Cinema adopted from an earlier version of that chip.
 - **Retries:** a failure waits 60 seconds, doubled each time in a row, at most an hour. A service that asks it to slow
-  down (429 or 503 with Retry-After) is waited for in full. The wait is kept across restarts.
+  down (429 or 503 with Retry-After, in seconds or as a date) is never asked again before the time it names, however
+  long (since 0.1.1; 0.1.0 shortened a wait over an hour). The wait is kept across restarts.
 - **At most two** refreshes run at once.
 - **It never sees the data.** Cinema downloads, only from the addresses the asking chip declares (and lists in its plan),
   and publishes the copy only after that chip checks it. The copy is that chip's: removing the Downloader leaves it, and

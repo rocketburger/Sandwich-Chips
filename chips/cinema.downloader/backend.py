@@ -6,9 +6,10 @@ What it owns, and what it never does:
   the grant reference, so the frequent ensure() calls of a consumer's lookups share one job, one schedule and one
   transfer. A job is refreshed when its published copy is missing or older than the consumer asks (max_age_s), never
   while it runs, and never before its back-off ends.
-- RETRIES: a failure backs off 60 s doubled per failure in a row, at most an hour; a service's rate limit (429/503, its
-  Retry-After as Cinema states it) is honoured in full when longer. The back-off is kept in its storage, so a restart
-  does not reset it; freshness is always read from the consumer's published copy (describe), so a restart, or a copy
+- RETRIES: its own back-off is 60 s doubled per failure in a row, at most an hour. A service's rate limit (429/503) is a
+  separate MINIMUM: Cinema states the server's Retry-After in full as an absolute not-before time (delta-seconds or an
+  HTTP date, never shortened, 0.1.1), and it never asks again before it, however long. Both are kept in its storage as
+  one absolute retry time, so a restart neither resets nor shortens them; freshness is always read from the consumer's published copy (describe), so a restart, or a copy
   Cinema adopted, never causes a needless download.
 - AT MOST 2 transfers at once (Cinema's own bound is the same); more jobs wait their turn.
 - PROGRESS: ensure / status answer at once (they never wait for a download): ready, refreshing (with bytes), or failed
@@ -198,11 +199,11 @@ class Downloader(object):
             self._keep(job.key, {'failures': 0, 'retry_at': 0, 'last_ok': int(now)})
             return
         failures = int(kept.get('failures') or 0) + 1
-        wait = min(BACKOFF_MAX, BACKOFF * 2 ** (failures - 1))
-        if isinstance(outcome, tuple):       # ('rate_limited', seconds): the service's own wait, when longer
-            wait = max(wait, outcome[1] or 0)
+        retry_at = now + min(BACKOFF_MAX, BACKOFF * 2 ** (failures - 1))     # its own bounded back-off
+        if isinstance(outcome, tuple):       # ('rate_limited', not_before): the server's minimum, kept in full
+            retry_at = max(retry_at, outcome[1] or 0)
             outcome = outcome[0]
-        self._keep(job.key, {'failures': failures, 'retry_at': int(now + wait), 'last_error': outcome})
+        self._keep(job.key, {'failures': failures, 'retry_at': int(retry_at + 0.999), 'last_error': outcome})
 
     def _transfer(self, job):
         """-> 'published' | a failure code | ('rate_limited', seconds) | None (stopped, or the grant ended)."""
@@ -228,7 +229,8 @@ class Downloader(object):
                     return None
                 if facts['state'] == 'failed':
                     error = facts.get('error') or 'network'
-                    return (error, facts.get('retry_after')) if error == 'rate_limited' else error
+                    # the server's not-before minimum, in full (absolute epoch seconds), when it stated one
+                    return (error, facts.get('not_before')) if error == 'rate_limited' else error
             published = self.transfer.publish({'transfer': transfer})
         except (OwnerEnded, ServiceUnavailable):
             return None                      # it is being turned off
