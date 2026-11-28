@@ -1,0 +1,647 @@
+"""Downloader source execution (0.2.0, 2026-11-27): cinema.source-execution/1 and the built-in https handler of
+cinema.source-handlers/1, over Cinema's cinema.media-transfer/1. Design: Cinema's research/SOURCE-EXECUTION-DESIGN-2026-11-27.md.
+
+What it owns (policy and orchestration), and what it never does:
+- STREAMS are source-session management plus direct playback delegation: it validates the request, checks the link
+  with Cinema's bounded probe, refreshes it from the SAME provider when the link is refused (one bounded reacquisition,
+  the same selected file only), keeps a session for as long as Cinema's playback lasts and hands the bare https address
+  back for Cinema's own player. It never relays or buffers a media byte; the player demuxes, decodes, renders, seeks and
+  buffers. Relay, authenticated streams, seamless mid-play refresh, HLS rewriting and torrents are not offered.
+- SAVES are jobs: a bounded queue (16 waiting, 1 saving at a time), progress, pause, resume and cancel, retries with
+  growing pauses that honour a service's Retry-After in full, resume only under Cinema's HTTP validators (otherwise an
+  explicit restart, said on the job), and completion by Cinema that never overwrites a file.
+- RESTART: a job continues by itself only when its provider declares reacquire and stated a durable reference; otherwise
+  it waits ("needs the source again") until the same selection is opened, and attaches to it.
+- What is kept in its storage: the job's selection, identity, provenance, destination and progress; never an address,
+  a header value, a cookie or a credential.
+- No provider, site, account or chip is named here: providers and handlers are found by contract.
+
+Python 3.8 (Kodi's): standard library only (and Cinema's own modules)."""
+import copy
+import hashlib
+import secrets
+import threading
+import time
+from collections import OrderedDict
+
+from cinema_services import OwnerEnded, ServiceUnavailable
+
+EXECUTION = ('cinema.source-execution', 1, 'downloader')
+HANDLERS = ('cinema.source-handlers', 1)
+BUILTIN = 'downloader.https'
+MEDIA = ('cinema.media-transfer', 1, 'cinema')
+PROVIDERS = 'cinema.media-provider'
+MAX_SESSIONS, MAX_JOBS, MAX_QUEUED, MAX_SAVING = 4, 32, 16, 1
+RETRY_BASE, RETRY_MAX, RETRY_LIMIT = 30, 900, 6
+PROVIDER_DEADLINE = 30.0
+POLL_MS = 500
+STORE_KEY = 'saves'
+EXTENSIONS = {'video/mp4': 'mp4', 'video/x-matroska': 'mkv', 'video/webm': 'webm', 'video/quicktime': 'mov', 'video/mp2t': 'ts'}
+_wall = time.time                   # tests substitute a modeled wall clock
+
+
+def ok(value):
+    return {'state': 'ok', 'value': value}
+
+
+def refused(code, detail=None):
+    out = {'state': 'refused', 'code': code}
+    if detail:
+        out['detail'] = detail
+    return out
+
+
+def none(code, detail=None):
+    out = {'state': 'none', 'code': code}
+    if detail:
+        out['detail'] = detail
+    return out
+
+
+def failed(code, detail=None, retry_after=None):
+    out = {'state': 'failed', 'code': code}
+    if detail:
+        out['detail'] = detail
+    if retry_after:
+        out['retry_after'] = int(retry_after)
+    return out
+
+
+class _Changed(Exception):
+    """A refreshed source is not the selected file: refused, never substituted."""
+
+
+class HttpsHandler(object):
+    """cinema.source-handlers/1, the built-in https transport: Cinema's media IO does the bytes."""
+    CONTRACT_OPERATIONS = ('describe', 'probe', 'start', 'progress', 'cancel')
+
+    def __init__(self, media):
+        self.media = media
+
+    def describe(self, args):
+        return ok({'kind': 'transport', 'accepts': [{'transport': 'https'}], 'intents': ['stream', 'save'],
+                   'features': {'range': True, 'context_refs': False, 'relay': False, 'hls': False}})
+
+    def _pass(self, name, args, keys):
+        if self.media is None:
+            return none('unsupported', 'media_transfer')
+        if not isinstance(args, dict):
+            return refused('invalid_request')
+        return getattr(self.media, name)({k: v for k, v in args.items() if k in keys})
+
+    def probe(self, args):
+        return self._pass('probe', args, ('request',))
+
+    def start(self, args):
+        return self._pass('start', args, ('request', 'file', 'job', 'from_byte', 'restart', 'expect_size'))
+
+    def progress(self, args):
+        return self._pass('progress', args, ('transfer', 'wait_ms'))
+
+    def cancel(self, args):
+        return self._pass('cancel', args, ('transfer',))
+
+
+def _value(answer):
+    return answer.get('value') if isinstance(answer, dict) and answer.get('state') == 'ok' else None
+
+
+class Executor(object):
+    """cinema.source-execution/1 (contracts/cinema.source-execution/1.json in Cinema). Each operation takes one object
+    and answers the cinema.answer/1 envelope."""
+    CONTRACT_OPERATIONS = ('describe', 'open', 'status', 'list', 'pause', 'resume', 'cancel', 'release')
+
+    def __init__(self, ctx, media):
+        import cinema_source_request as sr
+        from cinema_media_providers import Client
+        self.ctx, self.media, self.sr = ctx, media, sr
+        self.client = Client(ctx.services)
+        self.lock = threading.RLock()
+        self.sessions = OrderedDict()
+        self.live = {}                  # job -> the request with its address (this session only; never stored)
+        self.transfers = {}             # job -> the running transfer and its handler
+        self.flags = {}                 # job -> 'pause' | 'cancel' asked while it runs
+        self.wake = threading.Event()
+        self.jobs = OrderedDict()
+        self._load()
+
+    # ---- storage (no address, header value or secret is ever kept) ---------------------------------------------------
+    def _load(self):
+        try:
+            kept = (self.ctx.storage.get() or {}).get(STORE_KEY) or []
+        except Exception:
+            kept = []
+        for record in kept if isinstance(kept, list) else []:
+            if isinstance(record, dict) and isinstance(record.get('job'), str) and isinstance(record.get('request'), dict):
+                if record.get('state') in ('running', 'verifying'):
+                    record['state'] = 'queued'          # it was stopped mid-way: continued (or waiting) as below
+                self.jobs[record['job']] = record
+
+    def _keep(self):
+        if self.ctx.stopping.is_set():
+            return
+        with self.lock:
+            done = [k for k, j in self.jobs.items() if j['state'] in ('done', 'cancelled', 'failed')]
+            while len(self.jobs) > MAX_JOBS and done:
+                self.jobs.pop(done.pop(0), None)
+            records = [copy.deepcopy(j) for j in self.jobs.values()]
+        try:
+            self.ctx.storage.set(STORE_KEY, records)
+        except Exception:
+            pass
+
+    # ---- describe ------------------------------------------------------------------------------------------------------
+    def describe(self, args):
+        usable = self.media is not None
+        return ok({'intents': {
+            'stream': {'supported': usable, 'delivery': 'player_direct', 'relay': False, 'seamless_refresh': False, 'context_refs': False},
+            'save': {'supported': usable, 'restart_recovery': 'provider_reference', 'waiting': MAX_QUEUED, 'saving': MAX_SAVING}},
+            'transports': ['https'],
+            'unsupported': ['relay', 'context_refs', 'hls', 'bittorrent', 'seamless_refresh']})
+
+    # ---- handlers (by contract; other modules' first, the built-in last) -------------------------------------------------
+    def _handler(self, request):
+        stated = request['stated']
+        try:
+            found = self.ctx.services.list(*HANDLERS)
+        except Exception:
+            found = []
+        found = sorted(found, key=lambda e: (e['name'] == BUILTIN, e['name']))
+        for entry in found:
+            try:
+                described = _value(entry['service'].describe({}))
+            except Exception:
+                continue
+            if not isinstance(described, dict):
+                continue
+            accepts = [a.get('transport') for a in described.get('accepts') or [] if isinstance(a, dict)]
+            features = described.get('features') or {}
+            if stated.get('transport') in accepts and request['core']['intent'] in (described.get('intents') or []) \
+                    and (not stated.get('secret_refs') or features.get('context_refs') is True):
+                return entry['service']
+        return None
+
+    # ---- open --------------------------------------------------------------------------------------------------------
+    def _checked(self, args):
+        if not isinstance(args, dict) or not isinstance(args.get('request'), dict):
+            return None, refused('invalid_request')
+        try:
+            request = self.sr.check(args['request'])
+        except self.sr.Refused as exc:
+            return None, (none('unsupported', exc.need) if exc.code == 'unsupported' else refused('invalid_request'))
+        return request, None
+
+    def open(self, args):
+        if self.ctx.stopping.is_set():
+            return refused('withdrawn')
+        if self.media is None:
+            return none('unsupported', 'media_transfer')
+        request, problem = self._checked(args)
+        if problem is not None:
+            return problem
+        handler = self._handler(request)
+        if handler is None:
+            return none('unsupported', 'transport')
+        if request['core']['intent'] == 'stream':
+            return self._open_stream(request, handler)
+        return self._open_save(request)
+
+    def _probe(self, request, handler):
+        """(outcome, facts) for the link, after at most ONE reacquisition from the same provider when it was refused.
+        Raises _Changed when a refreshed source is not the selected file."""
+        facts = _value(handler.probe({'request': request})) or {'outcome': 'network'}
+        if facts.get('outcome') == 'link_refused':
+            fresh = self._reacquire(request)
+            if fresh is None:
+                return request, facts
+            again = _value(handler.probe({'request': fresh})) or {'outcome': 'network'}
+            if again.get('outcome') != 'ok':
+                return fresh, again
+            request, facts = fresh, again
+        if facts.get('outcome') == 'ok' and not self.sr.same_content(request, size=facts.get('size')):
+            raise _Changed()
+        return request, facts
+
+    def _open_stream(self, request, handler):
+        try:
+            request, facts = self._probe(request, handler)
+        except _Changed:
+            return refused('content_changed')
+        problem = self._outcome_problem(facts)
+        if problem is not None:
+            return problem
+        session = 's-' + secrets.token_hex(12)
+        with self.lock:
+            self.sessions[session] = dict(request=request, opened=_wall(), provider=request['core']['provenance']['provider'])
+            while len(self.sessions) > MAX_SESSIONS:
+                self.sessions.popitem(last=False)          # the oldest session ends (its playback holds the address)
+        return ok({'session': session, 'state': 'ready',
+                   'play': {'address': request['stated']['address'], 'delivery': 'player_direct'},
+                   'probe': {'range': bool(facts.get('range')), 'size': facts.get('size')}})
+
+    @staticmethod
+    def _outcome_problem(facts):
+        outcome = facts.get('outcome')
+        if outcome == 'ok':
+            return None
+        if outcome == 'link_refused':
+            return refused('link_refused', 'http_%s' % facts.get('http', 0))
+        if outcome == 'rate_limited':
+            return failed('rate_limited', None, facts.get('retry_after'))
+        if outcome == 'address_refused':
+            return refused('link_refused', 'address')
+        return failed('network')
+
+    # ---- reacquisition (the same provider, the same file; bounded) -----------------------------------------------------
+    def _reacquire(self, request):
+        """A freshly stated source for the SAME selection, from its provider: the file locator again, else the source
+        locator with an exact file match, else the durable reference (reacquire). None when none answers; _Changed when
+        the provider now offers a different file."""
+        provenance = request['core']['provenance']
+        provider, locators = provenance['provider'], provenance.get('locators') or {}
+        chosen = (request['core'].get('selection') or {}).get('file')
+        if locators.get('file'):
+            fresh = self._stream_of(provider, locators['file'], request)
+            if fresh is not None:
+                return fresh
+        if locators.get('source'):
+            answer = self.client.resolve(provider, locators['source'], deadline=PROVIDER_DEADLINE)
+            if answer.get('status') == 'ok' and answer.get('files') and chosen:
+                match = [f for f in answer['files'] if f.get('path') == chosen['path'] and (chosen.get('size') is None or f.get('size') == chosen['size'])]
+                if not match:
+                    raise _Changed()
+                fresh = self._stream_of(provider, match[0]['locator'], request)
+                if fresh is not None:
+                    return fresh
+            elif answer.get('status') == 'ok' and answer.get('stream') and not chosen:
+                return self.sr.refreshed(request, answer['source'])
+        reference = provenance.get('reference') or request['stated'].get('reference')
+        if reference:
+            answer = self.client.reacquire(provider, reference, deadline=PROVIDER_DEADLINE)
+            if answer.get('status') == 'ok':
+                if not self.sr.same_content(request, file=answer['file']):
+                    raise _Changed()
+                return self.sr.refreshed(request, answer['source'])
+        return None
+
+    def _stream_of(self, provider, locator, request):
+        answer = self.client.resolve(provider, locator, deadline=PROVIDER_DEADLINE)
+        if answer.get('status') == 'ok' and answer.get('stream') and 'unsupported' not in (answer.get('source') or {}):
+            return self.sr.refreshed(request, answer['source'])
+        return None
+
+    def _can_reacquire(self, provider):
+        described = self.client.describe(provider)
+        return bool(described) and described['operations'].get('reacquire', {}).get('state') == 'supported'
+
+    # ---- saves ---------------------------------------------------------------------------------------------------------
+    @staticmethod
+    def _same_selection(record, request):
+        a, b = record['request']['core'], request['core']
+        return (a['provenance']['provider'] == b['provenance']['provider'] and a.get('selection') == b.get('selection')
+                and a.get('identity') == b.get('identity'))
+
+    def _label(self, request):
+        chosen = (request['core'].get('selection') or {}).get('file')
+        if chosen:
+            return chosen['path'].replace('\\', '/').rsplit('/', 1)[-1][:120]
+        identity = request['core'].get('identity') or {}
+        ext = (request['stated'].get('container') or '').lower() or EXTENSIONS.get(request['stated'].get('mime'), 'mkv')
+        return '%s.%s' % ((identity.get('title') or 'Video')[:100], ext)
+
+    def _open_save(self, request):
+        destination = request['core'].get('destination')
+        if not isinstance(destination, str):
+            return refused('needs_destination')
+        with self.lock:
+            for job, record in self.jobs.items():
+                if record['state'] in ('done', 'cancelled', 'failed') or not self._same_selection(record, request):
+                    continue
+                self.live[job] = request                 # the same selection again: it attaches (fresh address)
+                if record['state'] == 'waiting':
+                    record.update(state='queued', note='', retry_at=0)
+                self._keep()
+                self.wake.set()
+                return ok({'job': job, 'state': record['state']})
+            if sum(1 for j in self.jobs.values() if j['state'] in ('queued', 'running', 'paused', 'waiting')) >= MAX_QUEUED:
+                return refused('busy')
+            job = 'j-' + secrets.token_hex(12)
+            self.jobs[job] = dict(job=job, state='queued', label=self._label(request), request=self.sr.durable(request),
+                                  destination=destination, file=None, bytes=0, total=None, failures=0, retry_at=0, note='', created=int(_wall()))
+            self.live[job] = request
+        self._keep()
+        self.wake.set()
+        return ok({'job': job, 'state': 'queued'})
+
+    def _job(self, args):
+        job = args.get('job') if isinstance(args, dict) else None
+        record = self.jobs.get(job) if isinstance(job, str) else None
+        return job, record
+
+    def status(self, args):
+        if isinstance(args, dict) and isinstance(args.get('session'), str):
+            with self.lock:
+                session = self.sessions.get(args['session'])
+            return ok({'state': 'ready'}) if session else refused('invalid_session')
+        job, record = self._job(args)
+        if record is None:
+            return refused('invalid_job')
+        return ok(self._public(record))
+
+    @staticmethod
+    def _public(record):
+        out = {'job': record['job'], 'state': record['state'], 'label': record['label'], 'bytes': record.get('bytes', 0)}
+        if record.get('total'):
+            out['total'] = record['total']
+        if record.get('note'):
+            out['note'] = record['note']
+        return out
+
+    def list(self, args):
+        with self.lock:
+            return ok({'jobs': [self._public(r) for r in self.jobs.values()]})
+
+    def pause(self, args):
+        job, record = self._job(args)
+        if record is None:
+            return refused('invalid_job')
+        with self.lock:
+            if record['state'] == 'running':
+                self.flags[job] = 'pause'
+                self._stop_transfer(job)
+            elif record['state'] in ('queued', 'waiting'):
+                record['state'] = 'paused'
+        self._keep()
+        return ok({'state': 'paused' if record['state'] in ('paused', 'running') else record['state']})
+
+    def resume(self, args):
+        job, record = self._job(args)
+        if record is None:
+            return refused('invalid_job')
+        with self.lock:
+            if record['state'] in ('paused', 'failed'):
+                record.update(state='queued', failures=0, retry_at=0, note='')
+        self._keep()
+        self.wake.set()
+        return ok({'state': record['state']})
+
+    def cancel(self, args):
+        job, record = self._job(args)
+        if record is None:
+            return refused('invalid_job')
+        with self.lock:
+            if record['state'] == 'done':
+                return ok({'state': 'done'})          # a finished file is the viewer's: nothing to cancel
+            if record['state'] == 'running':
+                self.flags[job] = 'cancel'
+                self._stop_transfer(job)
+                return ok({'state': 'cancelled'})
+        self._discard(record)
+        with self.lock:
+            record['state'] = 'cancelled'
+            self.live.pop(job, None)
+        self._keep()
+        return ok({'state': 'cancelled'})
+
+    def release(self, args):
+        session = args.get('session') if isinstance(args, dict) else None
+        with self.lock:
+            gone = self.sessions.pop(session, None) if isinstance(session, str) else None
+        return ok({'state': 'released'}) if gone else refused('invalid_session')
+
+    def _stop_transfer(self, job):
+        running = self.transfers.get(job)
+        if running is not None:
+            try:
+                running[1].cancel({'transfer': running[0]})
+            except Exception:
+                pass
+
+    def _discard(self, record):
+        if record.get('file'):
+            try:
+                self.media.discard({'file': record['file'], 'job': record['job']})
+            except Exception:
+                pass
+
+    # ---- providers coming and going ------------------------------------------------------------------------------------
+    def provider_event(self, event):
+        name, kind = (event or {}).get('name'), (event or {}).get('type')
+        if not isinstance(name, str):
+            return
+        if kind == 'unavailable':
+            with self.lock:
+                for key in [k for k, s in self.sessions.items() if s['provider'] == name]:
+                    del self.sessions[key]            # its sessions end with it; a playing address plays on in the player
+        elif kind == 'available':
+            self.wake.set()                           # a job waiting for this provider may continue
+
+    # ---- the runner (one save at a time) --------------------------------------------------------------------------------
+    def loop(self):
+        while not self.ctx.stopping.is_set():
+            job = self._next()
+            if job is None:
+                self.wake.wait(1.0)
+                self.wake.clear()
+                continue
+            try:
+                self._run(job)
+            except (OwnerEnded, ServiceUnavailable):
+                return
+            except Exception as exc:
+                with self.lock:
+                    record = self.jobs.get(job)
+                    if record is not None and record['state'] == 'running':
+                        record.update(state='failed', note='It stopped unexpectedly (%s).' % type(exc).__name__)
+                self._keep()
+
+    def _next(self):
+        now = _wall()
+        with self.lock:
+            for job, record in self.jobs.items():
+                if record['state'] == 'queued' and record.get('retry_at', 0) <= now:
+                    record['state'] = 'running'
+                    return job
+        return None
+
+    def _set(self, job, **changes):
+        with self.lock:
+            record = self.jobs.get(job)
+            if record is not None:
+                record.update(changes)
+        self._keep()
+
+    def _request_for(self, job, record):
+        """The live request (with a fresh address): held from this session, else reacquired by reference when the
+        provider declares reacquire. None (the job waits for the viewer) otherwise."""
+        request = self.live.get(job)
+        if request is not None:
+            return request
+        durable = record['request']
+        provider = durable['core']['provenance']['provider']
+        reference = durable['core']['provenance'].get('reference')
+        if not reference or not self._can_reacquire(provider):
+            return None
+        answer = self.client.reacquire(provider, reference, deadline=PROVIDER_DEADLINE)
+        if answer.get('status') != 'ok':
+            return None
+        if not self.sr.same_content(durable, file=answer['file']):
+            raise _Changed()
+        request = dict(v=durable['v'], stated=dict(answer['source']), core=copy.deepcopy(durable['core']))
+        self.live[job] = request
+        return request
+
+    def _run(self, job):
+        record = self.jobs[job]
+        try:
+            request = self._request_for(job, record)
+        except _Changed:
+            self._set(job, state='failed', note='The source now offers a different file.')
+            return
+        if request is None:
+            self._set(job, state='waiting', note='Open this title again to continue.')
+            return
+        handler = self._handler(request)
+        if handler is None:
+            self._set(job, state='failed', note='No handler can open this source.')
+            return
+        try:
+            request, facts = self._probe(request, handler)
+        except _Changed:
+            self._set(job, state='failed', note='The source now offers a different file.')
+            return
+        self.live[job] = request
+        if facts.get('outcome') != 'ok':
+            return self._retry(job, facts.get('outcome'), facts)
+        if not record.get('file'):
+            reserved = _value(self.media.reserve({'destination': record['destination'], 'job': job, 'name': record['label']}))
+            if reserved is None:
+                self._set(job, state='failed', note='The save folder is no longer allowed.')
+                return
+            self._set(job, file=reserved['file'])
+        restarted = False
+        while True:
+            outcome = self._transfer(job, record, request, handler, facts, restarted)
+            if outcome == 'restart':
+                restarted = True
+                continue
+            return outcome
+
+    def _flagged(self, job, record):
+        """A pause or cancel asked before its transfer started: honoured now."""
+        flag = self.flags.pop(job, None)
+        if flag == 'cancel':
+            self._discard(record)
+            self._set(job, state='cancelled')
+            self.live.pop(job, None)
+        elif flag == 'pause':
+            self._set(job, state='paused')
+        return flag
+
+    def _transfer(self, job, record, request, handler, facts, restart_now):
+        if self._flagged(job, record):
+            return 'stopped'
+        part = self.media.partial({'file': record['file'], 'job': job})
+        if isinstance(part, dict) and part.get('code') == 'destination_gone':
+            self._set(job, state='failed', note='The save folder is no longer allowed.')
+            return 'failed'
+        part = _value(part) or {}
+        durable = part.get('durable', 0)
+        if part.get('state') in ('complete_ready', 'publishing', 'done'):
+            return self._complete(job, record, request)     # transferred before a stop: only the completion is left
+        resume = durable > 0 and part.get('resumable') and facts.get('range') and not restart_now
+        from_byte, restart = (durable, False) if resume else (0, durable > 0)
+        chosen = (request['core'].get('selection') or {}).get('file') or {}
+        args = {'request': request, 'file': record['file'], 'job': job, 'from_byte': from_byte, 'restart': restart}
+        if chosen.get('size'):
+            args['expect_size'] = chosen['size']
+        started = handler.start(args)
+        if _value(started) is None:
+            code = started.get('code') if isinstance(started, dict) else None
+            if code == 'destination_gone':
+                self._set(job, state='failed', note='The save folder is no longer allowed.')
+                return 'failed'
+            return self._retry(job, 'network', {})
+        transfer = started['value']['transfer']
+        with self.lock:
+            self.transfers[job] = (transfer, handler)
+        try:
+            while True:
+                facts_now = _value(handler.progress({'transfer': transfer, 'wait_ms': POLL_MS})) or {'state': 'failed', 'error': 'network'}
+                self._set(job, bytes=facts_now.get('bytes', 0), total=facts_now.get('total') or record.get('total'))
+                if facts_now['state'] in ('queued', 'running'):
+                    if self.ctx.stopping.is_set():
+                        handler.cancel({'transfer': transfer})
+                    continue
+                break
+        finally:
+            with self.lock:
+                self.transfers.pop(job, None)
+        flag = self.flags.pop(job, None)
+        if self.ctx.stopping.is_set() and facts_now['state'] == 'cancelled':
+            with self.lock:
+                record['state'] = 'queued'                   # continued at the next start (or waits for the viewer)
+            return 'stopped'
+        if flag:
+            if flag == 'cancel':
+                self._discard(record)
+                self._set(job, state='cancelled')
+                self.live.pop(job, None)
+            else:
+                self._set(job, state='paused')
+            return 'stopped'
+        if facts_now['state'] == 'cancelled':
+            # Stopped by Cinema, not by the viewer: its folder revoked, or its transfer ended with this instance.
+            part = self.media.partial({'file': record['file'], 'job': job})
+            if isinstance(part, dict) and part.get('code') == 'destination_gone':
+                self._set(job, state='failed', note='The save folder is no longer allowed.')
+                return 'failed'
+            return self._retry(job, 'network', {})
+        if facts_now['state'] == 'done':
+            return self._complete(job, record, request)
+        error = facts_now.get('error')
+        if error == 'resume_refused' and not restart_now:
+            # Safe resume could not be established (the server ignored Range, the file changed, ...): an explicit
+            # restart from the first byte, said on the job; never a splice onto the old bytes.
+            self._set(job, note='Started again from the beginning: it could not continue safely (%s).' % (facts_now.get('reason') or 'resume'))
+            return 'restart'
+        return self._retry(job, error, facts_now)
+
+    def _complete(self, job, record, request):
+        self._set(job, state='verifying')
+        chosen = (request['core'].get('selection') or {}).get('file') or {}
+        args = {'file': record['file'], 'job': job}
+        if chosen.get('size'):
+            args['expect_size'] = chosen['size']
+        done = self.media.complete(args)
+        value = _value(done)
+        if value is None:
+            self._set(job, state='failed', note='The saved file did not match what was expected; it was not kept as finished.')
+            return 'failed'
+        self._set(job, state='done', note='Saved as %s.' % value['label'][:120], failures=0)
+        self.live.pop(job, None)
+        return 'done'
+
+    def _retry(self, job, error, facts):
+        """A failure: final for a refused link, a changed file or a revoked folder; otherwise retried with growing
+        pauses (30 s doubled, at most 15 min, 6 times), never before a service's Retry-After."""
+        record = self.jobs[job]
+        final = {'link_refused': 'The source refused the link, also after asking the provider again.',
+                 'content_changed': 'The source now offers a different file.',
+                 'destination_gone': 'The save folder is no longer allowed.',
+                 'too_large': 'The source sent more than the file it named.',
+                 'address_refused': 'The source\'s address is not one Cinema connects to.'}
+        if error in final:
+            self._set(job, state='failed', note=final[error])
+            return 'failed'
+        failures = int(record.get('failures') or 0) + 1
+        if failures > RETRY_LIMIT:
+            self._set(job, state='failed', failures=failures, note='It failed %d times in a row; resume it to try again.' % RETRY_LIMIT)
+            return 'failed'
+        now = _wall()
+        retry_at = now + min(RETRY_MAX, RETRY_BASE * 2 ** (failures - 1))
+        if facts.get('not_before'):
+            retry_at = max(retry_at, facts['not_before'])       # the service's minimum, in full
+        self._set(job, state='queued', failures=failures, retry_at=int(retry_at + 0.999),
+                  note='Trying again later (%s).' % (error or 'network'))
+        return 'retry'

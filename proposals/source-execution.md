@@ -1,6 +1,6 @@
 # Proposal: source execution in the Downloader (2026-11-27)
 
-**Status:** PROPOSED, for review. Nothing in `chips/` changes with this proposal. The Downloader's README is left as it is, so the published 0.1.1 package is not changed and needs no version bump.
+**Status:** the first slice is IMPLEMENTED in source as Downloader 0.2.0 (2026-11-27, for review; not published). It needs Cinema host 1.3.0, so it is not offered to a host-1.2 Cinema. The review corrections (streaming described as source sessions with direct playback delegation, restart recovery through an optional provider `reacquire`, safe resume under HTTP validators, no-clobber completion, per-hop network rules) are in the core design's section 11, and what is implemented and exercised is in section 12. The table below still holds; `0.2.0` is now written.
 
 **Full design:** in the core repo, `research/SOURCE-EXECUTION-DESIGN-2026-11-27.md`. It covers the contracts, SourceRequest schema, streams, save jobs, compatibility, first slice and hard choices. This page is the chip-side summary.
 

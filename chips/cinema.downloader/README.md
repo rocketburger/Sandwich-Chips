@@ -1,22 +1,76 @@
 # Downloader for Sandwich
 
-An optional chip that keeps the data other chips **declare** fresh, for them. It provides `cinema.datasets/1`; it is
-off until you turn it on.
+An optional chip, off until you turn it on. It does two separate things:
+- **Datasets (since 0.1.0):** it keeps the data other chips **declare** fresh, for them. It provides `cinema.datasets/1`.
+- **Source execution (since 0.2.0):** it opens the sources you choose for Cinema's player, and saves them into the one folder you allow. It provides `cinema.source-execution/1` and a built-in https handler (`cinema.source-handlers/1`), and does its IO through Cinema's `cinema.media-transfer/1`. It requires Cinema host 1.3.
 
-## What it does and does not do
+## Datasets (unchanged since 0.1.1)
 
-- **When:** a chip that needs a dataset (AniBridge, for example) asks it to keep its copy at most so old. It refreshes
-  only then: one refresh at a time for each chip's fetch, however often that chip asks. It never refreshes a fresh copy,
-  including one Cinema adopted from an earlier version of that chip.
-- **Retries:** a failure waits 60 seconds, doubled each time in a row, at most an hour. A service that asks it to slow
-  down (429 or 503 with Retry-After, in seconds or as a date) is never asked again before the time it names, however
-  long (since 0.1.1; 0.1.0 shortened a wait over an hour). The wait is kept across restarts.
-- **At most two** refreshes run at once.
-- **It never sees the data.** Cinema downloads, only from the addresses the asking chip declares (and lists in its plan),
-  and publishes the copy only after that chip checks it. The copy is that chip's: removing the Downloader leaves it, and
-  the chip keeps answering from it.
+- **When it refreshes:** only when a chip that needs a dataset (AniBridge, for example) asks it to keep its copy at most so old.
+  - There is one refresh at a time for each chip's fetch, however often that chip asks.
+  - It never refreshes a fresh copy, including one Cinema adopted from an earlier version of that chip.
+- **Retries:** a failure waits 60 seconds, doubled each time in a row, up to an hour.
+  - A service that asks it to slow down (429 or 503 with Retry-After, in seconds or as a date) is never asked again before the time it names, however long.
+  - The wait is kept across restarts.
+- **At most two** refreshes run at once. They use Cinema's dataset pool, which media saves never share.
+- **It never sees the data:**
+  - Cinema downloads, only from the addresses the asking chip declares (and lists in its plan).
+  - Cinema publishes the copy only after that chip checks it.
+  - The copy is that chip's: removing the Downloader leaves it, and the chip keeps answering from it.
 - **Off or removed:** refreshes stop at once and nothing half-downloaded is published.
-- **Not in this version:** your own download jobs and other transports (torrents); those would be separate contracts.
+
+## Source execution (0.2.0)
+
+Content chips (Anime, any video extension) still find sources and work out their own links. The Downloader takes what they hand over, as a structured request, and does the shared work.
+
+### Play
+
+**What happens:**
+- Before Play it checks the link with one small request, reading at most one byte, and nothing at all from a server that ignores the range.
+- If the source refuses the link, it asks the **same provider** once for the **same file** again.
+- A different file is never played; the answer is "the source now offers a different file".
+- It then hands the bare link to **Cinema's player**, which does all the decoding, seeking and buffering. The Downloader never relays or buffers the video.
+- It holds a "source session" for as long as that playback lasts. Cinema ends it when playback stops, ends, fails or is replaced.
+
+**Not in this version:**
+- a relay for the main player;
+- sources that need a sign-in, cookie or header sent with the link;
+- refreshing a link seamlessly in the middle of playback;
+- HLS rewriting;
+- torrents.
+
+These are refused honestly, before anything is played.
+
+### Save
+
+**Where files go:** only into the folder you allow: "Cinema saves" in your Videos folder, from the video browser's Saves panel. Revoking it stops its saves at once.
+
+**The queue:** up to 16 waiting and one saving at a time. Each save can be paused, resumed and cancelled, and shows its progress.
+
+**Resume:**
+- A paused or interrupted save continues only when Cinema can prove the file at the source is unchanged: the same validator, the same size and the exact byte range.
+- Otherwise it starts again from the beginning and says so on the save. It never joins old and new bytes.
+
+**Retries:** a failure waits 30 seconds, doubled each time in a row, up to 15 minutes and at most 6 times. A service's Retry-After is honoured in full.
+
+**Completion:**
+- Cinema checks the size, then moves the file into place **without ever overwriting** a file.
+- If the name is taken it uses "Name (2)", "Name (3)", and so on.
+- A finished file is yours: removing the Downloader leaves it.
+
+**After a restart:**
+- A save continues by itself **only** when its provider can hand the same source back from a durable reference (the optional `reacquire`).
+- Otherwise it waits ("Open this title again to continue"), and opening the same file again continues it. Anime and the video template wait.
+
+**What it keeps:** in its own storage it keeps only what was chosen (the file, the title's identity, which provider) and the save's progress. It never keeps the link, a header, a cookie or a credential.
+
+### Handlers
+
+Handlers are found by contract (`cinema.source-handlers/1`), never by chip name:
+- another chip's handler that accepts a source is used before the built-in one;
+- a source no handler accepts is answered "unsupported".
+
+Accounts keeps every account and credential. Nothing here signs in, adds to a cloud or writes to a list.
 
 ## Conformance
 
@@ -26,24 +80,54 @@ From the Sandwich core folder:
 python engine/chip_conformance.py <this folder>
 ```
 
-The kit runs it against Cinema's real `cinema.transfer/1` (cinema_transfer), its network answered by
-`fixtures/responses.json` only, with grants for the stand-in consumer of `fixtures/grantor.json`.
-`fixtures/services.json` lists each call and the answer it must give. The kit then checks, through the real seam:
-- many `ensure` calls, one transfer;
-- the copy published into the consumer's store;
-- a failure backed off with no new transfer while it lasts;
-- a 429's Retry-After honoured;
-- no answer carrying a path or a URL;
-- nothing left running after `stop()`.
+The kit runs it against Cinema's real `cinema.transfer/1` and `cinema.media-transfer/1`. Their network is answered by fixtures only:
+- `fixtures/responses.json`: the datasets;
+- `fixtures/media.json`: an offline origin for media, which substitutes name resolution and the TLS connection only.
+
+The grants are made for the stand-in consumer of `fixtures/grantor.json`, and `fixtures/services.json` lists each call and the answer it must give.
+
+**Datasets:**
+- many `ensure` calls make one transfer;
+- the copy is published into the consumer's store;
+- a failure is backed off, with no new transfer while it lasts;
+- a 429's Retry-After is honoured;
+- no answer carries a path or a URL.
+
+**Source execution:**
+- `describe` states direct player delivery and no relay;
+- a stream opens a ready session with the stated address after a probe that read at most one byte;
+- `release` ends it;
+- a request with a secret reference is refused before anything is sent;
+- a save completes into the granted folder;
+- no answer carries a path.
+
+**After `stop()`:** nothing is left running.
+
+The full acceptance suite is in Cinema's `tests/test_source_execution.py`. It covers:
+- restart recovery;
+- safe resume;
+- no-overwrite completion;
+- concurrent saves;
+- folder revocation;
+- datasets refreshing during saves;
+- Anime offline.
 
 ## Checklist
 
-- [x] **Declared.** It provides `cinema.datasets` 1, consumes `cinema.transfer` 1, and uses the capabilities `services`,
-      `storage` and `transfer`; it names no consumer.
-- [x] **Never blocks.** `ensure`, `status`, `refresh` and `forget` answer at once.
-- [x] **One job per consumer and fetch.** Keyed on `describe`'s grantor and fetch, never on a grant reference; a new
-      grant of the same consumer (a new activation) takes over the same job.
-- [x] **Freshness from the consumer's copy.** `describe` gives the published copy's fetch time and generation: no data,
-      path or URL.
-- [x] **Back-off kept.** In its own storage; nothing is written once it is stopping.
-- [x] **Nothing kept from a withdrawn activation.** Its jobs live in the instance; its transfers end with it.
+- [x] **Declared.** It provides `cinema.datasets` 1, `cinema.source-execution` 1 and `cinema.source-handlers` 1.
+  - It consumes `cinema.transfer` 1 and `cinema.media-transfer` 1; `cinema.source-handlers` 1 and `cinema.media-provider` 1/2 are optional.
+  - It uses the capabilities `services`, `storage`, `transfer` and `media-transfer`.
+  - It names no consumer, provider or chip.
+- [x] **Never blocks.** `ensure`, `status`, `refresh` and `forget` answer at once. A save's `open` answers its job at once; Play's `open` waits only for the bounded probe and at most one reacquisition.
+- [x] **One job per consumer and fetch.** It is keyed on `describe`'s grantor and fetch, never on a grant reference; a new grant of the same consumer (a new activation) takes over the same job.
+- [x] **Freshness from the consumer's copy.** `describe` gives the published copy's fetch time and generation: no data, path or URL.
+- [x] **Back-off kept.** It is kept in its own storage, and nothing is written once it is stopping.
+- [x] **Nothing kept from a withdrawn activation.** Its jobs live in the instance, and its transfers end with it.
+- [x] **The same file or nothing.** A refresh, a reacquisition or an attached save must name the selected path and size; otherwise the answer is `content_changed`.
+- [x] **No secrets kept.** Saves store no address, header value, cookie or credential.
+
+## 0.2.0 (2026-11-27)
+
+- Source execution, first slice: direct https Play (source sessions with direct playback delegation) and Save (a queue, pause, resume and cancel, safe resume, no-overwrite completion, restart recovery through a provider's optional reacquire).
+- Requires Cinema host 1.3.0 (`cinema.media-transfer/1`).
+- Datasets are unchanged.

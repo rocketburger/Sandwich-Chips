@@ -2,18 +2,27 @@
   "id": "cinema.downloader",
   "type": "extension",
   "api": 2,
-  "version": "0.1.1",
+  "version": "0.2.0",
   "name": "Downloader",
-  "description": "Keeps the data other chips declare fresh, for them: when a chip that needs a dataset (AniBridge's anime mappings, for example) asks, it refreshes that chip's own copy at most as often as the chip asks, retries failures with growing pauses, and honours a service's request to slow down. Cinema does the downloading itself, only from the addresses that chip declares, and publishes the copy only after that chip checks it; the Downloader never sees the data. Without it those chips keep the copy they have. Off by default.",
+  "description": "Keeps the data other chips declare fresh, for them: when a chip that needs a dataset (AniBridge's anime mappings, for example) asks, it refreshes that chip's own copy at most as often as the chip asks, retries failures with growing pauses, and honours a service's request to slow down; Cinema downloads only from the addresses that chip declares and publishes the copy only after that chip checks it. Since 0.2.0 it also opens the sources you choose: before Play it checks the link and, if the source refuses it, asks the same provider once for the same file again, then hands the link to Cinema's player (it never relays the video itself); and it saves a source's file into the one folder you allow (Videos, Cinema saves), with a queue, pause, resume and cancel. Off by default.",
   "backend": "backend.py",
   "capabilities": [
     "services",
     "storage",
-    "transfer"
+    "transfer",
+    "media-transfer"
   ],
   "provides": [
     {
       "contract": "cinema.datasets",
+      "major": 1
+    },
+    {
+      "contract": "cinema.source-execution",
+      "major": 1
+    },
+    {
+      "contract": "cinema.source-handlers",
       "major": 1
     }
   ],
@@ -21,6 +30,25 @@
     {
       "contract": "cinema.transfer",
       "major": 1
+    },
+    {
+      "contract": "cinema.media-transfer",
+      "major": 1
+    },
+    {
+      "contract": "cinema.source-handlers",
+      "major": 1,
+      "optional": true
+    },
+    {
+      "contract": "cinema.media-provider",
+      "major": 1,
+      "optional": true
+    },
+    {
+      "contract": "cinema.media-provider",
+      "major": 2,
+      "optional": true
     }
   ],
   "chip": {
@@ -29,13 +57,13 @@
     "publisher": "rocketburger",
     "category": "network",
     "requires": {
-      "host": ">=1.2.1 <2",
+      "host": ">=1.3.0 <2",
       "apis": {
         "extension": [
           2
         ]
       }
     },
-    "summary": "Keeps the datasets other chips declare fresh; Cinema downloads, the chip checks."
+    "summary": "Keeps the datasets other chips declare fresh; opens the sources you choose for Cinema's player and saves them to the folder you allow."
   }
 }

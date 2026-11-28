@@ -1,0 +1,7 @@
+{
+ "about": "The offline origin Cinema's conformance kit serves to core's real cinema.media-transfer/1 (synthetic bytes, a reserved .test address).",
+ "https://media.example.test/conformance/clip.mkv": {
+  "text": "synthetic media bytes for the conformance kit, not a video",
+  "etag": "\"conformance-v1\""
+ }
+}

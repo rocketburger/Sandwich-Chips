@@ -88,5 +88,85 @@
   "expect": {
    "state": "ok"
   }
+ },
+ {
+  "about": "what it supports, by intent (0.2.0)",
+  "contract": "cinema.source-execution",
+  "major": 1,
+  "operation": "describe",
+  "args": [{}],
+  "expect": {"state": "ok"}
+ },
+ {
+  "about": "a stream: a ready source session, the link checked, the address handed back for Cinema's player",
+  "contract": "cinema.source-execution",
+  "major": 1,
+  "operation": "open",
+  "args": [{"request": "$request:stream"}],
+  "expect": {"state": "ok"}
+ },
+ {
+  "about": "a secret reference is not supported in this version: refused before anything is sent",
+  "contract": "cinema.source-execution",
+  "major": 1,
+  "operation": "open",
+  "args": [{"request": "$request:context"}],
+  "expect": {"state": "none", "code": "unsupported"}
+ },
+ {
+  "about": "a request that is not a SourceRequest",
+  "contract": "cinema.source-execution",
+  "major": 1,
+  "operation": "open",
+  "args": [{"request": {"v": 1}}],
+  "expect": {"state": "refused", "code": "invalid_request"}
+ },
+ {
+  "about": "the save jobs (no path, no address)",
+  "contract": "cinema.source-execution",
+  "major": 1,
+  "operation": "list",
+  "args": [{}],
+  "expect": {"state": "ok"}
+ },
+ {
+  "about": "a session that is not one of its own",
+  "contract": "cinema.source-execution",
+  "major": 1,
+  "operation": "release",
+  "args": [{"session": "s-000000000000000000000000"}],
+  "expect": {"state": "refused", "code": "invalid_session"}
+ },
+ {
+  "about": "a job that is not one of its own",
+  "contract": "cinema.source-execution",
+  "major": 1,
+  "operation": "pause",
+  "args": [{"job": "j-000000000000000000000000"}],
+  "expect": {"state": "refused", "code": "invalid_job"}
+ },
+ {
+  "about": "the built-in https handler: what it accepts",
+  "contract": "cinema.source-handlers",
+  "major": 1,
+  "operation": "describe",
+  "args": [{}],
+  "expect": {"state": "ok"}
+ },
+ {
+  "about": "a bounded readiness check through core's media IO",
+  "contract": "cinema.source-handlers",
+  "major": 1,
+  "operation": "probe",
+  "args": [{"request": "$request:stream"}],
+  "expect": {"state": "ok"}
+ },
+ {
+  "about": "a file that is not that job's is never written",
+  "contract": "cinema.source-handlers",
+  "major": 1,
+  "operation": "start",
+  "args": [{"request": "$request:save", "file": "f-00000000000000000000000000000000", "job": "job-conformance-01"}],
+  "expect": {"state": "refused", "code": "invalid_file"}
  }
 ]

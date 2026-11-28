@@ -254,19 +254,44 @@ class Downloader(object):
             self.tick()
 
 
+def _execution():
+    """execution.py, loaded by path beside this file (as the host loads backend.py): never put in sys.modules."""
+    import importlib.util
+    import os
+    path = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'execution.py')
+    spec = importlib.util.spec_from_file_location('cinema_downloader_execution_%x' % id(path), path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
 def start(ctx):
-    """Provides cinema.datasets/1 over this instance's own cinema.transfer/1 handle. A Cinema without that service cannot
-    run it: the start fails and says so."""
-    global _instance
+    """Provides cinema.datasets/1 over this instance's own cinema.transfer/1 handle (unchanged since 0.1.1), and (0.2.0)
+    source execution over Cinema's cinema.media-transfer/1: cinema.source-execution/1 and its built-in https handler
+    (cinema.source-handlers/1, execution.py). A Cinema without cinema.transfer cannot run it: the start fails and says so."""
+    global _instance, _executor
     transfer = ctx.services.get(*TRANSFER)
     if transfer is None:
         raise RuntimeError('this Cinema offers no %s/%d service' % TRANSFER[:2])
     _instance = Downloader(ctx, transfer)
     ctx.services.provide(CONTRACT, MAJOR, NAME, _instance)
     ctx.spawn(_instance.loop)
-    ctx.log('Downloader started (dataset refresh for the chips that hand it a grant)')
+    execution = _execution()
+    media = ctx.services.get(*execution.MEDIA)
+    _executor = execution.Executor(ctx, media)
+    ctx.services.provide(execution.HANDLERS[0], execution.HANDLERS[1], execution.BUILTIN, execution.HttpsHandler(media))
+    ctx.services.provide(*(execution.EXECUTION + (_executor,)))
+    ctx.services.watch(execution.PROVIDERS, _executor.provider_event)
+    ctx.spawn(_executor.loop)
+    ctx.log('Downloader started (dataset refresh for the chips that hand it a grant; source execution: %s)'
+            % ('direct https play and save' if media is not None else 'unavailable in this Cinema'))
+
+
+_executor = None
 
 
 def stop():
-    global _instance
-    _instance = None
+    global _instance, _executor
+    if _executor is not None:
+        _executor.wake.set()           # its runner sees "stopping" at once, not after its idle wait
+    _instance = _executor = None
