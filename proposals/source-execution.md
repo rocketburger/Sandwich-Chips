@@ -65,3 +65,11 @@
 - the conformance section in core's `engine/chip_conformance.py`.
 
 The acceptance list is section 8.2 of the design.
+
+## Deferred (future feature only)
+
+**Chapter-aware sparse range cache** for faster chapter and seek thumbnails: not designed in detail and not implemented. See the core design's section 13.1.
+- **Who does what:** consumers state timeline targets; a demux reader maps them to keyframe and container byte ranges; the Downloader would cache generic bounded ranges of one representation.
+- **Order and keys:** visible points come first, then their neighbours; playback has priority, and a change of view cancels.
+- **Never:** the cache is keyed by the actual representation and its validators, and the active player is never seeked.
+- **Today:** the direct-play path neither relays nor caches player bytes.

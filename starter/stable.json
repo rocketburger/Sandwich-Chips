@@ -10,7 +10,7 @@
     {"id": "cinema.metadata.franchises", "version": "2.0.1"},
     {"id": "cinema.metadata.tenrai", "version": "0.2.1"},
     {"id": "cinema.identity.anibridge", "version": "0.3.0"},
-    {"id": "cinema.downloader", "version": "0.2.0"},
+    {"id": "cinema.downloader", "version": "0.2.1"},
     {"id": "cinema.chapters.chaptersdb", "version": "0.2.0"},
     {"id": "cinema.markers.theintrodb", "version": "0.2.1"},
     {"id": "cinema.editions.cadrame", "version": "0.2.1"},

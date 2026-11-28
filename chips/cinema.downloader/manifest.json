@@ -2,7 +2,7 @@
   "id": "cinema.downloader",
   "type": "extension",
   "api": 2,
-  "version": "0.2.0",
+  "version": "0.2.1",
   "name": "Downloader",
   "description": "Keeps the data other chips declare fresh, for them: when a chip that needs a dataset (AniBridge's anime mappings, for example) asks, it refreshes that chip's own copy at most as often as the chip asks, retries failures with growing pauses, and honours a service's request to slow down; Cinema downloads only from the addresses that chip declares and publishes the copy only after that chip checks it. Since 0.2.0 it also opens the sources you choose: before Play it checks the link and, if the source refuses it, asks the same provider once for the same file again, then hands the link to Cinema's player (it never relays the video itself); and it saves a source's file into the one folder you allow (Videos, Cinema saves), with a queue, pause, resume and cancel. Off by default.",
   "backend": "backend.py",

@@ -126,6 +126,11 @@ The full acceptance suite is in Cinema's `tests/test_source_execution.py`. It co
 - [x] **The same file or nothing.** A refresh, a reacquisition or an attached save must name the selected path and size; otherwise the answer is `content_changed`.
 - [x] **No secrets kept.** Saves store no address, header value, cookie or credential.
 
+## 0.2.1 (2026-11-27)
+
+- A completion Cinema refuses is said for what it is: the folder no longer allowed (failed, said so), or this instance turned off while it completed (nothing published; the transferred file is completed at the next start). 0.2.0 said both as "did not match".
+- Cinema host 1.3.0 (from core's correction of the same day) publishes a save only under the Downloader instance that asked and the folder's current grant; a revocation or a turn-off can no longer land a file after it.
+
 ## 0.2.0 (2026-11-27)
 
 - Source execution, first slice: direct https Play (source sessions with direct playback delegation) and Save (a queue, pause, resume and cancel, safe resume, no-overwrite completion, restart recovery through a provider's optional reacquire).

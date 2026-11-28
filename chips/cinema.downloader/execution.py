@@ -616,6 +616,16 @@ class Executor(object):
         done = self.media.complete(args)
         value = _value(done)
         if value is None:
+            code = done.get('code') if isinstance(done, dict) else None
+            if code == 'withdrawn':
+                # This instance ended while it completed (0.2.1): nothing was published; the transferred file stays
+                # and is completed at the next start.
+                with self.lock:
+                    record['state'] = 'queued'
+                return 'stopped'
+            if code == 'destination_gone':
+                self._set(job, state='failed', note='The save folder is no longer allowed.')
+                return 'failed'
             self._set(job, state='failed', note='The saved file did not match what was expected; it was not kept as finished.')
             return 'failed'
         self._set(job, state='done', note='Saved as %s.' % value['label'][:120], failures=0)
