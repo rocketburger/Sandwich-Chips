@@ -43,7 +43,7 @@ These are refused honestly, before anything is played.
 
 ### Save
 
-**Where files go:** only into the folder you allow: "Cinema saves" in your Videos folder, from the video browser's Saves panel. Revoking it stops its saves at once.
+**Where files go:** only into the folder you allow: "Cinema saves" in your Videos folder. Cinema itself asks you (the first Save, or Allow on the Downloader's Saves page), and revoking it stops its saves at once.
 
 **The queue:** up to 16 waiting and one saving at a time. Each save can be paused, resumed and cancelled, and shows its progress.
 
@@ -125,6 +125,13 @@ The full acceptance suite is in Cinema's `tests/test_source_execution.py`. It co
 - [x] **Nothing kept from a withdrawn activation.** Its jobs live in the instance, and its transfers end with it.
 - [x] **The same file or nothing.** A refresh, a reacquisition or an attached save must name the selected path and size; otherwise the answer is `content_changed`.
 - [x] **No secrets kept.** Saves store no address, header value, cookie or credential.
+
+## 0.2.2 (2026-11-27)
+
+- **Its own page part** (`ui/main.mjs`; capabilities `ui.surfaces`, `backend.reads`, `sources.actions`): **Save** on each video source row, through Cinema's neutral row-action hook (Cinema draws the control; the trusted request is built by Cinema), and its **Saves** page, a semantic surface the active skin draws. Its job states, wording and actions are its own; they were in Cinema's page before. It polls its saves only while that page is open, and everything of it goes when it is turned off.
+- **The save folder** stays Cinema's own confirmation (`cinema.sources.destination`): the Downloader asks, it never grants or sees a folder.
+- **Support is decided here, by its handlers** (Cinema no longer vetoes a well-formed request before asking). The built-in https handler never takes a stream whose source states headers (the player gets a bare address and could not send them); a save sends them through Cinema's IO. An unsupported request is answered with what no handler met: transport, context or headers.
+- Reads `state`, `jobs`, `job` for its page part (fixtures/reads.json).
 
 ## 0.2.1 (2026-11-27)
 

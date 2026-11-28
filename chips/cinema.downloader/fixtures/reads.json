@@ -1,0 +1,6 @@
+[
+  {"about": "Whether it can save now: Cinema's media IO is there (the kit's media seam)", "read": "state", "args": {}, "expect": {"save": true}},
+  {"about": "Its saves: none yet in a fresh activation (no address or path in an answer)", "read": "jobs", "args": {}, "expect": {"jobs": []}},
+  {"about": "One save's action for a job it does not have: refused with its code, nothing changed", "read": "job", "args": {"job": "j-000000000000000000000000", "action": "pause"}, "expect": {"state": null, "refused": "invalid_job"}},
+  {"about": "An action that is not one of its own: refused as invalid_request", "read": "job", "args": {"job": "j-000000000000000000000000", "action": "delete"}, "expect": {"state": null, "refused": "invalid_request"}}
+]

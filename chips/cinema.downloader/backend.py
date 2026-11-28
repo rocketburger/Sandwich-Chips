@@ -283,11 +283,36 @@ def start(ctx):
     ctx.services.provide(*(execution.EXECUTION + (_executor,)))
     ctx.services.watch(execution.PROVIDERS, _executor.provider_event)
     ctx.spawn(_executor.loop)
+    # Its page part's reads (0.2.2, capability backend.reads): whether it can save now, its saves, and one save's
+    # pause / resume / cancel. The page part says what to show; the skin draws it.
+    ctx.reads.provide('state', _read_state)
+    ctx.reads.provide('jobs', _read_jobs)
+    ctx.reads.provide('job', _read_job)
     ctx.log('Downloader started (dataset refresh for the chips that hand it a grant; source execution: %s)'
             % ('direct https play and save' if media is not None else 'unavailable in this Cinema'))
 
 
 _executor = None
+
+
+def _read_state(args):
+    described = (_executor.describe({}).get('value') or {}) if _executor is not None else {}
+    return {'save': bool(((described.get('intents') or {}).get('save') or {}).get('supported'))}
+
+
+def _read_jobs(args):
+    answer = _executor.list({}) if _executor is not None else {}
+    return {'jobs': (answer.get('value') or {}).get('jobs', []) if answer.get('state') == 'ok' else []}
+
+
+def _read_job(args):
+    action = args.get('action') if isinstance(args, dict) else None
+    if _executor is None or action not in ('pause', 'resume', 'cancel') or not isinstance(args.get('job'), str):
+        return {'state': None, 'refused': 'invalid_request'}
+    answer = getattr(_executor, action)({'job': args['job']})
+    if answer.get('state') != 'ok':
+        return {'state': None, 'refused': answer.get('code') or 'refused'}
+    return {'state': answer['value'].get('state')}
 
 
 def stop():

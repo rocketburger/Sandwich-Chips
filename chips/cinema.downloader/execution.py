@@ -79,8 +79,10 @@ class HttpsHandler(object):
         self.media = media
 
     def describe(self, args):
+        # headers: the intents for which it honours a source's stated (non-sensitive) headers. A save sends them through
+        # Cinema's IO; a stream is delegated to the player as a bare address, which cannot carry them (0.2.2).
         return ok({'kind': 'transport', 'accepts': [{'transport': 'https'}], 'intents': ['stream', 'save'],
-                   'features': {'range': True, 'context_refs': False, 'relay': False, 'hls': False}})
+                   'features': {'range': True, 'context_refs': False, 'relay': False, 'hls': False, 'headers': ['save']}})
 
     def _pass(self, name, args, keys):
         if self.media is None:
@@ -160,7 +162,7 @@ class Executor(object):
             'unsupported': ['relay', 'context_refs', 'hls', 'bittorrent', 'seamless_refresh']})
 
     # ---- handlers (by contract; other modules' first, the built-in last) -------------------------------------------------
-    def _handler(self, request):
+    def _handler(self, request, why=None):
         stated = request['stated']
         try:
             found = self.ctx.services.list(*HANDLERS)
@@ -176,10 +178,28 @@ class Executor(object):
                 continue
             accepts = [a.get('transport') for a in described.get('accepts') or [] if isinstance(a, dict)]
             features = described.get('features') or {}
-            if stated.get('transport') in accepts and request['core']['intent'] in (described.get('intents') or []) \
-                    and (not stated.get('secret_refs') or features.get('context_refs') is True):
-                return entry['service']
+            intent = request['core']['intent']
+            headers = features.get('headers') if isinstance(features.get('headers'), list) else []
+            # Never a handler that would drop what the source states: its context, or its headers for this intent.
+            if stated.get('transport') not in accepts or intent not in (described.get('intents') or []):
+                continue
+            if stated.get('secret_refs') and features.get('context_refs') is not True:
+                if why is not None:
+                    why.append('context')                 # one takes the transport, but not the context it states
+                continue
+            if stated.get('headers') and intent not in headers:
+                if why is not None:
+                    why.append('headers')
+                continue
+            return entry['service']
         return None
+
+    def _need(self, request):
+        """What no handler met, for an honest "unsupported" (0.2.2): transport, unless one handler took the transport and
+        the intent but not the context or headers the source states."""
+        why = []
+        handler = self._handler(request, why)
+        return handler, ('context' if 'context' in why else 'headers' if 'headers' in why else 'transport')
 
     # ---- open --------------------------------------------------------------------------------------------------------
     def _checked(self, args):
@@ -199,9 +219,9 @@ class Executor(object):
         request, problem = self._checked(args)
         if problem is not None:
             return problem
-        handler = self._handler(request)
+        handler, missing = self._need(request)
         if handler is None:
-            return none('unsupported', 'transport')
+            return none('unsupported', missing)
         if request['core']['intent'] == 'stream':
             return self._open_stream(request, handler)
         return self._open_save(request)
