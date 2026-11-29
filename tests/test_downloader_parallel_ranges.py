@@ -275,6 +275,49 @@ class Correctness(Base):
         self.assertEqual(live.read(tail, 64 * KiB, 10.0, 99), data[tail:])
         self.assertEqual((live.cursor, live.generation), (cursor, generation))
 
+    def test_an_index_read_then_a_target_seek_during_a_hold_preempt_speculation_within_the_caps(self):
+        """2026-11-29 (Cinema research/FAR-SEEK-CAUSE-2026-11-29.md): a player's seek in an indexed file first reads the
+        index at the file's end, then the target. Both arrive while the origin is silent and both workers are blocked in
+        speculative ranges; each must preempt one, be served exactly once bytes flow, and never exceed two fetches or the
+        memory budget. The index read is metadata (the cursor stays); the target read is the seek (a new generation)."""
+        data = body(96 * MiB)
+        origin = Origin(data, per_conn=64 * MiB)
+        live = self.session(origin, len(data))
+        self.force_two(live)
+        self.drain(live, data, 0.3)
+        origin.gate.clear()                               # the hold: every fetch now blocks inside a read
+        self.assertTrue(wait_for(lambda: len([c for c in live.claims.values() if c['fetch'] and not c['cancelled']]) == 2))
+        cursor, generation = live.cursor, live.generation
+        results = {}
+
+        def read(name, offset, most, reader):
+            results[name] = live.read(offset, most, 20.0, reader)
+        index = len(data) - 4688                          # the Cues of the native fixture: the last 4688 bytes
+        closes = len(origin.closes)
+        t = threading.Thread(target=read, args=('index', index, 4688, 10))
+        t.start()
+        self.assertTrue(wait_for(lambda: len(origin.closes) > closes, 5.0), 'the index read preempted a speculative fetch')
+        self.assertTrue(wait_for(lambda: live._claimed(index) is not None, 5.0), 'a fetch now covers the index')
+        self.assertLessEqual(origin.max_active, 2)
+        origin.gate.set()                                 # the hold lifts
+        t.join(20)
+        self.assertEqual(results.get('index'), data[index:], 'exact index bytes')
+        self.assertEqual((live.cursor, live.generation), (cursor, generation), 'an index read is metadata: the cursor stays')
+        origin.gate.clear()                               # silent again for the target
+        self.assertTrue(wait_for(lambda: len([c for c in live.claims.values() if c['fetch'] and not c['cancelled']]) >= 1))
+        target = 46 * MiB + 12345                         # far from the cursor, outside the tail zone: the seek
+        t = threading.Thread(target=read, args=('target', target, MiB, 11))
+        t.start()
+        self.assertTrue(wait_for(lambda: live.generation == generation + 1, 5.0), 'the target read is the seek')
+        self.assertTrue(wait_for(lambda: live._claimed(target) is not None, 5.0), 'a fetch now covers the target')
+        origin.gate.set()
+        t.join(20)
+        got = results.get('target')
+        self.assertTrue(got and got == data[target:target + len(got)], 'exact target bytes')
+        self.assertLessEqual(origin.max_active, 2, 'never more than two fetches')
+        self.assertLessEqual(live.stats['peak'], live.memory_max, 'within the memory budget')
+        self.assertTrue(self.disjoint(live))
+
     def test_concurrent_expiry_reacquires_once_and_a_changed_validator_is_never_spliced(self):
         for changed in (False, True):
             data = body(48 * MiB)
