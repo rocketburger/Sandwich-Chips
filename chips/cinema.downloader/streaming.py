@@ -35,6 +35,17 @@ What it owns (all policy, none of it in Cinema):
 - corrections (2026-11-29 review): the store holds non-overlapping bounded segments (no duplication from overlapping
   retention windows; no whole-cache copy per read), and back-off and Retry-After are a monotonic deadline that reads and
   seeks cannot shorten.
+- 0.4.0 (2026-11-29, Step 2: shared bytes for the SAME representation; the executor decides that it is the same):
+  - a SAVE CONSUMER (attach_save / save_take / detach_save) reads committed bytes with its OWN linear position: it never
+    moves the playback cursor, never preempts a playback read, and its holes are fetched through the SAME claims, workers,
+    slots and memory budget (single-flight; no second payload cache). Playback demand comes first; while playback's ready
+    reserve is below SAVE_YIELD its read-ahead also comes first; then a save's waiting hole; then the rest. A save keeps
+    at most SAVE_KEEP bytes from its position (bounded retention); bytes evicted before it took them are fetched again,
+    counted as save_refetched (explicit evidence, never silent).
+  - a PARTIAL BACKING (set_backing): the durable bytes of a save of the same representation, read through Cinema's job-owned
+    partial read; the player is served those from the file instead of fetching them again, and the fetcher treats them as held.
+  - stop of playback (release_playback) ends ONLY the playback reader: a deliberate save attached keeps the session for
+    itself (without a playback window); release() still ends everything (the executor's stop, owner gone).
 
 Python 3.8 (Kodi's): standard library only."""
 import bisect
@@ -49,6 +60,8 @@ READ_PIECE = 256 << 10
 SEGMENT = 256 << 10                  # the store's largest segment (also the bound of a keep's boundary slice)
 BACKOFF_FIRST, BACKOFF_MAX = 0.25, 4.0
 MAX_ATTEMPTS = 12                     # consecutive failed ranges before the session fails
+SAVE_KEEP = 16 << 20                  # 0.4.0: bytes kept (and fetched ahead, without playback) from a save consumer's position
+SAVE_YIELD = 16 << 20                 # 0.4.0: below this ready playback reserve, playback read-ahead outranks a save's hole
 
 
 class Unavailable(Exception):
@@ -219,7 +232,7 @@ class StreamSlots(object):
 
 class CachedSession(object):
     def __init__(self, session, request, media, size, validators, reacquire, memory_max=None, sleep=time.sleep, log=lambda t: None,
-                 clock=time.monotonic, slots=None):
+                 clock=time.monotonic, slots=None, backing=None):
         """media: the executor's cinema.media-transfer/1 handle; reacquire(request) -> a fresh request for the same selection
         or None (the executor's bounded reacquisition; raises when the provider now offers another file). slots: the
         executor's StreamSlots (a private one when absent)."""
@@ -250,7 +263,15 @@ class CachedSession(object):
         self._window_reset(clock())
         self.state, self.code = 'ready', None
         self.stats = dict(fetched=0, ranges=0, cancelled=0, reconnects=0, refreshed=0, peak=0, escalations=0, downshifts=0,
-                          busy=0, max_parallel=0, discarded=0)
+                          busy=0, max_parallel=0, discarded=0, save_served=0, save_fetched=0, save_refetched=0, from_partial=0)
+        # 0.4.0: save consumers, the playback reader's presence, the partial backing, and every span ever committed (merged
+        # runs: the evidence of a refetch after eviction)
+        self.saves = {}                     # job -> {'position': int}
+        self.save_waiting = []              # offsets save consumers wait on, newest last
+        self.playback = True
+        self.backing, self.backing_reach = (backing[0], max(0, int(backing[1]))) if backing else (None, 0)   # before any worker
+        self.seen = []                      # merged [start, end) runs ever committed
+        self._reason = 'playback'           # what the last _target served (claims record it)
         self.threads = [threading.Thread(target=self._worker, args=(i,), name='downloader-stream-%d' % i, daemon=True)
                         for i in range(PARALLEL_MAX)]
         self.thread = self.threads[0]
@@ -290,25 +311,31 @@ class CachedSession(object):
                 playback, generation = known
             current = generation == self.generation
             playback = playback and current
-            wait_entry = (offset, generation)
-            self.waiting.append(wait_entry)
-            if current and self.store.available(offset) == 0:
-                self._preempt_for(offset)
-            self._close_pending()
-            self.cond.notify_all()
-            try:
-                while self.store.available(offset) == 0:
-                    if self.state != 'ready':
-                        raise Ended(self.code or 'session_ended')
-                    if playback:
-                        self.win_waited = True      # the player waited: demand outran delivery
-                    left = deadline - time.monotonic()
-                    if left <= 0:
-                        raise Unavailable()
-                    self.cond.wait(min(left, 0.5))
-            finally:
-                self.waiting.remove(wait_entry)
-            data = self.store.take(offset, min(most, READ_PIECE * 4))
+            data = None
+            if self.store.available(offset) == 0 and self._backed(offset):
+                data = self._backing_read(offset, min(most, READ_PIECE * 4))   # 0.4.0: a save's durable bytes, not fetched again
+            if data:
+                self.stats['from_partial'] += len(data)
+            else:
+                wait_entry = (offset, generation)
+                self.waiting.append(wait_entry)
+                if current and self.store.available(offset) == 0:
+                    self._preempt_for(offset)
+                self._close_pending()
+                self.cond.notify_all()
+                try:
+                    while self.store.available(offset) == 0:
+                        if self.state != 'ready':
+                            raise Ended(self.code or 'session_ended')
+                        if playback:
+                            self.win_waited = True      # the player waited: demand outran delivery
+                        left = deadline - time.monotonic()
+                        if left <= 0:
+                            raise Unavailable()
+                        self.cond.wait(min(left, 0.5))
+                finally:
+                    self.waiting.remove(wait_entry)
+                data = self.store.take(offset, min(most, READ_PIECE * 4))
             if playback and generation == self.generation:   # a seek while it waited makes it a superseded reader
                 self.cursor = offset + len(data)
                 self._evict()
@@ -316,6 +343,111 @@ class CachedSession(object):
                 self.meta_next = offset + len(data)
             self.cond.notify_all()
             return data
+
+    # ---- 0.4.0: the partial backing (a save's durable bytes of the same representation) ------------------------------------
+    def set_backing(self, backing, reach):
+        """backing.read(offset, most) -> (bytes, durable) from Cinema's job-owned partial read; reach: its durable length now.
+        The executor sets it only for a save of the SAME representation (same selection, size and validators)."""
+        with self.cond:
+            self.backing, self.backing_reach = backing, max(0, int(reach))
+            self.cond.notify_all()
+
+    def _backed(self, offset):
+        return self.backing is not None and 0 <= offset < self.backing_reach
+
+    def _backing_read(self, offset, most):
+        """Called with the lock held; the IO runs without it. Answers bytes or None (the backing is then dropped)."""
+        backing = self.backing
+        self.cond.release()
+        try:
+            try:
+                data, durable = backing.read(offset, most)
+            except Exception:
+                data, durable = None, None
+        finally:
+            self.cond.acquire()
+        if self.backing is backing:
+            if not data:
+                self.backing, self.backing_reach = None, 0     # gone (cancelled, discarded, revoked): fetch as before
+            elif type(durable) is int:
+                self.backing_reach = max(self.backing_reach, durable)
+        return data or None
+
+    # ---- 0.4.0: save consumers (a linear reader with its own position; never the playback cursor) ---------------------------
+    def attach_save(self, job, position):
+        with self.cond:
+            if self.state != 'ready':
+                raise Ended(self.code or 'session_ended')
+            self.saves[job] = dict(position=position)
+            self.cond.notify_all()
+
+    def detach_save(self, job):
+        with self.cond:
+            self.saves.pop(job, None)
+            alone = not self.saves and not self.playback
+            self.cond.notify_all()
+        if alone:
+            self.release()
+
+    def save_take(self, job, offset, most, wait):
+        """Committed bytes at offset for the save `job` (at most `most`), waiting at most `wait` s for them. Its hole is
+        fetched after playback's demand (see _target); it never moves the cursor and never preempts a playback read."""
+        if not 0 <= offset < self.size:
+            raise Ended('out_of_range')
+        deadline = time.monotonic() + max(0.0, wait)
+        with self.cond:
+            if self.state != 'ready' or job not in self.saves:
+                raise Ended(self.code or 'session_ended')
+            self.saves[job]['position'] = offset
+            self._evict()
+            self.save_waiting.append(offset)
+            self.cond.notify_all()
+            try:
+                while self.store.available(offset) == 0:
+                    if self.state != 'ready' or job not in self.saves:
+                        raise Ended(self.code or 'session_ended')
+                    left = deadline - time.monotonic()
+                    if left <= 0:
+                        raise Unavailable()
+                    self.cond.wait(min(left, 0.5))
+            finally:
+                self.save_waiting.remove(offset)
+            data = self.store.take(offset, min(most, self.size - offset))
+            self.saves[job]['position'] = offset + len(data)
+            self.stats['save_served'] += len(data)
+            self._evict()
+            self.cond.notify_all()
+            return data
+
+    def release_playback(self):
+        """The player's session ended: ONLY its reader goes (its window, metadata and waits); a deliberate save attached
+        keeps the session for itself. Without one, everything ends (release). Returns whether the session lives on."""
+        with self.cond:
+            if not self.saves or self.state != 'ready':
+                alone = True
+            else:
+                alone = False
+                self.playback, self.cursor, self.meta, self.readers = False, None, [], {}
+                self.generation += 1                 # playback's speculative work is obsolete; a save's is still wanted
+                for claim in self.claims.values():
+                    if not self._wanted(claim['position']):
+                        self._cancel(claim)
+                self._evict()
+                self.cond.notify_all()
+                self._close_pending()
+        if alone:
+            self.release()
+        return not alone
+
+    def _save_windows(self):
+        return [(s['position'], min(self.size, s['position'] + SAVE_KEEP)) for s in self.saves.values()]
+
+    def _seen_add(self, start, end):
+        runs = Store.union(self.seen + [(start, end)])
+        self.seen = [list(r) for r in runs][-512:]
+
+    def _seen_overlap(self, start, end):
+        return sum(max(0, min(end, b) - max(start, a)) for a, b in self.seen)
 
     def _classify(self, offset, most):
         """True for the playback reader; False for a metadata read (the cursor stays). A far read is a seek."""
@@ -352,6 +484,7 @@ class CachedSession(object):
 
     def _evict(self):
         ranges = [self._window()] + list(self.meta) + [(o, min(self.size, o + META_CHUNK)) for o, g in self.waiting if g == self.generation]
+        ranges += self._save_windows()                           # 0.4.0: each save keeps at most SAVE_KEEP from its position
         self.store.keep(ranges)
 
     def _in_window(self, offset):
@@ -360,7 +493,8 @@ class CachedSession(object):
 
     def _wanted(self, position):
         """Whether bytes at position still serve the reader after a seek (in its window or a current wait)."""
-        return self._in_window(position) or any(o <= position < o + META_CHUNK for o, g in self.waiting if g == self.generation)
+        return (self._in_window(position) or any(o <= position < o + META_CHUNK for o, g in self.waiting if g == self.generation)
+                or any(a <= position < b for a, b in self._save_windows()))
 
     # ---- claims: single-flight, gap-aware reservations of the same memory budget -----------------------------------------
     def _claimed(self, position):
@@ -370,6 +504,9 @@ class CachedSession(object):
         """The first byte at or after position that is neither held nor claimed by a live fetch."""
         while position < self.size:
             position = self.store.first_missing(position)
+            if self._backed(position):
+                position = self.backing_reach            # 0.4.0: a save's durable bytes are held, not fetched again
+                continue
             claim = self._claimed(position)
             if claim is None:
                 return position
@@ -393,12 +530,39 @@ class CachedSession(object):
     def _target(self):
         """(start, end) of the next range for a free worker, or None: a current-generation wait no live fetch covers comes
         first (the newest first), then the file's start before the first read, then the nearest gap ahead of the cursor."""
+        self._reason = 'playback'
         for offset, generation in reversed(self.waiting):
-            if generation != self.generation or self.store.available(offset) or self._claimed(offset):
+            if generation != self.generation or self.store.available(offset) or self._claimed(offset) or self._backed(offset):
                 continue
             return self._span(offset, META_CHUNK if offset != self.cursor and not self._in_window(offset) else self.chunk)
+        # 0.4.0: playback read-ahead outranks a save while its ready reserve is low
+        if self.playback and self.cursor is not None and self._reserve() < SAVE_YIELD:
+            span = self._ahead()
+            if span is not None:
+                return span
+        self._reason = 'save'
+        for offset in reversed(self.save_waiting):
+            if self.store.available(offset) or self._claimed(offset):
+                continue
+            start = self._free_from(offset)
+            if start < self.size and start < offset + SAVE_KEEP:
+                return self._span(start, self.chunk)
+        if self.saves and (not self.playback or self.cursor is None):
+            # Without a playback reader the save drives read-ahead, bounded by its own keep window
+            lowest = min(s['position'] for s in self.saves.values())
+            start = self._free_from(lowest)
+            if start < self.size and start < lowest + SAVE_KEEP:
+                return self._span(start, self.chunk)
+            return None
+        self._reason = 'playback'
         if self.cursor is None:
-            return self._span(0, MIN_CHUNK) if self.store.bytes == 0 and not self.claims else None
+            if self.store.bytes == 0 and not self.claims and self.playback:
+                start = self._free_from(0)               # 0.4.0: a save's durable bytes are not fetched again at startup
+                return self._span(start, MIN_CHUNK) if start < self.size else None
+            return None
+        return self._ahead()
+
+    def _ahead(self):
         start = self._free_from(self.cursor)
         if start >= self.size or start - self.cursor >= self.forward:
             return None
@@ -528,8 +692,11 @@ class CachedSession(object):
                             continue
                         extra = True
                     now = self.clock()
+                    for_save = self._reason == 'save'
                     claim = dict(start=span[0], end=span[1], position=span[0], generation=self.generation, revision=self.revision,
-                                 request=self.request, fetch=None, cancelled=False, last=now)
+                                 request=self.request, fetch=None, cancelled=False, last=now, for_save=for_save)
+                    if for_save:
+                        self.stats['save_refetched'] += self._seen_overlap(span[0], span[1] + 1)   # committed once, evicted since
                     self.claims[index] = claim
                     self.stats['max_parallel'] = max(self.stats['max_parallel'], len(self.claims))
                     self.stats['peak'] = max(self.stats['peak'], self.store.bytes + self.inflight)
@@ -629,6 +796,9 @@ class CachedSession(object):
                     data = got['data']
                     now = self.clock()
                     self.store.commit(position, data)
+                    self._seen_add(position, position + len(data))
+                    if claim.get('for_save'):
+                        self.stats['save_fetched'] += len(data)
                     claim['position'] = position + len(data)
                     self.win_bytes += len(data)
                     if index < len(self.win_active):
@@ -710,7 +880,7 @@ class CachedSession(object):
             for claim in self.claims.values():
                 self._cancel(claim)
             self.store.clear()
-            self.meta, self.cursor = [], None
+            self.meta, self.cursor, self.saves, self.backing = [], None, {}, None
             self.cond.notify_all()
             self._close_pending()
 
@@ -718,4 +888,5 @@ class CachedSession(object):
         with self.cond:
             reserve = self._reserve()
             return dict(mode='cached', state=self.state if self.state != 'ready' else 'ready', reserve_bytes=max(0, reserve),
-                        memory_bytes=self.store.bytes, code=self.code, fetches=len(self.claims), parallel=self._allowed())
+                        memory_bytes=self.store.bytes, code=self.code, fetches=len(self.claims), parallel=self._allowed(),
+                        saves=len(self.saves), playback=self.playback)

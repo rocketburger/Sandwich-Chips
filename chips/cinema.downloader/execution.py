@@ -24,6 +24,7 @@ What it owns (policy and orchestration), and what it never does:
 Python 3.8 (Kodi's): standard library only (and Cinema's own modules)."""
 import copy
 import hashlib
+import json
 import secrets
 import threading
 import time
@@ -119,6 +120,51 @@ def _value(answer):
     return answer.get('value') if isinstance(answer, dict) and answer.get('state') == 'ok' else None
 
 
+WRITE_MAX = 1 << 20                   # 0.4.0: one commit of held bytes into a save's partial (cinema.media-transfer/1 minor 2)
+
+
+def _norm(validators):
+    """A representation's validators as Cinema records them: a strong ETag and/or Last-Modified (each or None)."""
+    v = validators if isinstance(validators, dict) else {}
+    etag = v.get('etag') if isinstance(v.get('etag'), str) and v['etag'].startswith('"') else None
+    modified = v.get('last_modified') if isinstance(v.get('last_modified'), str) else None
+    return dict(etag=etag, last_modified=modified)
+
+
+def representation_key(request, size, validators):
+    """0.4.0: the identity under which bytes may be SHARED between a stream and a save, or None (then nothing is shared).
+    It is Cinema's explicit, authorized choice (the provider by its registry name, Cinema's exact selection and identity,
+    never a title, a path or a size alone, never an address) bound to a VALIDATED representation: the declared size AND a
+    strong ETag or Last-Modified that Cinema's own IO saw on this selection's link (probe, range or a save's partial).
+    Without a validator, without an exact selection, or without a provider, nothing is shared: never a guess, never a splice."""
+    v = _norm(validators)
+    if type(size) is not int or size < 1 or not (v['etag'] or v['last_modified']):
+        return None
+    core = (request or {}).get('core') if isinstance(request, dict) else None
+    core = core if isinstance(core, dict) else {}
+    selection = core.get('selection') if isinstance(core.get('selection'), dict) else {}
+    provider = (core.get('provenance') or {}).get('provider') if isinstance(core.get('provenance'), dict) else None
+    if not isinstance(provider, str) or selection.get('match') != 'exact' or not (selection.get('file') or core.get('identity')):
+        return None
+    chosen = selection.get('file') or {}
+    if chosen.get('size') is not None and chosen.get('size') != size:
+        return None
+    return json.dumps([provider, selection, core.get('identity'), size, v['etag'], v['last_modified']], sort_keys=True)
+
+
+class _PartialBacking(object):
+    """0.4.0: a save's DURABLE bytes, through Cinema's job-owned partial read (never a path)."""
+
+    def __init__(self, media, file, job):
+        self.media, self.file, self.job = media, file, job
+
+    def read(self, offset, most):
+        value = _value(self.media.read({'file': self.file, 'job': self.job, 'offset': offset, 'max': min(most, WRITE_MAX)}))
+        if value is None:
+            return None, None
+        return value.get('data'), value.get('durable')
+
+
 class Executor(object):
     """cinema.source-execution/1 (contracts/cinema.source-execution/1.json in Cinema). Each operation takes one object
     and answers the cinema.answer/1 envelope."""
@@ -139,6 +185,9 @@ class Executor(object):
         self.cached = OrderedDict()     # session -> (CachedSession, resource id)
         self._streaming = None
         self._slots = None              # the extra-fetch slots shared by its cached sessions (0.3.2)
+        self.job_keys = {}              # 0.4.0: job -> its representation key (this instance only)
+        self.opening = set()            # 0.4.0: keys of cached sessions being opened right now
+        self.detached = []              # 0.4.0: sessions whose playback ended while a save still uses them
         self._load()
 
     # ---- storage (no address, header value or secret is ever kept) ---------------------------------------------------
@@ -329,24 +378,76 @@ class Executor(object):
             return fresh
         if self._slots is None:
             self._slots = streaming.StreamSlots(spare=max(0, RANGE_FETCHES_PER_MODULE - MAX_CACHED))
-        live = streaming.CachedSession(session, request, self.media, facts['size'], validators, reacquire, log=self.ctx.log,
-                                       memory_max=self.memory_budget(),   # snapshot: this session keeps it
-                                       slots=self._slots)
-        published = _value(player.publish({'session': session, 'size': facts['size'],
-                                           'mime': (facts.get('mime') or request['stated'].get('mime') or 'application/octet-stream')[:60]}))
-        if not published:
-            live.release()
-            return None
+        key = representation_key(request, facts['size'], validators)
         with self.lock:
-            self.cached[session] = (live, published['resource'])
-            while len(self.cached) > MAX_CACHED:
-                _, (old, resource) = self.cached.popitem(last=False)
-                self._end_cached(old, resource)
+            self.opening.add(key)                 # 0.4.0: a save handed over now waits for this session (bounded)
+        try:
+            backing = self._backing_for(key)      # 0.4.0, before any fetch
+            live = streaming.CachedSession(session, request, self.media, facts['size'], validators, reacquire, log=self.ctx.log,
+                                           memory_max=self.memory_budget(),   # snapshot: this session keeps it
+                                           slots=self._slots, backing=backing)
+            published = _value(player.publish({'session': session, 'size': facts['size'],
+                                               'mime': (facts.get('mime') or request['stated'].get('mime') or 'application/octet-stream')[:60]}))
+            if not published:
+                live.release()
+                return None
+            with self.lock:
+                self.cached[session] = (live, published['resource'])
+                while len(self.cached) > MAX_CACHED:
+                    _, (old, resource) = self.cached.popitem(last=False)
+                    self._end_cached(old, resource)
+        finally:
+            with self.lock:
+                self.opening.discard(key)
         return ok({'session': session, 'state': 'ready', 'play': {'delivery': 'session', 'resource': published['resource']},
                    'probe': {'range': True, 'size': facts['size']}})
 
+    # ---- 0.4.0: shared bytes between a stream and a save of the SAME representation ---------------------------------
+    def _live_key(self, live):
+        return representation_key(live.request, live.size, live.validators)
+
+    def _backing_for(self, key):
+        """A stream is opening (before its first fetch): each save of the same representation whose own transfer is
+        fetching hands over to the shared session (core stops it at its durable length; the job goes on shared), and the
+        durable bytes of such a save back the stream: (backing, durable) or None. Nothing is shared without a key (no
+        validator, no exact selection), and only a partial whose recorded total and validators give the SAME key."""
+        if key is None:
+            return None
+        with self.lock:
+            records = [(job, r) for job, r in self.jobs.items() if r.get('file') and r['state'] not in ('done', 'cancelled', 'failed')]
+        found = None
+        for job, record in records:
+            with self.lock:
+                running = self.transfers.get(job)
+                handover = running is not None and running[0] != 'shared' and self.job_keys.get(job) == key
+                if handover:
+                    self.flags[job] = 'share'
+                    self._stop_transfer(job)
+            if handover:                          # wait (bounded) for core's transfer to stop: its bytes are then durable
+                end = time.monotonic() + 5.0
+                while time.monotonic() < end and (self.transfers.get(job) or ('shared',))[0] != 'shared' and job in self.transfers:
+                    time.sleep(0.02)
+            part = _value(self.media.partial({'file': record['file'], 'job': job})) or {}
+            if found is None and part.get('durable') and part.get('state') == 'partial' \
+                    and representation_key(record['request'], part.get('total'), part.get('validators')) == key:
+                found = (_PartialBacking(self.media, record['file'], job), part['durable'])
+        return found
+
+    def _shared_live(self, key):
+        if key is None:
+            return None
+        with self.lock:
+            candidates = [entry[0] for entry in self.cached.values()] + list(self.detached)
+        for live in candidates:
+            if live.state == 'ready' and self._live_key(live) == key:
+                return live
+        return None
+
     def _end_cached(self, live, resource):
-        live.release()
+        """The player's session ended: ONLY its reader goes. A save attached to it keeps the session for itself (detached)."""
+        if live.release_playback():
+            with self.lock:
+                self.detached = [d for d in self.detached if d.state == 'ready'] + [live]
         player = self._player()
         if player is not None:
             try:
@@ -373,11 +474,16 @@ class Executor(object):
         return ok({'data': data})
 
     def stop_streams(self):
+        """The instance stops (owner gone): EVERYTHING ends, the sessions a save still used included."""
         with self.lock:
             entries = list(self.cached.values())
             self.cached.clear()
+            detached, self.detached = self.detached, []
         for live, resource in entries:
+            live.release()
             self._end_cached(live, resource)
+        for live in detached:
+            live.release()
 
     @staticmethod
     def _outcome_problem(facts):
@@ -557,7 +663,7 @@ class Executor(object):
 
     def _stop_transfer(self, job):
         running = self.transfers.get(job)
-        if running is not None:
+        if running is not None and running[0] != 'shared':     # a shared transfer sees its flag at its next step
             try:
                 running[1].cancel({'transfer': running[0]})
             except Exception:
@@ -666,11 +772,14 @@ class Executor(object):
                 return
             self._set(job, file=reserved['file'])
         restarted = False
+        self.job_keys[job] = representation_key(request, facts.get('size'), facts.get('validator'))
         while True:
             outcome = self._transfer(job, record, request, handler, facts, restarted)
             if outcome == 'restart':
                 restarted = True
                 continue
+            if outcome in ('share', 'handover'):
+                continue          # to the shared session that just opened, or back to core's own transfer (resume, validated)
             return outcome
 
     def _flagged(self, job, record):
@@ -682,6 +791,8 @@ class Executor(object):
             self.live.pop(job, None)
         elif flag == 'pause':
             self._set(job, state='paused')
+        elif flag == 'share':
+            return None           # a handover asked before the transfer started: the shared path below takes it
         return flag
 
     def _transfer(self, job, record, request, handler, facts, restart_now):
@@ -695,6 +806,14 @@ class Executor(object):
         durable = part.get('durable', 0)
         if part.get('state') in ('complete_ready', 'publishing', 'done'):
             return self._complete(job, record, request)     # transferred before a stop: only the completion is left
+        key = self.job_keys.get(job) if not restart_now else None
+        live = self._shared_live(key)
+        end = time.monotonic() + 5.0
+        while live is None and key is not None and key in self.opening and time.monotonic() < end:
+            time.sleep(0.02)                      # a stream of this representation is opening: share it, not refetch
+            live = self._shared_live(key)
+        if live is not None:
+            return self._transfer_shared(job, record, request, live, part)
         resume = durable > 0 and part.get('resumable') and facts.get('range') and not restart_now
         from_byte, restart = (durable, False) if resume else (0, durable > 0)
         chosen = (request['core'].get('selection') or {}).get('file') or {}
@@ -728,6 +847,10 @@ class Executor(object):
             with self.lock:
                 record['state'] = 'queued'                   # continued at the next start (or waits for the viewer)
             return 'stopped'
+        if flag == 'share':
+            if facts_now['state'] == 'done':
+                return self._complete(job, record, request)   # it finished before the handover: nothing to share
+            return 'share'                                    # its durable bytes stay; the job goes on with the stream
         if flag:
             if flag == 'cancel':
                 self._discard(record)
@@ -752,6 +875,77 @@ class Executor(object):
             self._set(job, note='Started again from the beginning: it could not continue safely (%s).' % (facts_now.get('reason') or 'resume'))
             return 'restart'
         return self._retry(job, error, facts_now)
+
+    def _transfer_shared(self, job, record, request, live, part):
+        """0.4.0: the save of a representation a cached stream session is reading (the SAME key). Its bytes come from that
+        session's store, committed in order to the job's own partial through Cinema's job-owned write (fsynced, at the
+        durable end, under the session's size and validators); its holes are fetched by the session's claims, after the
+        player's demand. A partial of ANOTHER representation is never continued (restart, said on the job). Pause, cancel
+        or a revoked folder end only this job; the stream plays on. If the session ends first (the stream's source failed or
+        changed), the job goes back to Cinema's own transfer, which resumes only under its validators."""
+        streaming = self._streaming_module()
+        size, validators = live.size, _norm(live.validators)
+        durable = part.get('durable', 0)
+        same = durable > 0 and part.get('total') == size and part.get('validators') == validators
+        position = durable if same else 0
+        restart = durable > 0 and not same
+        if restart:
+            self._set(job, note='Started again from the beginning: the part already saved was another version of the file.')
+        try:
+            live.attach_save(job, position)
+        except streaming.Ended:
+            return 'handover'
+        with self.lock:
+            self.transfers[job] = ('shared', None)
+        try:
+            while position < size:
+                flag = self.flags.get(job)
+                if flag in ('pause', 'cancel'):
+                    self.flags.pop(job, None)
+                    if flag == 'cancel':
+                        with self.lock:
+                            self.transfers.pop(job, None)
+                        self._discard(record)
+                        self._set(job, state='cancelled')
+                        self.live.pop(job, None)
+                    else:
+                        self._set(job, state='paused')
+                    return 'stopped'
+                if self.ctx.stopping.is_set():
+                    with self.lock:
+                        record['state'] = 'queued'
+                    return 'stopped'
+                try:
+                    data = live.save_take(job, position, WRITE_MAX, POLL_MS / 1000.0)
+                except streaming.Unavailable:
+                    continue
+                except streaming.Ended:
+                    return 'handover'
+                answer = self.media.write({'file': record['file'], 'job': job, 'offset': position, 'data': data, 'total': size,
+                                           'validators': validators, 'restart': restart})
+                value = _value(answer)
+                if value is None:
+                    code = answer.get('code') if isinstance(answer, dict) else None
+                    if code == 'destination_gone':
+                        self._set(job, state='failed', note='The save folder is no longer allowed.')
+                        return 'failed'
+                    if code == 'withdrawn':
+                        with self.lock:
+                            record['state'] = 'queued'
+                        return 'stopped'
+                    if code == 'representation_changed':
+                        self.job_keys[job] = None             # not shared again this run: never spliced; Cinema's own
+                        return 'handover'                     # transfer decides under its validators
+                    return self._retry(job, 'storage', {})
+                restart = False
+                position = value['durable']
+                self._set(job, bytes=position, total=size)
+        finally:
+            with self.lock:
+                if (self.transfers.get(job) or (None,))[0] == 'shared':
+                    self.transfers.pop(job, None)
+            live.detach_save(job)
+        return self._complete(job, record, request)
 
     def _complete(self, job, record, request):
         self._set(job, state='verifying')

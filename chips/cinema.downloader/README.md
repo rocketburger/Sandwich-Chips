@@ -126,6 +126,36 @@ The full acceptance suite is in Cinema's `tests/test_source_execution.py`. It co
 - [x] **The same file or nothing.** A refresh, a reacquisition or an attached save must name the selected path and size; otherwise the answer is `content_changed`.
 - [x] **No secrets kept.** Saves store no address, header value, cookie or credential.
 
+## 0.4.0 (2026-11-29; source, unpublished; requires host 1.7.0)
+
+**Shared bytes for the SAME representation:** a stream and a save of it fetch each byte from the origin once.
+- **The same representation:** what Cinema itself chose and saw, never a title, a path, a size or an address alone (`execution.representation_key`):
+  - the provider (by its registry name), Cinema's exact selection and its identity;
+  - the declared size and a strong ETag or Last-Modified that Cinema's own IO saw on that link.
+  - **Without these:** no validator, or no exact selection, means nothing is shared and each consumer fetches its own, as before.
+- **Stream, then save:** the save commits the stream session's held bytes in order to its own partial file, through Cinema's job-owned `write` (cinema.media-transfer/1 minor 2: fsynced, at the durable end, under the session's size and validators).
+  - Its holes are fetched by the session's own claims.
+  - A partial of another representation is never continued: it starts again, said on the job.
+- **Save, then stream:**
+  - A stream opening for a save under way takes it over. Cinema's own transfer stops at its durable length, and the save goes on from the stream session.
+  - The player is served the save's durable bytes from its partial (Cinema's job-owned `read`), not fetched again.
+- **One scheduler, one budget:**
+  - the save is a consumer of the session's store with its OWN linear position: it never moves the playback cursor;
+  - the player's demand and seeks come first, and its read-ahead too while its ready reserve is low (`SAVE_YIELD`); a save never preempts the player;
+  - the same two fetches per stream, the same slots, and the same memory budget, in flight included;
+  - a save keeps at most `SAVE_KEEP` (16 MiB) from its position. Bytes evicted before it took them are fetched again and counted (`save_refetched`).
+- **Who ends what:**
+  - stopping playback ends only the player's reader; a deliberate save keeps the session until it finishes;
+  - pause, cancel or a revoked folder end only that save, and the stream plays on;
+  - the module's end (owner gone) ends all of it: the job stays, to continue at the next start;
+  - if the session ends first (its source changed or failed), the save goes back to Cinema's own transfer, which resumes only under its validators.
+- **Not here:** no save, download or grant is ever implied by playback; no disk cache for streams.
+- **Evidence (offline):**
+  - Cinema's `tests/test_shared_bytes.py` (12 tests): the production Downloader, core's media IO and partial files, and the player connector, with every origin byte counted by offset;
+  - `tests/test_downloader_shared_bytes.py` (6 scheduler cases).
+  - No native run.
+- **Requires Cinema host 1.7.0** (`>=1.7.0 <2`) for minor 2. Hosts 1.6.0 (db) and older list 0.4.0 incompatible and keep 0.3.2 (or 0.3.1).
+
 ## 0.3.2 (2026-11-29; requires host 1.6.0)
 
 - **Adaptive parallel ranges, at most two fetches per stream,** through Cinema's existing range IO. It starts with one fetch.
