@@ -288,11 +288,17 @@ def start(ctx):
     ctx.reads.provide('state', _read_state)
     ctx.reads.provide('jobs', _read_jobs)
     ctx.reads.provide('job', _read_job)
+    ctx.reads.provide('streams', _read_streams)   # 0.6.0: its cached streams' counters (no id, address or title)
     ctx.log('Downloader started (dataset refresh for the chips that hand it a grant; source execution: %s)'
             % ('direct https play and save' if media is not None else 'unavailable in this Cinema'))
 
 
 _executor = None
+
+
+def _read_streams(args):
+    """0.6.0: each cached stream's state and counters (diagnostics for the page and proofs): never an id, address or title."""
+    return dict(streams=_executor.stream_counters() if _executor is not None else [])
 
 
 def _read_state(args):

@@ -629,6 +629,12 @@ class Executor(object):
             return refused('session_ended', exc.code)
         return ok({'data': data})
 
+    def stream_counters(self):
+        """0.6.0: each cached stream's counters, in opening order (no session id, address or title)."""
+        with self.lock:
+            lives = [live for live, _resource in self.cached.values()]
+        return [live.counters() for live in lives]
+
     def stop_streams(self):
         """The instance stops (owner gone): EVERYTHING ends, the sessions a save still used included."""
         with self.lock:

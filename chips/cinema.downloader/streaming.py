@@ -1436,6 +1436,16 @@ class CachedSession(object):
             self.cond.notify_all()
             self._close_pending()
 
+    def counters(self):
+        """0.6.0: counters for diagnostics (no address): its generation, the player's byte position, how many readers were
+        classified, and its fetch and frame-reader counts."""
+        with self.cond:
+            s = self.stats
+            return dict(state=self.state, generation=self.generation, cursor=self.cursor, readers=len(self.readers),
+                        fetched=s['fetched'], ranges=s['ranges'], frame_reads=s['frame_reads'], frame_served=s['frame_served'],
+                        frame_fetched=s['frame_fetched'], frame_refused=s['frame_refused'], max_parallel=s['max_parallel'],
+                        validators=sorted(self.validators))
+
     def status(self):
         with self.cond:
             reserve = self._reserve()
