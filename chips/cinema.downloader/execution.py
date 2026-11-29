@@ -107,6 +107,16 @@ def failed(code, detail=None, retry_after=None):
     return out
 
 
+def pinned_frames(validators):
+    """0.6.0 (review F1): whether this session may declare frame_readers, i.e. promise Cinema that its resource serves ONE
+    pinned representation for its whole life. Only a STRONG ETag pins it: every range is then conditional on it (If-Range;
+    a change is validator_changed and the session fails, never spliced). No validator, a weak ETag or Last-Modified alone
+    (one-second granularity) cannot prove two fetches are the same bytes, so frames of such a session stay honestly
+    refused (coherence unknown) while playback goes on as before."""
+    etag = (validators or {}).get('etag')
+    return isinstance(etag, str) and len(etag) >= 2 and etag.startswith('"') and etag.endswith('"')
+
+
 class _Changed(Exception):
     """A refreshed source is not the selected file: refused, never substituted."""
 
@@ -522,7 +532,7 @@ class Executor(object):
                                            disk=self._disk_reserve(streaming))   # 0.5.0: None unless the user turned it on
             published = _value(player.publish({'session': session, 'size': facts['size'],
                                                'mime': (facts.get('mime') or request['stated'].get('mime') or 'application/octet-stream')[:60],
-                                               'frame_readers': True}))   # 0.6.0: the engine's frame reader is a side reader here
+                                               'frame_readers': pinned_frames(validators)}))   # 0.6.0 (review F1)
             if not published:
                 live.release()
                 return None

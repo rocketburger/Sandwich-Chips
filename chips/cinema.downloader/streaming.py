@@ -764,7 +764,7 @@ class CachedSession(object):
             if self.store.available(offset) == 0 and self._backed(offset):
                 data = self._backing_read(offset, min(most, READ_PIECE * 4))
             if not data:
-                if self.store.available(offset) == 0 and self.stats['frame_fetched'] >= FRAME_BUDGET and not self._claimed(offset):
+                if self.store.available(offset) == 0 and self._frame_left() <= 0 and not self._claimed(offset):
                     self.stats['frame_refused'] += 1
                     raise Unavailable()                  # its budget is spent: never fetched for a frame again
                 self.frame_waiting.append(offset)
@@ -773,6 +773,9 @@ class CachedSession(object):
                     while self.store.available(offset) == 0:
                         if self.state != 'ready':
                             raise Ended(self.code or 'session_ended')
+                        if self._frame_left() <= 0 and not self._claimed(offset):
+                            self.stats['frame_refused'] += 1
+                            raise Unavailable()          # the budget ran out while it waited: it will not be fetched
                         left = deadline - time.monotonic()
                         if left <= 0:
                             raise Unavailable()
@@ -783,6 +786,12 @@ class CachedSession(object):
             self.stats['frame_served'] += len(data)
             self.cond.notify_all()
             return data
+
+    def _frame_left(self):
+        """What the frame budget still allows: FRAME_BUDGET less what frame ranges fetched AND what live frame claims still
+        reserve (review F3), so concurrent workers can never pass it together."""
+        reserved = sum(c['end'] - c['position'] + 1 for c in self.claims.values() if c.get('for_frame') and not c['cancelled'])
+        return FRAME_BUDGET - self.stats['frame_fetched'] - reserved
 
     def _frame_keep(self, offset):
         """The bytes from a frame read on are kept a little (its demuxer reads on from there), within META_ALLOWANCE."""
@@ -1043,11 +1052,12 @@ class CachedSession(object):
             if start < self.size and start < offset + SAVE_KEEP:
                 return self._span(start, self.chunk)
         self._reason = 'frame'                       # 0.6.0: a frame reader's hole, after the player's and a save's
-        if self.stats['frame_fetched'] < FRAME_BUDGET:
+        left = self._frame_left()                    # review F3: completed AND in-flight frame bytes, clamped here
+        if left > 0:
             for offset in reversed(self.frame_waiting):
                 if self.store.available(offset) or self._claimed(offset) or self._backed(offset) or self._disk_has(offset):
                     continue
-                return self._span(offset, FRAME_CHUNK)
+                return self._span(offset, min(FRAME_CHUNK, left))
         self._reason = 'save'
         if self.saves and (not self.playback or self.cursor is None):
             # Without a playback reader the save drives read-ahead, bounded by its own keep window

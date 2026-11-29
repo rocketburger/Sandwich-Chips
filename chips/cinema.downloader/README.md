@@ -137,7 +137,8 @@ The full acceptance suite is in Cinema's `tests/test_source_execution.py`. It co
   - fetches are 1 MiB ranges, at most 64 MiB per session; after that a frame hole answers "not yet" and the engine's own budget ends that frame;
   - what it read is kept a little (2 MiB from each read), sharing the 8 MiB metadata allowance, so the RAM window and the memory budget are unchanged.
 - **The same session:** the same representation, validators and lineage as playback; release, failure or a representation change ends frame reads too.
-- **Publishing:** the session's resource is published with `frame_readers: true`. An engine without the frame reader's tag is refused frames by Cinema, so there is no misread seek.
+- **Publishing (review F1):** `frame_readers` is declared ONLY when the session is pinned to one representation by a STRONG upstream ETag (every range conditional on it; a change fails the session, never spliced). With no validator, a weak ETag or Last-Modified alone, it is not declared: Cinema then sends no ETag and refuses the tagged frame reader, so frames are honestly unavailable while playback goes on. An engine without the frame reader's tag is refused frames by Cinema, so there is no misread seek.
+- **Budget (review F3):** completed AND in-flight frame ranges count against the 64 MiB at every claim (each clamped to what is left), so two workers cannot pass it together. A frame read waiting when it runs out is refused at once.
 - **Evidence:** Cinema `tests/test_session_frames.py`, offline with the engine's own FFmpeg 6.0.1 over Cinema's real loopback resource; see Cinema research/SESSION-FRAMES-2026-11-29.md.
 
 ## 0.5.0 (2026-11-29; published serial 12, active under alpha dd; requires host 1.8.0)
