@@ -140,6 +140,10 @@ The full acceptance suite is in Cinema's `tests/test_source_execution.py`. It co
   - **Otherwise,** and with sources that state headers or context, Play is delegated as before.
 - The executor's `read` (`cinema.source-execution/1` minor 1) serves Cinema's connector; `release`, turn-off and the end of playback end the session and free its memory.
 - **Requires Cinema host 1.5.0** (`>=1.5.0 <2`; capability `player-resource`). Hosts 1.4.0 (cy) and older list it incompatible at discovery; 0.2.2 stays the version for them.
+- **Corrections before release (2026-11-29 review, still 0.3.0, unpublished):**
+  - **C1:** the store holds non-overlapping segments, so overlapping retention windows no longer duplicate bytes.
+  - **C2:** reads no longer copy the whole cache; unchanged retention copies nothing.
+  - **C3:** Retry-After and back-off are a monotonic deadline that reads and seeks cannot shorten.
 - Owned cached playback also needs the engine's session capture (approved as H1, not yet built). Until an engine offers it, `describe` states `delivery: ["player_direct"]` and Play is delegated.
 
 ## 0.2.2 (2026-11-27)

@@ -21,8 +21,12 @@ What it owns (all policy, none of it in Cinema):
   Last-Modified a refreshed link cannot be proven to be the same bytes: the session then fails honestly (H2), nothing is
   spliced.
 - release: everything ends on release(), the executor's stop or a fatal failure: the range is closed, the store freed.
+- corrections (2026-11-29 review): the store holds non-overlapping bounded segments (no duplication from overlapping
+  retention windows; no whole-cache copy per read), and back-off and Retry-After are a monotonic deadline that reads and
+  seeks cannot shorten.
 
 Python 3.8 (Kodi's): standard library only."""
+import bisect
 import threading
 import time
 
@@ -31,6 +35,7 @@ MEMORY_MAX = 256 << 20
 REWIND = 16 << 20
 META_ALLOWANCE, META_ZONE, META_CHUNK = 8 << 20, 16 << 20, 1 << 20
 READ_PIECE = 256 << 10
+SEGMENT = 256 << 10                  # the store's largest segment (also the bound of a keep's boundary slice)
 BACKOFF_FIRST, BACKOFF_MAX = 0.25, 4.0
 MAX_ATTEMPTS = 12                     # consecutive failed ranges before the session fails
 
@@ -46,98 +51,135 @@ class Ended(Exception):
 
 
 class Store(object):
-    """Committed spans [start, bytearray], sorted and non-overlapping (adjacent ones merged)."""
+    """The RAM store (0.3.0 correction, 2026-11-29): NON-OVERLAPPING segments (start, bytes), sorted by start, each at most
+    SEGMENT bytes. A committed piece is retained AS RECEIVED (Cinema's range_read answers at most 256 KiB; nothing is
+    copied unless it overlaps what is already held or is longer than a segment). keep(ranges) takes the UNION of the
+    ranges, keeps every segment inside it as the same object, slices at most the two boundary segments of each range
+    (bounded scratch) and releases the rest: an unchanged keep copies no payload, and repeated keeps are idempotent.
+    `bytes` is the retained payload exactly (Python's per-object overhead, a few dozen bytes per segment, is not in it).
+    take() answers at most `most` bytes, joined from the segments (the only other copy, bounded by the read size)."""
 
     def __init__(self):
-        self.spans = []
+        self.starts, self.pieces = [], []
         self.bytes = 0
+        self._kept = None                   # the normalized ranges of the last keep, until the next commit
+
+    def _at(self, offset):
+        i = bisect.bisect_right(self.starts, offset) - 1
+        return i if i >= 0 and offset < self.starts[i] + len(self.pieces[i]) else None
 
     def available(self, offset):
         """How many bytes are committed contiguously from offset."""
-        for start, data in self.spans:
-            if start <= offset < start + len(data):
-                return start + len(data) - offset
-        return 0
+        i, position = self._at(offset), offset
+        while i is not None and i < len(self.starts) and self.starts[i] <= position < self.starts[i] + len(self.pieces[i]):
+            position = self.starts[i] + len(self.pieces[i])
+            i += 1
+        return position - offset
 
     def take(self, offset, most):
-        for start, data in self.spans:
-            if start <= offset < start + len(data):
-                at = offset - start
-                return bytes(data[at:at + most])
-        return b''
+        parts, position, left = [], offset, most
+        i = self._at(offset)
+        while i is not None and i < len(self.starts) and left > 0 and self.starts[i] <= position < self.starts[i] + len(self.pieces[i]):
+            at = position - self.starts[i]
+            part = memoryview(self.pieces[i])[at:at + left]
+            parts.append(part)
+            position += len(part)
+            left -= len(part)
+            i += 1
+        return b''.join(parts)
 
     def first_missing(self, offset):
-        position = offset
-        for start, data in self.spans:
-            if start <= position < start + len(data):
-                position = start + len(data)
-            elif start > position:
-                break
-        return position
+        return offset + self.available(offset)
 
     def next_start(self, offset):
-        """The start of the first span after offset (where a fetch from offset must stop), or None."""
-        for start, _ in self.spans:
-            if start > offset:
-                return start
-        return None
+        """The start of the first segment after offset (where a fetch from offset must stop), or None."""
+        j = bisect.bisect_right(self.starts, offset)
+        return self.starts[j] if j < len(self.starts) else None
 
     def commit(self, offset, data):
-        """Adds bytes at offset; bytes already committed are kept as they were (the single commit path)."""
-        end = offset + len(data)
-        pieces, position = [], offset
-        for start, span in self.spans:
-            stop = start + len(span)
-            if stop <= position or start >= end:
+        """Adds the bytes at offset that are not held yet; what is already held stays as it was (the single commit path)."""
+        if not isinstance(data, bytes):
+            data = bytes(data)
+        end, position = offset + len(data), offset
+        while position < end:
+            i = self._at(position)
+            if i is not None:
+                position = self.starts[i] + len(self.pieces[i])
                 continue
-            if start > position:
-                pieces.append((position, data[position - offset:start - offset]))
-            position = max(position, stop)
-        if position < end:
-            pieces.append((position, data[position - offset:]))
-        for start, piece in pieces:
-            self._insert(start, piece)
+            nxt = self.next_start(position)
+            stop = end if nxt is None else min(end, nxt)
+            whole = position == offset and stop == end
+            piece = data if whole else data[position - offset:stop - offset]
+            for at in range(0, len(piece), SEGMENT):
+                part = piece if len(piece) <= SEGMENT else piece[at:at + SEGMENT]
+                self._insert(position + at, part)
+            position = stop
+        self._kept = None
 
     def _insert(self, offset, piece):
-        if not piece:
-            return
+        j = bisect.bisect_left(self.starts, offset)
+        self.starts.insert(j, offset)
+        self.pieces.insert(j, piece)
         self.bytes += len(piece)
-        self.spans.append([offset, bytearray(piece)])
-        self.spans.sort(key=lambda s: s[0])
+
+    @staticmethod
+    def union(ranges):
         merged = []
-        for start, data in self.spans:
-            if merged and merged[-1][0] + len(merged[-1][1]) == start:
-                merged[-1][1].extend(data)
+        for a, b in sorted((a, b) for a, b in ranges if b > a):
+            if merged and a <= merged[-1][1]:
+                merged[-1][1] = max(merged[-1][1], b)
             else:
-                merged.append([start, data])
-        self.spans = merged
+                merged.append([a, b])
+        return [(a, b) for a, b in merged]
 
     def keep(self, ranges):
-        """Drops every committed byte outside the given [start, end) ranges."""
-        kept, total = [], 0
-        for start, data in self.spans:
-            stop = start + len(data)
-            for a, b in ranges:
-                lo, hi = max(start, a), min(stop, b)
-                if lo < hi:
-                    kept.append([lo, bytearray(data[lo - start:hi - start])])
-                    total += hi - lo
-        kept.sort(key=lambda s: s[0])
-        self.spans, self.bytes = [], 0
-        for start, data in kept:
-            self._insert(start, data)
+        """Releases every committed byte outside the UNION of the given [start, end) ranges."""
+        ranges = self.union(ranges)
+        if ranges == self._kept:
+            return                          # nothing was committed since the same keep: nothing to do
+        starts, pieces, total, r = [], [], 0, 0
+        for start, piece in zip(self.starts, self.pieces):
+            stop = start + len(piece)
+            while r < len(ranges) and ranges[r][1] <= start:
+                r += 1
+            k = r
+            while k < len(ranges) and ranges[k][0] < stop:
+                lo, hi = max(start, ranges[k][0]), min(stop, ranges[k][1])
+                part = piece if (lo, hi) == (start, stop) else piece[lo - start:hi - start]   # a boundary: one bounded slice
+                starts.append(lo)
+                pieces.append(part)
+                total += len(part)
+                k += 1
+        self.starts, self.pieces, self.bytes, self._kept = starts, pieces, total, ranges
+
+    @property
+    def spans(self):
+        """The contiguous runs held, [start, length] (a view for reports and tests)."""
+        runs = []
+        for start, piece in zip(self.starts, self.pieces):
+            if runs and runs[-1][0] + runs[-1][1] == start:
+                runs[-1][1] += len(piece)
+            else:
+                runs.append([start, len(piece)])
+        return runs
+
+    @property
+    def segments(self):
+        return len(self.starts)
 
     def clear(self):
-        self.spans, self.bytes = [], 0
+        self.starts, self.pieces, self.bytes, self._kept = [], [], 0, None
 
 
 class CachedSession(object):
-    def __init__(self, session, request, media, size, validators, reacquire, memory_max=None, sleep=time.sleep, log=lambda t: None):
+    def __init__(self, session, request, media, size, validators, reacquire, memory_max=None, sleep=time.sleep, log=lambda t: None,
+                 clock=time.monotonic):
         """media: the executor's cinema.media-transfer/1 handle; reacquire(request) -> a fresh request for the same selection
         or None (the executor's bounded reacquisition; raises when the provider now offers another file)."""
         self.session, self.request, self.media, self.size = session, request, media, size
         self.validators = {k: v for k, v in (validators or {}).items() if v}
-        self.reacquire, self.sleep, self.log = reacquire, sleep, log
+        self.reacquire, self.sleep, self.log, self.clock = reacquire, sleep, log, clock
+        self.not_before = 0.0               # no origin request before this (monotonic): Retry-After and back-off
         self.memory_max = max(memory_max or MEMORY_MAX, 4 * MAX_CHUNK + REWIND + META_ALLOWANCE)
         self.forward = self.memory_max - REWIND - META_ALLOWANCE - MAX_CHUNK
         self.store = Store()
@@ -293,13 +335,25 @@ class CachedSession(object):
                 return
             failures += 1
             self.chunk = MIN_CHUNK
+            server_wait = isinstance(outcome, (int, float)) and not isinstance(outcome, bool)
             if failures > MAX_ATTEMPTS:
-                return self._fail('network')
-            wait = backoff if not isinstance(outcome, (int, float)) else outcome
+                return self._fail('rate_limited' if server_wait else 'network')
+            wait = outcome if server_wait else backoff
             backoff = min(BACKOFF_MAX, backoff * 2)
-            with self.cond:
-                self.stats['reconnects'] += 1
-                self.cond.wait(wait)
+            self._cool_down(wait)
+
+    def _cool_down(self, seconds):
+        """No range is asked of the origin before a MONOTONIC deadline: a reader's notification, a seek or a metadata read
+        wakes this wait but never shortens it (0.3.0 correction: a Retry-After was cut short by every read). Only release(),
+        stop or a failure end it at once."""
+        with self.cond:
+            self.stats['reconnects'] += 1
+            self.not_before = max(self.not_before, self.clock() + seconds)
+            while self.state == 'ready':
+                left = self.not_before - self.clock()
+                if left <= 0:
+                    return
+                self.cond.wait(min(left, 0.25))
 
     def _fetch(self, start, end, generation):
         """'done', 'superseded' (a seek made it obsolete), 'ended', 'failed', or seconds to wait (Retry-After)."""
