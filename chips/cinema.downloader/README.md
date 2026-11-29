@@ -126,7 +126,7 @@ The full acceptance suite is in Cinema's `tests/test_source_execution.py`. It co
 - [x] **The same file or nothing.** A refresh, a reacquisition or an attached save must name the selected path and size; otherwise the answer is `content_changed`.
 - [x] **No secrets kept.** Saves store no address, header value, cookie or credential.
 
-## 0.3.2 (2026-11-29; source; requires host 1.5.1)
+## 0.3.2 (2026-11-29; requires host 1.6.0)
 
 - **Adaptive parallel ranges, at most two fetches per stream,** through Cinema's existing range IO. It starts with one fetch.
 - **When a second fetch starts,** all of these must hold:
@@ -153,9 +153,17 @@ The full acceptance suite is in Cinema's `tests/test_source_execution.py`. It co
   - Further cases cover overlap, the budget, two sessions sharing the pool, busy, seek with late completions, tail metadata, concurrent expiry (and a changed validator), the shared barrier, and release while both fetches are blocked.
 - **Limits:** no native run; real origins differ from these controlled ones; no hedged duplicate requests.
 - **Lifecycle correction (P1 review):** a reacquisition that completes after release changes nothing and restarts nothing.
-- **Requires Cinema host 1.5.1** (`>=1.5.1 <2`). Host 1.5.1 ends a range read blocked in a response body within about 50 ms of its close, with one transport owner per fetch (Cinema `research/range-cancellation-2026-11-29/README.md`).
-  - Host 1.5.0 (alpha cz) lists 0.3.2 incompatible at discovery and keeps 0.3.1.
-  - On any host, a chunked or unknown-length body is still cancelled only at its 10 s read timeout.
+- **Requires Cinema host 1.6.0** (`>=1.6.0 <2`; 2026-11-29). Two things it relies on:
+  - **Host 1.5.1 and later:** a range read blocked in a response body ends within about 50 ms of its close, with one transport owner per fetch (Cinema `research/range-cancellation-2026-11-29/README.md`).
+  - **Host 1.6.0's engine** keeps the player waiting through a starved source: the clock pauses and resumes, and a seek during starvation (an index read included) waits and lands on its own target. A released source fails, and only the declared end is an end (Cinema `research/FAR-SEEK-CAUSE-2026-11-29.md`).
+  - **Older hosts:** 1.5.1 (alpha da) and 1.5.0 (alpha cz), whose engine cannot wait, list 0.3.2 incompatible at discovery and keep 0.3.1.
+  - **Evidence:** one native confirmation, on a 90 s fixture through this exact artifact's files (Chips `7ea88d0`).
+  - **Its limits:**
+    - an unindexed or damaged-index file seeks by reading forward, and on a slow source that waits as long as delivering everything in between;
+    - a packet over 2 MiB that starves mid-packet still waits inside its read;
+    - real 4K and live sources are unverified;
+    - on any host, a chunked or unknown-length body is still cancelled only at its 10 s read timeout.
+- **Also new since the source batch:** a focused test, in which an index read and then a target seek during a hold each preempt speculative work, within two fetches and the memory budget.
 
 ## 0.3.1 (2026-11-29; published serial 9)
 
