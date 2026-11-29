@@ -78,23 +78,35 @@ SAVE_KEEP = 16 << 20                  # 0.4.0: bytes kept (and fetched ahead, wi
 SAVE_YIELD = 16 << 20                 # 0.4.0: below this ready playback reserve, playback read-ahead outranks a save's hole
 BLOCK = 1 << 20                       # 0.5.0: the disk reserve's unit (one scratch write, one slot, one digest)
 DISK_QUEUE = 8                        # 0.5.0: blocks waiting for the writer (copies, inside the per-stream memory budget)
+DISK_GRANT = 64 << 20                 # 0.5.0: the write-ahead allowance asked of the executor's ledger at a time
 
 
 class DiskReserve(object):
     """0.5.0: one stream session's optional disk reserve in ONE core scratch file (opened at the first block written,
     deleted at close). Slots of BLOCK bytes; the file only grows by whole slots written in order (no holes), so it never
     holds more than `space`; a full reserve reuses the slot of a block outside the session's protected window (behind the
-    player first, then far ahead), which is a rewrite and counts against the write budget like any write. All policy is
-    here; core only stores bytes within the declared space and budget.
+    player first, then far ahead), which is a rewrite and is charged like any write. All policy is here; core only
+    stores bytes within the declared space and budget.
 
-    Lock order: the session's lock -> this lock (the session calls in; the writer never takes the session's lock)."""
+    Accounting (review S1/S2, 2026-11-29): a write is CHARGED in full before it is submitted (`charged`), whatever then
+    happens (confirmed, short, failed, or confirmed after the reserve began closing); `written` counts only bytes core
+    confirmed. Charges are paid from an ALLOWANCE that only grant(n) gives: the executor persists each grant in its day's
+    ledger BEFORE returning it (write-ahead), so no byte is ever submitted that the ledger does not already hold, and a
+    crash can only leave the ledger charged MORE than was written. grant() answering less than a block (the day's budget
+    spent, another day, or the ledger could not be saved) stops writing for good (fail closed; what is on disk stays
+    readable). Nothing is ever retried with new allowance after a failed write. At close the unused allowance is handed
+    back once: released(unused).
 
-    def __init__(self, media, space, writes, account=lambda n: None, log=lambda t: None, released=lambda budget, written: None):
-        self.media, self.account, self.log, self.released = media, account, log, released
-        self._ended = False                 # released() was called (exactly once, when the reserve can write no more)
+    Lock order: the session's lock -> this lock (the session calls in; the writer never takes the session's lock). grant()
+    and every scratch call run without this lock."""
+
+    def __init__(self, media, space, writes, grant=lambda n: 0, released=lambda unused: None, log=lambda t: None):
+        self.media, self.grant, self.released, self.log = media, grant, released, log
+        self._ended = False                 # released() was called (exactly once)
         self.slots = max(0, int(space) // BLOCK)
         self.space = self.slots * BLOCK
-        self.budget = max(0, int(writes))
+        self.budget = max(0, int(writes))   # core's hard cap for this file (the day's budget); the allowance is the control
+        self.allowance = 0                  # granted (persisted in the ledger) and not charged yet
         self.lock = threading.Condition()
         self.token, self.state, self.code = None, 'idle', None     # idle -> open -> closed | off | full_budget
         self.blocks = {}                    # block -> (slot, sha256)
@@ -107,8 +119,8 @@ class DiskReserve(object):
         self.cursor = 0
         self.closing = False
         self.thread = None
-        self.stats = dict(written=0, writes=0, rewrites=0, hits=0, read_bytes=0, mismatches=0, stale=0, dropped_queue=0,
-                          dropped_full=0, dropped_budget=0, errors=0, opened=0)
+        self.stats = dict(charged=0, written=0, granted=0, writes=0, rewrites=0, hits=0, queue_hits=0, read_bytes=0, mismatches=0,
+                          stale=0, dropped_queue=0, dropped_full=0, dropped_budget=0, errors=0, opened=0)
 
     # ---- the session's side (called under the session's lock: never blocks on IO) ----------------------------------
     def has(self, block):
@@ -124,7 +136,7 @@ class DiskReserve(object):
     def room(self):
         """Blocks the writer can take now (0 when it cannot write: closed, failed, budget spent or queue full)."""
         with self.lock:
-            if self.state not in ('idle', 'open') or self.closing or self.stats['written'] + BLOCK > self.budget:
+            if self.state not in ('idle', 'open') or self.closing:
                 return 0
             return max(0, DISK_QUEUE - len(self.queue))
 
@@ -150,9 +162,8 @@ class DiskReserve(object):
             if block in self.blocks or block in self.queued:
                 return True
             if self.state not in ('idle', 'open') or self.closing:
-                return False
-            if self.stats['written'] + BLOCK > self.budget:
-                self.stats['dropped_budget'] += 1
+                if self.state == 'full_budget':
+                    self.stats['dropped_budget'] += 1
                 return False
             if len(self.queue) >= DISK_QUEUE:
                 self.stats['dropped_queue'] += 1
@@ -172,7 +183,7 @@ class DiskReserve(object):
             if block in self.queued:              # not written yet: its copy waiting for the writer is the same bytes
                 data = next((d for b, d in self.queue if b == block), None)
                 if data is not None:
-                    self.stats['queue_hits'] = self.stats.get('queue_hits', 0) + 1
+                    self.stats['queue_hits'] += 1
                     return data
             entry = self.blocks.get(block)
             token = self.token
@@ -219,15 +230,16 @@ class DiskReserve(object):
             if self._ended:
                 return
             self._ended = True
-            written = self.stats['written']
+            unused, self.allowance = self.allowance, 0
         try:
-            self.released(self.budget, written)
+            self.released(unused)              # the executor refunds it to the SAME day's ledger only
         except Exception:
             pass
 
     def status(self):
         with self.lock:
-            return dict(state=self.state, code=self.code, blocks=len(self.blocks), space=self.space, budget=self.budget, **self.stats)
+            return dict(state=self.state, code=self.code, blocks=len(self.blocks), space=self.space, budget=self.budget,
+                        allowance=self.allowance, **self.stats)
 
     # ---- the writer -----------------------------------------------------------------------------------------------
     def _off(self, code):
@@ -239,6 +251,15 @@ class DiskReserve(object):
         self.blocks.clear()
         self.queue.clear()
         self.queued.clear()
+
+    def _spent(self, code):
+        """Called with the lock held: no more writes for good (budget spent, another day, ledger not saved); what is on
+        disk stays readable until close."""
+        if self.state in ('idle', 'open'):
+            self.state, self.code = 'full_budget', code
+            self.stats['dropped_budget'] += len(self.queue)
+            self.queue.clear()
+            self.queued.clear()
 
     def _victim(self):
         """A slot to reuse: a dropped block's first, then the block farthest behind the protected window, then the one
@@ -255,6 +276,25 @@ class DiskReserve(object):
         self.owner.pop(slot, None)
         self.stats['rewrites'] += 1
         return slot
+
+    def _pay(self, need):
+        """Makes the allowance cover `need` bytes, asking grant() (persisted by the executor before it answers) outside
+        the lock. False: the day's budget is spent, it is another day, or the ledger could not be saved: fail closed."""
+        with self.lock:
+            if self.allowance >= need:
+                return True
+        try:
+            got = int(self.grant(max(need, DISK_GRANT)) or 0)
+        except Exception:
+            got = 0
+        with self.lock:
+            if got > 0:
+                self.allowance += got
+                self.stats['granted'] += got
+            if self.allowance >= need:
+                return True
+            self._spent('budget')
+            return False
 
     def _writer(self):
         try:
@@ -275,6 +315,14 @@ class DiskReserve(object):
                         self.queue.popleft()
                         self.queued.discard(block)
                         continue                   # no longer wanted (a seek, or already there)
+                    need_open = self.token is None
+                if not self._pay(len(data)):       # write-ahead: the ledger holds it before any byte is submitted
+                    continue
+                if need_open and not self._open():
+                    return
+                with self.lock:
+                    if self.closing or self.state not in ('idle', 'open') or not self.queue or self.queue[0][0] != block:
+                        continue
                     if self.grown < self.slots:
                         slot, new = self.grown, True
                     else:
@@ -285,34 +333,30 @@ class DiskReserve(object):
                             self.stats['dropped_full'] += 1
                             continue
                     self.owner[slot] = None        # being written: never read
-                    need_open = self.token is None
-                if need_open and not self._open():
-                    return
+                    self.allowance -= len(data)    # CHARGED now, before the IO, whatever the IO then does
+                    self.stats['charged'] += len(data)
                 ok, code = self._write(slot, data)
                 with self.lock:
                     if self.queue and self.queue[0][0] == block:
                         self.queue.popleft()       # written or not: it leaves the queue now
                     self.queued.discard(block)
                     if ok:
+                        self.stats['written'] += len(data)
                         if new:
                             self.grown += 1
                         if self.closing:
-                            continue
+                            continue               # confirmed after close began: charged and written, never mapped
                         self.blocks[block] = (slot, hashlib.sha256(data).digest())
                         self.owner[slot] = block
-                        self.stats['written'] += len(data)
                         self.stats['writes'] += 1
                     elif code == 'scratch_writes':
                         self.owner.pop(slot, None)
                         if not new:
                             self.free.append(slot)
-                        self.state, self.code = 'full_budget', code   # no more writes; what is on disk stays readable
-                        self.stats['dropped_budget'] += 1
+                        self._spent(code)          # core's cap: no more writes (charged all the same; never retried)
                     else:
-                        self._off(code or 'write_failed')
+                        self._off(code or 'write_failed')   # short or failed: possibly partly on the file; never retried
                         return
-                if ok:
-                    self.account(len(data))
         finally:
             self._close_scratch()
 
@@ -1313,5 +1357,5 @@ class CachedSession(object):
                           saves=len(self.saves), playback=self.playback)
             if self.disk is not None:
                 disk = self.disk.status()
-                answer['disk'] = dict(state=disk['state'], blocks=disk['blocks'], written=disk['written'], budget=disk['budget'])
+                answer['disk'] = dict(state=disk['state'], blocks=disk['blocks'], charged=disk['charged'], written=disk['written'])
             return answer

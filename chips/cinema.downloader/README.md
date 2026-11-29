@@ -144,8 +144,13 @@ The full acceptance suite is in Cinema's `tests/test_source_execution.py`. It co
   - disk bytes are used only by the session that validated them (its exact representation and lineage; nothing crosses sessions).
 - **Lifetimes:** the scratch file is deleted when the stream ends (core also deletes it on the module's end and at the next start after a crash). It is never a save and never a visible file. A stream whose player stopped while a save goes on drops its reserve (the reserve serves the player only).
 - **Playback priority:** a full writer queue drops a block (counted) instead of making anything wait; disk ranges run after playback's and a save's demand, one at a time.
-- **The daily ledger:** today's logical writes in its own storage (`disk_writes`: day and bytes, local date), persisted every 64 MiB and at each stream's end. A budget held by one open stream is not given to another, so all streams together never pass the day's budget. A crash can lose at most 64 MiB of accounting per stream.
-- **Not claimed:** these are LOGICAL writes (what the Downloader asked core to write). The drive's own writes (filesystem metadata, the controller's write amplification, paging) are not measured, and no drive-wear figure is promised.
+- **Charging (review S1):** every write is CHARGED in full before it is submitted, whatever then happens: confirmed, short, failed part way, or confirmed after the stream began closing. `written` counts only bytes core confirmed. A failed write turns the reserve off and is never retried.
+- **The daily ledger (review S2):** `disk_writes` (`day`, `charged`) in its own storage. The day is the UTC calendar day and never goes backwards (a clock set back keeps the later day).
+  - **Write-ahead:** a reserve writes only from allowance granted in 64 MiB steps, each saved in the ledger BEFORE it is given. The ledger therefore never holds less than was written.
+  - **Unused allowance:** at a normal close the unused part goes back to the reserve's own day only. A crash keeps it charged (over-, never under-counted), so no number of crashes or concurrent streams passes the day's budget.
+  - **Failing closed:** a ledger that cannot be read or saved means no disk writes (playback goes on from memory).
+  - **Midnight:** a reserve opened before midnight (UTC) gets nothing from the new day.
+- **Not claimed:** these are LOGICAL writes (what the Downloader asked core to write). The drive's own writes (filesystem metadata, the controller's write amplification, paging) are not measured, and no drive-wear figure is promised. After crashes, the ledger's charge can be well above what was written: for example 256 MiB charged for 24 MiB written in a test of 4 crashed streams.
 - **Evidence:** Cinema `tests/test_disk_reserve.py` (actual disposable IO through core's real scratch files) and `tests/test_media_scratch.py`; see Cinema research/SSD-RESERVE-2026-11-29.md.
 
 ## 0.4.0 (2026-11-29; published serial 11, active under alpha dc; requires host 1.7.0)

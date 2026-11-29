@@ -44,13 +44,20 @@ RANGE_FETCHES_PER_MODULE = 3          # Cinema's stream pool (cinema.media-trans
 # this module's own storage), read when a NEW cached session opens; a session keeps the budget it opened with.
 MEMORY_PREFERENCE, MEMORY_CHOICES_MIB, MEMORY_DEFAULT_MIB = 'stream_memory_mb', (128, 256, 512), 256
 # 0.5.0 (Step 3): the OPTIONAL disk reserve, OFF by default: its space per stream and a separate write budget PER DAY (every
-# byte written counts, rewrites too), both the user's choice in Settings, read when a NEW cached session opens. The day's
-# logical writes are kept in this module's own storage (DISK_LEDGER: {day, bytes}; local date), persisted every DISK_FLUSH
-# and when a session ends, so a crash loses at most DISK_FLUSH of accounting per session.
+# byte charged counts, rewrites and failed writes too), both the user's choice in Settings, read when a NEW cached session
+# opens (the budget again at every grant). The ledger (review S2): DISK_LEDGER {day, charged} in this module's own storage.
+# - The day is the UTC calendar day, never going backwards: max(today in UTC, the ledger's day), so a clock set back never
+#   gives a day's budget again (a clock set forward and back keeps the later day until it is reached).
+# - WRITE-AHEAD: a reserve writes only from allowance granted in blocks of DISK_GRANT, each grant persisted in the ledger
+#   BEFORE it is given; a grant the ledger cannot save is refused (that reserve stops writing; playback goes on from memory).
+#   The ledger therefore never holds less than was written; a crash leaves it charged with at most the unused part of one
+#   grant per stream (over-, never under-counted), and no number of crashes or streams passes the day's budget.
+# - A reserve is bound to the day it opened: after midnight (UTC) it gets no grant from the new day (it stops writing), and
+#   what it hands back at close is refunded to ITS day only, never to another.
 DISK_PREFERENCE, DISK_CHOICES_MIB, DISK_DEFAULT_MIB = 'stream_disk_mb', (0, 1024, 2048, 4096), 0
 DISK_WRITES_PREFERENCE, DISK_WRITES_CHOICES_MIB, DISK_WRITES_DEFAULT_MIB = 'stream_disk_writes_mb', (2048, 8192, 32768), 8192
-DISK_LEDGER, DISK_FLUSH = 'disk_writes', 64 << 20
-_today = lambda: time.strftime('%Y-%m-%d')   # tests substitute the day
+DISK_LEDGER = 'disk_writes'
+_today = lambda: time.strftime('%Y-%m-%d', time.gmtime())   # the UTC day; tests substitute it
 MAX_SESSIONS, MAX_JOBS, MAX_QUEUED, MAX_SAVING = 4, 32, 16, 1
 RETRY_BASE, RETRY_MAX, RETRY_LIMIT = 30, 900, 6
 PROVIDER_DEADLINE = 30.0
@@ -214,9 +221,7 @@ class Executor(object):
         self.job_lineage = {}           # 0.4.0 (R1): job -> the lineage its durable bytes were VALIDATED under, this instance
         self.opening = set()            # 0.4.0: keys of cached sessions being opened right now
         self.detached = []              # 0.4.0: sessions whose playback ended while a save still uses them
-        self.disk_lock = threading.Lock()
-        self.disk_pending = 0           # 0.5.0: logical disk writes not yet added to the day's ledger
-        self.disk_reserved = 0          # 0.5.0: write budget held by open disk reserves, not yet written
+        self.disk_lock = threading.Lock()   # 0.5.0: every read-modify-write of the disk ledger
         self._load()
 
     # ---- storage (no address, header value or secret is ever kept) ---------------------------------------------------
@@ -401,64 +406,71 @@ class Executor(object):
         return value if type(value) is int and value in choices else default
 
     def disk_plan(self):
-        """(space, writes) in bytes for a NEW cached session's disk reserve, or None: off (the default), an unreadable or
-        invalid choice (off), or today's write budget spent (less than one block left)."""
+        """(space, day) for a NEW cached session's disk reserve, or None: off (the default), an invalid choice (off), or
+        less than one block of today's budget left. Nothing is charged here: a reserve pays as it writes (disk_grant)."""
         space = self._choice(DISK_PREFERENCE, DISK_CHOICES_MIB, DISK_DEFAULT_MIB) << 20
         if not space:
             return None
-        daily = self._choice(DISK_WRITES_PREFERENCE, DISK_WRITES_CHOICES_MIB, DISK_WRITES_DEFAULT_MIB) << 20
         with self.disk_lock:
-            # what the day's ledger, the writes not yet recorded and the open reserves' budgets leave: a second stream
-            # opened meanwhile gets only that, so all reserves together never pass the day's budget
-            left = daily - self._ledger_today() - self.disk_pending - self.disk_reserved
-            if left < (1 << 20):
-                return None
-            self.disk_reserved += left
-        return (space, left)
+            day, charged = self._ledger()
+        if day is None:
+            return None                                  # the ledger cannot be read: no disk reserve (fail closed)
+        return (space, day) if self._daily() - charged >= (1 << 20) else None
 
-    def disk_release(self, budget, written):
-        """A disk reserve closed: its budget is no longer held (its writes were counted through disk_account)."""
-        with self.disk_lock:
-            self.disk_reserved = max(0, self.disk_reserved - budget + written)
-            self._ledger_flush()
+    def _daily(self):
+        return self._choice(DISK_WRITES_PREFERENCE, DISK_WRITES_CHOICES_MIB, DISK_WRITES_DEFAULT_MIB) << 20
 
-    def _ledger_today(self):
+    def _ledger(self):
+        """(the ledger's day, bytes charged on it) with disk_lock held. The day never goes backwards (see DISK_LEDGER)."""
         try:
             entry = (self.ctx.storage.get() or {}).get(DISK_LEDGER) or {}
         except Exception:
-            entry = {}
-        return int(entry.get('bytes') or 0) if isinstance(entry, dict) and entry.get('day') == _today() else 0
+            entry = None                                 # unreadable: refuse (see disk_grant), never assume zero
+        if entry is None:
+            return None, None
+        stored = entry.get('day') if isinstance(entry, dict) and isinstance(entry.get('day'), str) else ''
+        day = max(_today(), stored)
+        charged = entry.get('charged') if isinstance(entry, dict) and day == stored else 0
+        return day, (charged if type(charged) is int and charged >= 0 else 0)
 
-    def disk_account(self, written):
-        """A disk reserve wrote `written` bytes (the writer's thread): counted now (moved from its held budget to the
-        pending writes), persisted every DISK_FLUSH."""
+    def disk_grant(self, day, want):
+        """Write-ahead allowance for a reserve opened on `day`: at most `want` and what the day's budget has left, at least
+        one block, persisted in the ledger BEFORE it is answered. 0 when it is another day, the budget is spent, or the
+        ledger cannot be read or saved (that reserve then stops writing)."""
         with self.disk_lock:
-            self.disk_pending += written
-            self.disk_reserved = max(0, self.disk_reserved - written)
-            if self.disk_pending >= DISK_FLUSH:
-                self._ledger_flush()
+            today, charged = self._ledger()
+            if today is None or today != day:
+                return 0
+            grant = min(int(want), self._daily() - charged)
+            if grant < (1 << 20):
+                return 0
+            try:
+                self.ctx.storage.set(DISK_LEDGER, {'day': today, 'charged': charged + grant})
+            except Exception:
+                return 0
+            return grant
 
-    def _ledger_flush(self):
-        """Adds what is pending to today's ledger (with disk_lock held). A store that cannot be written keeps it pending."""
-        if not self.disk_pending:
+    def disk_refund(self, day, unused):
+        """A reserve closed normally: its granted, never charged allowance goes back to ITS day only (a later day keeps its
+        own budget whole). A ledger that cannot be saved keeps the charge (conservative)."""
+        if unused <= 0:
             return
-        try:
-            total = self._ledger_today() + self.disk_pending
-            self.ctx.storage.set(DISK_LEDGER, {'day': _today(), 'bytes': total})
-            self.disk_pending = 0
-        except Exception:
-            pass
-
-    def disk_flush(self):
         with self.disk_lock:
-            self._ledger_flush()
+            today, charged = self._ledger()
+            if today is None or today != day:
+                return
+            try:
+                self.ctx.storage.set(DISK_LEDGER, {'day': today, 'charged': max(0, charged - int(unused))})
+            except Exception:
+                pass
 
     def _disk_reserve(self, streaming):
         plan = self.disk_plan()
         if plan is None:
             return None
-        return streaming.DiskReserve(self.media, plan[0], plan[1], account=self.disk_account, log=self.ctx.log,
-                                     released=self.disk_release)
+        space, day = plan
+        return streaming.DiskReserve(self.media, space, min(self._daily(), 1 << 40), log=self.ctx.log,
+                                     grant=lambda want: self.disk_grant(day, want), released=lambda unused: self.disk_refund(day, unused))
 
     def _open_cached(self, session, request, facts):
         """A cached session's answer, or None to delegate as before (no session capture, no ranges, no known size, a
@@ -551,9 +563,7 @@ class Executor(object):
 
     def _end_cached(self, live, resource):
         """The player's session ended: ONLY its reader goes. A save attached to it keeps the session for itself (detached)."""
-        alive = live.release_playback()
-        self.disk_flush()                                 # 0.5.0: the day's disk writes are recorded at each session's end
-        if alive:
+        if live.release_playback():
             with self.lock:
                 self.detached = [d for d in self.detached if d.state == 'ready'] + [live]
         player = self._player()
