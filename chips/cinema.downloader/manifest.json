@@ -68,7 +68,7 @@
     "publisher": "rocketburger",
     "category": "network",
     "requires": {
-      "host": ">=1.5.0 <2",
+      "host": ">=1.5.1 <2",
       "apis": {
         "extension": [
           2

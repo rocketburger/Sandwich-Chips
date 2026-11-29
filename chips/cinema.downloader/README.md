@@ -126,7 +126,7 @@ The full acceptance suite is in Cinema's `tests/test_source_execution.py`. It co
 - [x] **The same file or nothing.** A refresh, a reacquisition or an attached save must name the selected path and size; otherwise the answer is `content_changed`.
 - [x] **No secrets kept.** Saves store no address, header value, cookie or credential.
 
-## 0.3.2 (2026-11-29; source, unpublished)
+## 0.3.2 (2026-11-29; source; requires host 1.5.1)
 
 - **Adaptive parallel ranges, at most two fetches per stream,** through Cinema's existing range IO. It starts with one fetch.
 - **When a second fetch starts,** all of these must hold:
@@ -153,7 +153,9 @@ The full acceptance suite is in Cinema's `tests/test_source_execution.py`. It co
   - Further cases cover overlap, the budget, two sessions sharing the pool, busy, seek with late completions, tail metadata, concurrent expiry (and a changed validator), the shared barrier, and release while both fetches are blocked.
 - **Limits:** no native run; real origins differ from these controlled ones; no hedged duplicate requests.
 - **Lifecycle correction (P1 review):** a reacquisition that completes after release changes nothing and restarts nothing.
-- **Promptness depends on the host.** Prompt cancellation of a read blocked in a response body needs Cinema core's media-IO interrupt (core, 2026-11-29). On a host without it, cancellation waits up to its 10 s read timeout. The required host version is a release decision (see Cinema `research/range-cancellation-2026-11-29/README.md`).
+- **Requires Cinema host 1.5.1** (`>=1.5.1 <2`). Host 1.5.1 ends a range read blocked in a response body within about 50 ms of its close, with one transport owner per fetch (Cinema `research/range-cancellation-2026-11-29/README.md`).
+  - Host 1.5.0 (alpha cz) lists 0.3.2 incompatible at discovery and keeps 0.3.1.
+  - On any host, a chunked or unknown-length body is still cancelled only at its 10 s read timeout.
 
 ## 0.3.1 (2026-11-29; published serial 9)
 
