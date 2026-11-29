@@ -93,6 +93,8 @@ def check(ident, core=None):
             problems.append('core refuses it: %s' % exc)
         if 'chip' in manifest and cinema_chips.manifest_access(manifest) != build_catalogue.access(manifest):
             problems.append('core derives other access than the catalogue builder states')
+        for problem in getattr(cinema_chips, 'host_floor', lambda m: [])(manifest):   # host 1.4.0+ core
+            problems.append('host requirement too low: %s' % problem)
     return problems
 
 

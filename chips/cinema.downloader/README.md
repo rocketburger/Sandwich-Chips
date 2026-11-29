@@ -132,6 +132,7 @@ The full acceptance suite is in Cinema's `tests/test_source_execution.py`. It co
 - **The save folder** stays Cinema's own confirmation (`cinema.sources.destination`): the Downloader asks, it never grants or sees a folder.
 - **Support is decided here, by its handlers** (Cinema no longer vetoes a well-formed request before asking). The built-in https handler never takes a stream whose source states headers (the player gets a bare address and could not send them); a save sends them through Cinema's IO. An unsupported request is answered with what no handler met: transport, context or headers.
 - Reads `state`, `jobs`, `job` for its page part (fixtures/reads.json).
+- **Requires Cinema host 1.4.0** (`>=1.4.0 <2`; the capability `sources.actions` is new in host 1.4.0). A host 1.3.0 (alpha cx) lists it incompatible at discovery and never plans it; 0.2.0 stays the version for host 1.3.0.
 
 ## 0.2.1 (2026-11-27)
 
