@@ -46,9 +46,23 @@ What it owns (all policy, none of it in Cinema):
     partial read; the player is served those from the file instead of fetching them again, and the fetcher treats them as held.
   - stop of playback (release_playback) ends ONLY the playback reader: a deliberate save attached keeps the session for
     itself (without a playback window); release() still ends everything (the executor's stop, owner gone).
+- 0.5.0 (2026-11-29, Step 3; Cinema research/SSD-RESERVE-2026-11-29.md): an OPTIONAL disk reserve (DiskReserve), OFF by
+  default (no DiskReserve: not one byte is written, no scratch file is opened). When the user turns it on, memory still
+  comes first: bytes are fetched into the RAM store as before; only WHOLE 1 MiB blocks AHEAD of the RAM window (within the
+  disk space beyond it) are written, when the RAM window is full and the writer has room, into ONE core scratch file
+  (cinema.media-transfer/1 minor 3) with the user's space cap and the remaining daily write budget (every write counts,
+  a rewrite too; core refuses past it). Played bytes are never written for history: blocks already on disk stay there
+  as rewind until their slot is needed. Each block's sha256 is kept in memory and checked on every read back; a mismatch
+  or any disk failure drops it (or the whole reserve) and the session goes on from memory and the network. Disk bytes
+  are used only by the session that validated them (its representation, validators and lineage; nothing crosses
+  sessions), and the scratch file is deleted when the session ends (core also deletes it on the module's end and at
+  start). Playback priority: the reserve never makes the player wait (a full queue drops a block, counted) and its fetches
+  run only after playback's and a save's demand.
 
 Python 3.8 (Kodi's): standard library only."""
 import bisect
+import collections
+import hashlib
 import threading
 import time
 
@@ -62,6 +76,282 @@ BACKOFF_FIRST, BACKOFF_MAX = 0.25, 4.0
 MAX_ATTEMPTS = 12                     # consecutive failed ranges before the session fails
 SAVE_KEEP = 16 << 20                  # 0.4.0: bytes kept (and fetched ahead, without playback) from a save consumer's position
 SAVE_YIELD = 16 << 20                 # 0.4.0: below this ready playback reserve, playback read-ahead outranks a save's hole
+BLOCK = 1 << 20                       # 0.5.0: the disk reserve's unit (one scratch write, one slot, one digest)
+DISK_QUEUE = 8                        # 0.5.0: blocks waiting for the writer (copies, inside the per-stream memory budget)
+
+
+class DiskReserve(object):
+    """0.5.0: one stream session's optional disk reserve in ONE core scratch file (opened at the first block written,
+    deleted at close). Slots of BLOCK bytes; the file only grows by whole slots written in order (no holes), so it never
+    holds more than `space`; a full reserve reuses the slot of a block outside the session's protected window (behind the
+    player first, then far ahead), which is a rewrite and counts against the write budget like any write. All policy is
+    here; core only stores bytes within the declared space and budget.
+
+    Lock order: the session's lock -> this lock (the session calls in; the writer never takes the session's lock)."""
+
+    def __init__(self, media, space, writes, account=lambda n: None, log=lambda t: None, released=lambda budget, written: None):
+        self.media, self.account, self.log, self.released = media, account, log, released
+        self._ended = False                 # released() was called (exactly once, when the reserve can write no more)
+        self.slots = max(0, int(space) // BLOCK)
+        self.space = self.slots * BLOCK
+        self.budget = max(0, int(writes))
+        self.lock = threading.Condition()
+        self.token, self.state, self.code = None, 'idle', None     # idle -> open -> closed | off | full_budget
+        self.blocks = {}                    # block -> (slot, sha256)
+        self.owner = {}                     # slot -> block (or None while being written)
+        self.free = []                      # slots whose block was dropped (reused before a victim is taken)
+        self.grown = 0                      # slots in the file so far (the file's length / BLOCK)
+        self.queue = collections.deque()
+        self.queued = set()
+        self.protected = (0, 0)             # [lo, hi) bytes the session needs now: never a victim
+        self.cursor = 0
+        self.closing = False
+        self.thread = None
+        self.stats = dict(written=0, writes=0, rewrites=0, hits=0, read_bytes=0, mismatches=0, stale=0, dropped_queue=0,
+                          dropped_full=0, dropped_budget=0, errors=0, opened=0)
+
+    # ---- the session's side (called under the session's lock: never blocks on IO) ----------------------------------
+    def has(self, block):
+        """On disk, or queued for it (a queued block's copy is in memory: read() answers it): held, never fetched again."""
+        with self.lock:
+            return block in self.blocks or block in self.queued
+
+    def usable(self):
+        """Still worth keeping: it can write, or (its budget spent) what it holds is still readable."""
+        with self.lock:
+            return self.state in ('idle', 'open', 'full_budget') and not self.closing and self.slots > 0
+
+    def room(self):
+        """Blocks the writer can take now (0 when it cannot write: closed, failed, budget spent or queue full)."""
+        with self.lock:
+            if self.state not in ('idle', 'open') or self.closing or self.stats['written'] + BLOCK > self.budget:
+                return 0
+            return max(0, DISK_QUEUE - len(self.queue))
+
+    def capacity(self, lo, hi):
+        """Blocks it can still take without dropping one inside [lo, hi): unused slots, freed slots and blocks outside."""
+        with self.lock:
+            outside = sum(1 for b in self.blocks if not (lo <= b * BLOCK < hi))
+            return (self.slots - self.grown) + len(self.free) + outside - len(self.queue)
+
+    def next_held(self, offset):
+        """The start of the first block on disk that begins after offset, or None."""
+        with self.lock:
+            after = [b for b in self.blocks if b * BLOCK > offset]
+        return min(after) * BLOCK if after else None
+
+    def protect(self, cursor, lo, hi):
+        with self.lock:
+            self.cursor, self.protected = cursor, (lo, hi)
+
+    def offer(self, block, data):
+        """A whole block the session holds and is about to drop from memory: queued for writing, or refused (counted)."""
+        with self.lock:
+            if block in self.blocks or block in self.queued:
+                return True
+            if self.state not in ('idle', 'open') or self.closing:
+                return False
+            if self.stats['written'] + BLOCK > self.budget:
+                self.stats['dropped_budget'] += 1
+                return False
+            if len(self.queue) >= DISK_QUEUE:
+                self.stats['dropped_queue'] += 1
+                return False
+            self.queue.append((block, bytes(data)))
+            self.queued.add(block)
+            if self.thread is None:
+                self.thread = threading.Thread(target=self._writer, name='downloader-disk', daemon=True)
+                self.thread.start()
+            self.lock.notify_all()
+            return True
+
+    def read(self, block):
+        """The block's bytes from disk, verified against the digest kept when it was written, or None (not there, stale,
+        damaged or the reserve failed). Called WITHOUT the session's lock (it does IO)."""
+        with self.lock:
+            if block in self.queued:              # not written yet: its copy waiting for the writer is the same bytes
+                data = next((d for b, d in self.queue if b == block), None)
+                if data is not None:
+                    self.stats['queue_hits'] = self.stats.get('queue_hits', 0) + 1
+                    return data
+            entry = self.blocks.get(block)
+            token = self.token
+            if entry is None or token is None or self.state not in ('open', 'full_budget'):
+                return None
+        slot, digest = entry
+        try:
+            answer = self.media.scratch_read({'scratch': token, 'offset': slot * BLOCK, 'max': BLOCK})
+            value = answer.get('value') if isinstance(answer, dict) and answer.get('state') == 'ok' else None
+            data = value.get('data') if value else None
+        except Exception:
+            data = None
+        with self.lock:
+            if self.blocks.get(block) != entry or self.owner.get(slot) != block:
+                self.stats['stale'] += 1           # its slot was reused meanwhile: never answered
+                return None
+            if data is None:
+                self._off('read_failed')
+                return None
+            if hashlib.sha256(data).digest() != digest:
+                self.stats['mismatches'] += 1      # damaged on the disk (or not what was written): dropped, refetched
+                del self.blocks[block]
+                self.owner.pop(slot, None)
+                self.free.append(slot)
+                return None
+            self.stats['hits'] += 1
+            self.stats['read_bytes'] += len(data)
+            return data
+
+    def close(self):
+        """Never blocks: the writer (if one ever started) closes the scratch file, which core deletes."""
+        with self.lock:
+            self.closing = True
+            self.queue.clear()
+            self.queued.clear()
+            self.blocks.clear()
+            self.lock.notify_all()
+            never_started = self.thread is None
+        if never_started:
+            self._release_once()
+
+    def _release_once(self):
+        with self.lock:
+            if self._ended:
+                return
+            self._ended = True
+            written = self.stats['written']
+        try:
+            self.released(self.budget, written)
+        except Exception:
+            pass
+
+    def status(self):
+        with self.lock:
+            return dict(state=self.state, code=self.code, blocks=len(self.blocks), space=self.space, budget=self.budget, **self.stats)
+
+    # ---- the writer -----------------------------------------------------------------------------------------------
+    def _off(self, code):
+        """Called with the lock held: the reserve ends (nothing on disk is used again); the session goes on without it."""
+        if self.state in ('idle', 'open', 'full_budget'):
+            self.state, self.code = 'off', code
+            self.stats['errors'] += 1
+            self.log('stream disk reserve off: %s' % code)
+        self.blocks.clear()
+        self.queue.clear()
+        self.queued.clear()
+
+    def _victim(self):
+        """A slot to reuse: a dropped block's first, then the block farthest behind the protected window, then the one
+        farthest beyond it. None when every block on disk is still needed (the new block is then dropped)."""
+        if self.free:
+            return self.free.pop()
+        lo, hi = self.protected
+        outside = [b for b in self.blocks if not (lo <= b * BLOCK < hi)]
+        if not outside:
+            return None
+        behind = [b for b in outside if b * BLOCK < lo]
+        block = min(behind) if behind else max(outside)
+        slot = self.blocks.pop(block)[0]
+        self.owner.pop(slot, None)
+        self.stats['rewrites'] += 1
+        return slot
+
+    def _writer(self):
+        try:
+            while True:
+                with self.lock:
+                    # a spent budget writes nothing more, but keeps the file (its blocks stay readable) until close
+                    while (not self.queue or self.state == 'full_budget') and not self.closing \
+                            and self.state in ('idle', 'open', 'full_budget'):
+                        if self.state == 'full_budget':
+                            self.queue.clear()
+                            self.queued.clear()
+                        self.lock.wait(0.5)
+                    if self.closing or self.state not in ('idle', 'open'):
+                        return
+                    block, data = self.queue[0]    # stays queued (held, readable) until it is on disk or dropped
+                    lo, hi = self.protected
+                    if not lo <= block * BLOCK < hi or block in self.blocks:
+                        self.queue.popleft()
+                        self.queued.discard(block)
+                        continue                   # no longer wanted (a seek, or already there)
+                    if self.grown < self.slots:
+                        slot, new = self.grown, True
+                    else:
+                        slot, new = self._victim(), False
+                        if slot is None:
+                            self.queue.popleft()
+                            self.queued.discard(block)
+                            self.stats['dropped_full'] += 1
+                            continue
+                    self.owner[slot] = None        # being written: never read
+                    need_open = self.token is None
+                if need_open and not self._open():
+                    return
+                ok, code = self._write(slot, data)
+                with self.lock:
+                    if self.queue and self.queue[0][0] == block:
+                        self.queue.popleft()       # written or not: it leaves the queue now
+                    self.queued.discard(block)
+                    if ok:
+                        if new:
+                            self.grown += 1
+                        if self.closing:
+                            continue
+                        self.blocks[block] = (slot, hashlib.sha256(data).digest())
+                        self.owner[slot] = block
+                        self.stats['written'] += len(data)
+                        self.stats['writes'] += 1
+                    elif code == 'scratch_writes':
+                        self.owner.pop(slot, None)
+                        if not new:
+                            self.free.append(slot)
+                        self.state, self.code = 'full_budget', code   # no more writes; what is on disk stays readable
+                        self.stats['dropped_budget'] += 1
+                    else:
+                        self._off(code or 'write_failed')
+                        return
+                if ok:
+                    self.account(len(data))
+        finally:
+            self._close_scratch()
+
+    def _open(self):
+        try:
+            answer = self.media.scratch_open({'space': self.space, 'writes': self.budget})
+            value = answer.get('value') if isinstance(answer, dict) and answer.get('state') == 'ok' else None
+        except Exception:
+            value, answer = None, None
+        with self.lock:
+            if value is None:
+                self._off((answer or {}).get('code') or 'open_failed')
+                return False
+            self.token, self.stats['opened'] = value['scratch'], self.stats['opened'] + 1
+            if self.state == 'idle':
+                self.state = 'open'
+            return True
+
+    def _write(self, slot, data):
+        try:
+            answer = self.media.scratch_write({'scratch': self.token, 'offset': slot * BLOCK, 'data': data})
+        except Exception:
+            return False, 'write_failed'
+        if isinstance(answer, dict) and answer.get('state') == 'ok':
+            return True, None
+        return False, (answer or {}).get('code')
+
+    def _close_scratch(self):
+        with self.lock:
+            token, self.token = self.token, None
+            if self.state in ('idle', 'open', 'full_budget'):
+                self.state = 'closed'
+            self.blocks.clear()
+        if token is not None:
+            try:
+                self.media.scratch_close({'scratch': token})
+            except Exception:
+                pass
+        self._release_once()
 
 
 class Unavailable(Exception):
@@ -232,17 +522,23 @@ class StreamSlots(object):
 
 class CachedSession(object):
     def __init__(self, session, request, media, size, validators, reacquire, memory_max=None, sleep=time.sleep, log=lambda t: None,
-                 clock=time.monotonic, slots=None, backing=None, lineage=None):
+                 clock=time.monotonic, slots=None, backing=None, lineage=None, disk=None):
         """media: the executor's cinema.media-transfer/1 handle; reacquire(request) -> a fresh request for the same selection
         or None (the executor's bounded reacquisition; raises when the provider now offers another file). slots: the
-        executor's StreamSlots (a private one when absent)."""
+        executor's StreamSlots (a private one when absent). disk: 0.5.0, this session's DiskReserve, or None (OFF: the
+        default; then nothing is ever written)."""
         self.session, self.request, self.media, self.size = session, request, media, size
         self.validators = {k: v for k, v in (validators or {}).items() if v}
         self.reacquire, self.sleep, self.log, self.clock = reacquire, sleep, log, clock
         self.slots = slots or StreamSlots(1)
         self.not_before = 0.0               # no origin request before this (monotonic): Retry-After and back-off, all workers
-        self.memory_max = max(memory_max or MEMORY_MAX, 4 * MAX_CHUNK + REWIND + META_ALLOWANCE)
-        self.forward = self.memory_max - REWIND - META_ALLOWANCE - MAX_CHUNK
+        # 0.5.0: with a disk reserve, the writer's queue (DISK_QUEUE blocks) and one block read back are inside the SAME
+        # per-stream memory budget (the RAM window is that much smaller); the disk reaches disk.space beyond the window.
+        self.disk = disk if disk is not None and disk.usable() else None
+        extra = (DISK_QUEUE + 1) * BLOCK if self.disk is not None else 0
+        self.memory_max = max(memory_max or MEMORY_MAX, 4 * MAX_CHUNK + REWIND + META_ALLOWANCE + extra)
+        self.forward = self.memory_max - REWIND - META_ALLOWANCE - MAX_CHUNK - extra
+        self.disk_ahead = self.disk.space if self.disk is not None else 0
         self.store = Store()
         self.cond = threading.Condition()
         self.cursor = None                  # the playback reader's position
@@ -264,7 +560,7 @@ class CachedSession(object):
         self.state, self.code = 'ready', None
         self.stats = dict(fetched=0, ranges=0, cancelled=0, reconnects=0, refreshed=0, peak=0, escalations=0, downshifts=0,
                           busy=0, max_parallel=0, discarded=0, save_served=0, save_fetched=0, save_refetched=0, from_partial=0,
-                          backing_discarded=0)
+                          backing_discarded=0, disk_served=0, disk_offered=0, disk_refused=0, disk_discarded=0)
         # 0.4.0 correction (R1): the source lineages THIS session validated itself (its opening request, probed by Cinema's
         # IO, and every request a range_open then accepted under the recorded size and validators: a reacquired link
         # joins only that way). In memory only: a fingerprint, never an address.
@@ -318,6 +614,8 @@ class CachedSession(object):
             current = generation == self.generation
             playback = playback and current
             data = None
+            if self.store.available(offset) == 0 and not self._backed(offset) and self._disk_has(offset):
+                self._disk_promote(offset)              # 0.5.0: the block back from disk into memory (verified), or nothing
             if self.store.available(offset) == 0 and self._backed(offset):
                 data = self._backing_read(offset, min(most, READ_PIECE * 4))   # 0.4.0: a save's durable bytes, not fetched again
             if data:
@@ -333,6 +631,10 @@ class CachedSession(object):
                     while self.store.available(offset) == 0:
                         if self.state != 'ready':
                             raise Ended(self.code or 'session_ended')
+                        if self._disk_has(offset) and not self._backed(offset):
+                            self._disk_promote(offset)  # 0.5.0: it reached the disk (or its queue) while this read waited
+                            if self.store.available(offset):
+                                break
                         if playback:
                             self.win_waited = True      # the player waited: demand outran delivery
                         left = deadline - time.monotonic()
@@ -383,6 +685,65 @@ class CachedSession(object):
         elif type(durable) is int:
             self.backing_reach = max(self.backing_reach, durable)
         return data or None
+
+    # ---- 0.5.0: the optional disk reserve ---------------------------------------------------------------------------------
+    def _disk_has(self, position):
+        return self.disk is not None and self.disk.has(position // BLOCK)
+
+    def _disk_promote(self, offset):
+        """Called with the lock held; the disk IO runs without it. The block holding offset, verified, is committed to the
+        RAM store (a block of this session's own representation: nothing else is ever on its disk); on any failure the
+        block is simply not there (the fetcher then reads it from the network)."""
+        disk, block = self.disk, offset // BLOCK
+        self.cond.release()
+        try:
+            data = disk.read(block)
+        finally:
+            self.cond.acquire()
+        if self.state != 'ready' or self.disk is not disk:
+            if data:
+                self.stats['disk_discarded'] += len(data)   # late bytes of an ended session or a dropped reserve
+            return
+        if data:
+            self.store.commit(block * BLOCK, data)
+            self.stats['disk_served'] += len(data)
+        elif not disk.usable():
+            self._disk_end()                                 # the reserve failed: memory and network only from now
+
+    def _disk_window(self):
+        """[lo, hi): what the reserve protects (the player's rewind through the disk's reach ahead of the RAM window)."""
+        if self.cursor is None:
+            return (0, 0)
+        return (max(0, self.cursor - REWIND), min(self.size, self.cursor + self.forward + self.disk_ahead))
+
+    def _spill(self, ranges):
+        """Before the store drops what is outside `ranges`: each WHOLE block held in memory, AHEAD of the player within the
+        disk's reach, partly or wholly outside what memory keeps, and not on disk yet, is offered to the writer (a copy).
+        Nothing behind the player is written (rewind on disk is only what is already there)."""
+        union = Store.union(ranges)
+        if self.store._kept == union:
+            return                                           # nothing was committed since the same keep
+        lo, hi = self._disk_window()
+        self.disk.protect(self.cursor, lo, hi)
+        if not self.disk.room():
+            return
+        inside = lambda a, b: any(x <= a and b <= y for x, y in union)
+        for start, length in self.store.spans:
+            first, last = -(-start // BLOCK), (start + length) // BLOCK
+            for block in range(first, last):
+                at = block * BLOCK
+                if at < self.cursor or at + BLOCK > min(hi, self.size) or inside(at, at + BLOCK) or self.disk.has(block):
+                    continue
+                if self.disk.offer(block, self.store.take(at, BLOCK)):
+                    self.stats['disk_offered'] += BLOCK
+                else:
+                    self.stats['disk_refused'] += BLOCK
+                    return                                   # the queue is full: what is left is dropped as without a disk
+
+    def _disk_end(self):
+        disk, self.disk = self.disk, None
+        if disk is not None:
+            disk.close()
 
     # ---- 0.4.0: save consumers (a linear reader with its own position; never the playback cursor) ---------------------------
     def attach_save(self, job, position):
@@ -439,6 +800,7 @@ class CachedSession(object):
             else:
                 alone = False
                 self.playback, self.cursor, self.meta, self.readers = False, None, [], {}
+                self._disk_end()                     # 0.5.0: the disk reserve serves the player only
                 self.generation += 1                 # playback's speculative work is obsolete; a save's is still wanted
                 for claim in self.claims.values():
                     if not self._wanted(claim['position']):
@@ -496,6 +858,12 @@ class CachedSession(object):
     def _evict(self):
         ranges = [self._window()] + list(self.meta) + [(o, min(self.size, o + META_CHUNK)) for o, g in self.waiting if g == self.generation]
         ranges += self._save_windows()                           # 0.4.0: each save keeps at most SAVE_KEEP from its position
+        if self.disk is not None and not self.disk.usable():
+            self._disk_end()                                     # 0.5.0: it turned off (failed, revoked): forgotten
+        if self.disk is not None and self.cursor is not None and self.playback:
+            # 0.5.0: a range fetched for the disk keeps what it committed until it ends (its blocks are then whole)
+            ranges += [(c['start'], c['position']) for c in self.claims.values() if c.get('for_disk') and not c['cancelled']]
+            self._spill(ranges)                                  # whole blocks ahead go to disk before memory drops them
         self.store.keep(ranges)
 
     def _in_window(self, offset):
@@ -518,6 +886,9 @@ class CachedSession(object):
             if self._backed(position):
                 position = self.backing_reach            # 0.4.0: a save's durable bytes are held, not fetched again
                 continue
+            if self._disk_has(position):
+                position = min(self.size, (position // BLOCK + 1) * BLOCK)   # 0.5.0: on disk is held, not fetched again
+                continue
             claim = self._claimed(position)
             if claim is None:
                 return position
@@ -527,6 +898,8 @@ class CachedSession(object):
     def _bound(self, start):
         """Where a range from start must stop: the next held span or the next live claim (no overlap)."""
         stops = [self.store.next_start(start)] + [c['position'] for c in self.claims.values() if c['position'] > start and not c['cancelled']]
+        if self.disk is not None:
+            stops.append(self.disk.next_held(start))             # 0.5.0: never fetch over a block that is on disk
         stops = [s for s in stops if s is not None]
         return min(stops) if stops else self.size
 
@@ -575,9 +948,25 @@ class CachedSession(object):
 
     def _ahead(self):
         start = self._free_from(self.cursor)
-        if start >= self.size or start - self.cursor >= self.forward:
+        if start >= self.size:
             return None
-        return self._span(start, self.chunk)
+        if start - self.cursor < self.forward:
+            return self._span(start, self.chunk)
+        # 0.5.0: beyond the RAM window only for the disk reserve, only while the writer can take every block of the range
+        # (what it cannot take would be fetched for nothing), ending at a block boundary (a part block is never written)
+        if self.disk is None:
+            return None
+        lo, hi = self._disk_window()
+        # what the writer can take now AND what the disk can hold without dropping a block it still protects
+        room = min(self.disk.room(), self.disk.capacity(lo, hi))
+        if not room or start >= hi or any(c.get('for_disk') and not c['cancelled'] for c in self.claims.values()):
+            return None                                          # one disk range at a time, sized to what can be kept
+        span = self._span(start, min(self.chunk, room * BLOCK, hi - start))
+        if span is None:
+            return None
+        end = (span[1] + 1) // BLOCK * BLOCK - 1                 # ends at a block boundary: nothing fetched is left over
+        self._reason = 'disk'
+        return (span[0], end) if end >= span[0] else span
 
     def _cancel(self, claim):
         if not claim['cancelled']:
@@ -626,8 +1015,22 @@ class CachedSession(object):
         return self.cursor + self._reserve() if self.cursor is not None else 0
 
     def _reserve(self):
-        """Contiguous USABLE bytes ready ahead of the cursor (bytes beyond a gap are not reserve)."""
-        return self.store.available(self.cursor) if self.cursor is not None else 0
+        """Contiguous USABLE bytes ready ahead of the cursor (bytes beyond a gap are not reserve). 0.5.0: a block on disk
+        within the RAM window counts (it is read back when the player reaches it); counted at most to the window."""
+        if self.cursor is None:
+            return 0
+        if self.disk is None:
+            return self.store.available(self.cursor)
+        position, limit = self.cursor, min(self.size, self.cursor + self.forward)
+        while position < limit:
+            held = self.store.available(position)
+            if held:
+                position += held
+            elif self._disk_has(position):
+                position = (position // BLOCK + 1) * BLOCK
+            else:
+                break
+        return min(position, limit) - self.cursor
 
     def _adapt(self):
         """At the end of each observation window: delivered bytes per second, how busy the first fetch was, and whether
@@ -705,7 +1108,8 @@ class CachedSession(object):
                     now = self.clock()
                     for_save = self._reason == 'save'
                     claim = dict(start=span[0], end=span[1], position=span[0], generation=self.generation, revision=self.revision,
-                                 request=self.request, fetch=None, cancelled=False, last=now, for_save=for_save)
+                                 request=self.request, fetch=None, cancelled=False, last=now, for_save=for_save,
+                                 for_disk=self._reason == 'disk')
                     if for_save:
                         self.stats['save_refetched'] += self._seen_overlap(span[0], span[1] + 1)   # committed once, evicted since
                     self.claims[index] = claim
@@ -720,6 +1124,8 @@ class CachedSession(object):
                 outcome = 'ended' if self.state != 'ready' else self._fail('failed')
             with self.cond:
                 self.claims.pop(index, None)
+                if claim.get('for_disk') and self.state == 'ready':
+                    self._evict()                  # 0.5.0: its whole blocks go to the writer now
                 if extra:
                     self.slots.give(self)
                 self._close_pending()              # whatever a failure, seek or preemption left to close
@@ -874,6 +1280,7 @@ class CachedSession(object):
             self.state, self.code = 'failed', code
             self.log('stream session failed: %s' % code)
         self.store.clear()
+        self._disk_end()                       # 0.5.0: its scratch file is closed (deleted by core); never used again
         for claim in self.claims.values():
             self._cancel(claim)
         self.cond.notify_all()
@@ -894,12 +1301,17 @@ class CachedSession(object):
                 self._cancel(claim)
             self.store.clear()
             self.meta, self.cursor, self.saves, self.backing = [], None, {}, None
+            self._disk_end()
             self.cond.notify_all()
             self._close_pending()
 
     def status(self):
         with self.cond:
             reserve = self._reserve()
-            return dict(mode='cached', state=self.state if self.state != 'ready' else 'ready', reserve_bytes=max(0, reserve),
-                        memory_bytes=self.store.bytes, code=self.code, fetches=len(self.claims), parallel=self._allowed(),
-                        saves=len(self.saves), playback=self.playback)
+            answer = dict(mode='cached', state=self.state if self.state != 'ready' else 'ready', reserve_bytes=max(0, reserve),
+                          memory_bytes=self.store.bytes, code=self.code, fetches=len(self.claims), parallel=self._allowed(),
+                          saves=len(self.saves), playback=self.playback)
+            if self.disk is not None:
+                disk = self.disk.status()
+                answer['disk'] = dict(state=disk['state'], blocks=disk['blocks'], written=disk['written'], budget=disk['budget'])
+            return answer

@@ -43,6 +43,14 @@ RANGE_FETCHES_PER_MODULE = 3          # Cinema's stream pool (cinema.media-trans
 # The memory budget per cached stream (0.3.1): the user's choice in Settings (the manifest's declared preference, kept in
 # this module's own storage), read when a NEW cached session opens; a session keeps the budget it opened with.
 MEMORY_PREFERENCE, MEMORY_CHOICES_MIB, MEMORY_DEFAULT_MIB = 'stream_memory_mb', (128, 256, 512), 256
+# 0.5.0 (Step 3): the OPTIONAL disk reserve, OFF by default: its space per stream and a separate write budget PER DAY (every
+# byte written counts, rewrites too), both the user's choice in Settings, read when a NEW cached session opens. The day's
+# logical writes are kept in this module's own storage (DISK_LEDGER: {day, bytes}; local date), persisted every DISK_FLUSH
+# and when a session ends, so a crash loses at most DISK_FLUSH of accounting per session.
+DISK_PREFERENCE, DISK_CHOICES_MIB, DISK_DEFAULT_MIB = 'stream_disk_mb', (0, 1024, 2048, 4096), 0
+DISK_WRITES_PREFERENCE, DISK_WRITES_CHOICES_MIB, DISK_WRITES_DEFAULT_MIB = 'stream_disk_writes_mb', (2048, 8192, 32768), 8192
+DISK_LEDGER, DISK_FLUSH = 'disk_writes', 64 << 20
+_today = lambda: time.strftime('%Y-%m-%d')   # tests substitute the day
 MAX_SESSIONS, MAX_JOBS, MAX_QUEUED, MAX_SAVING = 4, 32, 16, 1
 RETRY_BASE, RETRY_MAX, RETRY_LIMIT = 30, 900, 6
 PROVIDER_DEADLINE = 30.0
@@ -206,6 +214,9 @@ class Executor(object):
         self.job_lineage = {}           # 0.4.0 (R1): job -> the lineage its durable bytes were VALIDATED under, this instance
         self.opening = set()            # 0.4.0: keys of cached sessions being opened right now
         self.detached = []              # 0.4.0: sessions whose playback ended while a save still uses them
+        self.disk_lock = threading.Lock()
+        self.disk_pending = 0           # 0.5.0: logical disk writes not yet added to the day's ledger
+        self.disk_reserved = 0          # 0.5.0: write budget held by open disk reserves, not yet written
         self._load()
 
     # ---- storage (no address, header value or secret is ever kept) ---------------------------------------------------
@@ -381,6 +392,74 @@ class Executor(object):
             value = MEMORY_DEFAULT_MIB
         return value << 20
 
+    # ---- 0.5.0: the optional disk reserve (OFF by default) ------------------------------------------------------------
+    def _choice(self, key, choices, default):
+        try:
+            value = (self.ctx.storage.get() or {}).get(key)
+        except Exception:
+            value = None
+        return value if type(value) is int and value in choices else default
+
+    def disk_plan(self):
+        """(space, writes) in bytes for a NEW cached session's disk reserve, or None: off (the default), an unreadable or
+        invalid choice (off), or today's write budget spent (less than one block left)."""
+        space = self._choice(DISK_PREFERENCE, DISK_CHOICES_MIB, DISK_DEFAULT_MIB) << 20
+        if not space:
+            return None
+        daily = self._choice(DISK_WRITES_PREFERENCE, DISK_WRITES_CHOICES_MIB, DISK_WRITES_DEFAULT_MIB) << 20
+        with self.disk_lock:
+            # what the day's ledger, the writes not yet recorded and the open reserves' budgets leave: a second stream
+            # opened meanwhile gets only that, so all reserves together never pass the day's budget
+            left = daily - self._ledger_today() - self.disk_pending - self.disk_reserved
+            if left < (1 << 20):
+                return None
+            self.disk_reserved += left
+        return (space, left)
+
+    def disk_release(self, budget, written):
+        """A disk reserve closed: its budget is no longer held (its writes were counted through disk_account)."""
+        with self.disk_lock:
+            self.disk_reserved = max(0, self.disk_reserved - budget + written)
+            self._ledger_flush()
+
+    def _ledger_today(self):
+        try:
+            entry = (self.ctx.storage.get() or {}).get(DISK_LEDGER) or {}
+        except Exception:
+            entry = {}
+        return int(entry.get('bytes') or 0) if isinstance(entry, dict) and entry.get('day') == _today() else 0
+
+    def disk_account(self, written):
+        """A disk reserve wrote `written` bytes (the writer's thread): counted now (moved from its held budget to the
+        pending writes), persisted every DISK_FLUSH."""
+        with self.disk_lock:
+            self.disk_pending += written
+            self.disk_reserved = max(0, self.disk_reserved - written)
+            if self.disk_pending >= DISK_FLUSH:
+                self._ledger_flush()
+
+    def _ledger_flush(self):
+        """Adds what is pending to today's ledger (with disk_lock held). A store that cannot be written keeps it pending."""
+        if not self.disk_pending:
+            return
+        try:
+            total = self._ledger_today() + self.disk_pending
+            self.ctx.storage.set(DISK_LEDGER, {'day': _today(), 'bytes': total})
+            self.disk_pending = 0
+        except Exception:
+            pass
+
+    def disk_flush(self):
+        with self.disk_lock:
+            self._ledger_flush()
+
+    def _disk_reserve(self, streaming):
+        plan = self.disk_plan()
+        if plan is None:
+            return None
+        return streaming.DiskReserve(self.media, plan[0], plan[1], account=self.disk_account, log=self.ctx.log,
+                                     released=self.disk_release)
+
     def _open_cached(self, session, request, facts):
         """A cached session's answer, or None to delegate as before (no session capture, no ranges, no known size, a
         source with headers or context, or Cinema refused the resource)."""
@@ -404,7 +483,8 @@ class Executor(object):
             backing = self._backing_for(key, lineage)   # 0.4.0, before any fetch
             live = streaming.CachedSession(session, request, self.media, facts['size'], validators, reacquire, log=self.ctx.log,
                                            memory_max=self.memory_budget(),   # snapshot: this session keeps it
-                                           slots=self._slots, backing=backing, lineage=source_lineage)
+                                           slots=self._slots, backing=backing, lineage=source_lineage,
+                                           disk=self._disk_reserve(streaming))   # 0.5.0: None unless the user turned it on
             published = _value(player.publish({'session': session, 'size': facts['size'],
                                                'mime': (facts.get('mime') or request['stated'].get('mime') or 'application/octet-stream')[:60]}))
             if not published:
@@ -471,7 +551,9 @@ class Executor(object):
 
     def _end_cached(self, live, resource):
         """The player's session ended: ONLY its reader goes. A save attached to it keeps the session for itself (detached)."""
-        if live.release_playback():
+        alive = live.release_playback()
+        self.disk_flush()                                 # 0.5.0: the day's disk writes are recorded at each session's end
+        if alive:
             with self.lock:
                 self.detached = [d for d in self.detached if d.state == 'ready'] + [live]
         player = self._player()

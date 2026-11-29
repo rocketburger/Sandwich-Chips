@@ -51,7 +51,12 @@ class Budget(unittest.TestCase):
 
     def test_the_declared_preference_is_valid_for_settings_with_the_old_budget_as_default(self):
         found = cinema_extensions.preferences(manifest(), invalid=lambda message: self.fail(message))
-        self.assertEqual(len(found), 1)
+        self.assertEqual([p['key'] for p in found], ['stream_memory_mb', 'stream_disk_mb', 'stream_disk_writes_mb'])
+        # 0.5.0: the disk reserve's two preferences are valid too, OFF by default, the daily write limit 8 GiB
+        disk, writes = found[1], found[2]
+        self.assertEqual((disk['choices'], disk['default']), ([0, 1024, 2048, 4096], 0))
+        self.assertEqual((writes['choices'], writes['default']), ([2048, 8192, 32768], 8192))
+        self.assertTrue(all(len(p['help']) < 400 for p in found), 'no help is cut short by Settings')
         pref = found[0]
         self.assertEqual((pref['key'], pref['kind'], pref['choices'], pref['default'], pref['unit']),
                          ('stream_memory_mb', 'choice', [128, 256, 512], 256, 'MiB'))

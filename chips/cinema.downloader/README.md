@@ -126,7 +126,29 @@ The full acceptance suite is in Cinema's `tests/test_source_execution.py`. It co
 - [x] **The same file or nothing.** A refresh, a reacquisition or an attached save must name the selected path and size; otherwise the answer is `content_changed`.
 - [x] **No secrets kept.** Saves store no address, header value, cookie or credential.
 
-## 0.4.0 (2026-11-29; source, unpublished; requires host 1.7.0)
+## 0.5.0 (2026-11-29; source, unpublished; requires host 1.8.0)
+
+- **An optional disk reserve, OFF by default.** Two new Settings choices:
+  - **Disk reserve per stream:** Off (the default), 1, 2 or 4 GiB (`stream_disk_mb`).
+  - **Disk reserve writes per day:** 2, 8 (default) or 32 GiB (`stream_disk_writes_mb`), a separate budget counting every byte written, rewrites included.
+  - Both are read when a new cached stream opens. Anything stored that is not a declared choice is Off (or the default budget).
+- **Off means zero:** no scratch file is opened and not one byte is written, however much memory evicts.
+- **On, memory still comes first:** bytes are fetched into the RAM store as before.
+  - **What is written:** only WHOLE 1 MiB blocks ahead of the RAM window, within the disk space beyond it, fetched only when the RAM window is full and the writer can take every block of the range.
+  - **History costs nothing extra:** played bytes are never written for history; blocks already on disk stay there as rewind until their slot is needed.
+  - **Where:** one core scratch file (`cinema.media-transfer/1` minor 3), with a fixed space (slots reused, never grown past it) and the write budget (core refuses past both).
+  - **No second fetch:** a block on disk, or queued for it, is held, never fetched again.
+- **Integrity:**
+  - each block's sha256 is kept in memory and checked on every read back; a mismatch drops it, and it is fetched again (never served);
+  - any disk failure or a revoked scratch turns the reserve off, and the stream goes on from memory and the network;
+  - disk bytes are used only by the session that validated them (its exact representation and lineage; nothing crosses sessions).
+- **Lifetimes:** the scratch file is deleted when the stream ends (core also deletes it on the module's end and at the next start after a crash). It is never a save and never a visible file. A stream whose player stopped while a save goes on drops its reserve (the reserve serves the player only).
+- **Playback priority:** a full writer queue drops a block (counted) instead of making anything wait; disk ranges run after playback's and a save's demand, one at a time.
+- **The daily ledger:** today's logical writes in its own storage (`disk_writes`: day and bytes, local date), persisted every 64 MiB and at each stream's end. A budget held by one open stream is not given to another, so all streams together never pass the day's budget. A crash can lose at most 64 MiB of accounting per stream.
+- **Not claimed:** these are LOGICAL writes (what the Downloader asked core to write). The drive's own writes (filesystem metadata, the controller's write amplification, paging) are not measured, and no drive-wear figure is promised.
+- **Evidence:** Cinema `tests/test_disk_reserve.py` (actual disposable IO through core's real scratch files) and `tests/test_media_scratch.py`; see Cinema research/SSD-RESERVE-2026-11-29.md.
+
+## 0.4.0 (2026-11-29; published serial 11, active under alpha dc; requires host 1.7.0)
 
 **Shared bytes for the SAME representation:** a stream and a save of it fetch each byte from the origin once.
 - **The same representation:** BOTH of these must match. Each is necessary; neither is enough alone.
