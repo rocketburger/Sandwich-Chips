@@ -38,6 +38,9 @@ MEDIA = ('cinema.media-transfer', 1, 'cinema')
 PROVIDERS = 'cinema.media-provider'
 PLAYER = ('cinema.player-resource', 1, 'cinema')
 MAX_CACHED = 2
+# The memory budget per cached stream (0.3.1): the user's choice in Settings (the manifest's declared preference, kept in
+# this module's own storage), read when a NEW cached session opens; a session keeps the budget it opened with.
+MEMORY_PREFERENCE, MEMORY_CHOICES_MIB, MEMORY_DEFAULT_MIB = 'stream_memory_mb', (128, 256, 512), 256
 MAX_SESSIONS, MAX_JOBS, MAX_QUEUED, MAX_SAVING = 4, 32, 16, 1
 RETRY_BASE, RETRY_MAX, RETRY_LIMIT = 30, 900, 6
 PROVIDER_DEADLINE = 30.0
@@ -167,7 +170,7 @@ class Executor(object):
         return ok({'intents': {
             'stream': {'supported': usable, 'delivery': ['session', 'player_direct'] if self._capture() else ['player_direct'],
                        'relay': False, 'seamless_refresh': self._capture(), 'context_refs': False,
-                       'memory_max': self._streaming_module().MEMORY_MAX, 'disk': False},
+                       'memory_max': self.memory_budget(), 'disk': False},
             'save': {'supported': usable, 'restart_recovery': 'provider_reference', 'waiting': MAX_QUEUED, 'saving': MAX_SAVING}},
             'transports': ['https'],
             'unsupported': ['relay', 'context_refs', 'hls', 'bittorrent'] + ([] if self._capture() else ['seamless_refresh'])})
@@ -298,6 +301,17 @@ class Executor(object):
             self._streaming = module
         return self._streaming
 
+    def memory_budget(self):
+        """Bytes of memory a NEW cached stream may hold: the saved choice when it is one of the declared choices (an int,
+        never a bool or text), else the default. A store that cannot be read also gives the default."""
+        try:
+            value = (self.ctx.storage.get() or {}).get(MEMORY_PREFERENCE)
+        except Exception:
+            value = None
+        if type(value) is not int or value not in MEMORY_CHOICES_MIB:
+            value = MEMORY_DEFAULT_MIB
+        return value << 20
+
     def _open_cached(self, session, request, facts):
         """A cached session's answer, or None to delegate as before (no session capture, no ranges, no known size, a
         source with headers or context, or Cinema refused the resource)."""
@@ -311,7 +325,8 @@ class Executor(object):
         def reacquire(current):
             fresh = self._reacquire(current)
             return fresh
-        live = streaming.CachedSession(session, request, self.media, facts['size'], validators, reacquire, log=self.ctx.log)
+        live = streaming.CachedSession(session, request, self.media, facts['size'], validators, reacquire, log=self.ctx.log,
+                                       memory_max=self.memory_budget())   # snapshot: this session keeps it
         published = _value(player.publish({'session': session, 'size': facts['size'],
                                            'mime': (facts.get('mime') or request['stated'].get('mime') or 'application/octet-stream')[:60]}))
         if not published:

@@ -2,7 +2,7 @@
   "id": "cinema.downloader",
   "type": "extension",
   "api": 2,
-  "version": "0.3.0",
+  "version": "0.3.1",
   "name": "Downloader",
   "description": "Keeps the data other chips declare fresh, for them: when a chip that needs a dataset (AniBridge's anime mappings, for example) asks, it refreshes that chip's own copy at most as often as the chip asks, retries failures with growing pauses, and honours a service's request to slow down; Cinema downloads only from the addresses that chip declares and publishes the copy only after that chip checks it. Since 0.2.0 it also opens the sources you choose: before Play it checks the link and, if the source refuses it, asks the same provider once for the same file again, then, since 0.3.0, when Cinema's player can own it, keeps a memory buffer filled ahead of the player, reconnecting and refreshing an expired link (only for the same file) so a slow or dropped connection does not stop playback, and never writes that buffer to disk (otherwise it hands the link to Cinema's player, as before); and it saves a source's file into the one folder you allow (Videos, Cinema saves), with a queue, pause, resume and cancel, shown on its own Saves page; Save appears on each source while it is on. Off by default.",
   "ui": "ui/main.mjs",
@@ -76,5 +76,25 @@
       }
     },
     "summary": "Keeps the datasets other chips declare fresh; opens the sources you choose for Cinema's player and saves them to the folder you allow."
-  }
+  },
+  "preferences": [
+    {
+      "key": "stream_memory_mb",
+      "kind": "choice",
+      "label": "Memory per stream",
+      "unit": "MiB",
+      "help": "How much memory a playing stream may use to keep video ready ahead of the player. More memory can hold more video ahead, but how many seconds that is depends on the video's quality. The Downloader keeps it in memory and does not save it as a file. A change applies to the next stream you start.",
+      "choices": [
+        128,
+        256,
+        512
+      ],
+      "default": 256,
+      "labels": {
+        "128": "128 MiB",
+        "256": "256 MiB (default)",
+        "512": "512 MiB"
+      }
+    }
+  ]
 }

@@ -126,6 +126,17 @@ The full acceptance suite is in Cinema's `tests/test_source_execution.py`. It co
 - [x] **The same file or nothing.** A refresh, a reacquisition or an attached save must name the selected path and size; otherwise the answer is `content_changed`.
 - [x] **No secrets kept.** Saves store no address, header value, cookie or credential.
 
+## 0.3.1 (2026-11-29; source, unpublished)
+
+- **Memory per stream:** a Settings choice (Settings > its options) of **128, 256 or 512 MiB**, default **256 MiB**, which is 0.3.0's fixed budget.
+  - It is the existing chip preference machinery: a declared `preferences` entry, kept in its own storage as `stream_memory_mb`.
+  - More memory can hold more video ahead of the player. How many seconds that is depends on the video's bitrate, so no duration is promised.
+  - The buffer stays in memory. The Downloader does not save it as a file; that is not a claim about the system's paging.
+- **When it applies:** read when a new cached stream opens. A stream already playing keeps the budget it opened with.
+- **Bad values:** anything stored that is not one of the choices (text, a bool, another number), or an unreadable store, gives the default.
+- **Accounting is unchanged:** retained segments plus the range in flight stay within the chosen budget, with the same rewind, metadata, seek and cooldown behaviour.
+- Requires host 1.5.0, as 0.3.0.
+
 ## 0.3.0 (2026-11-29)
 
 - **Cached streams** (`streaming.py`): when Cinema's player connector can own a session resource (`cinema.player-resource/1`, `describe().session_capture`) and the link answers ranges with a known size, Play is a cached session.
