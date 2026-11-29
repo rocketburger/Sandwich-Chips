@@ -677,6 +677,8 @@ class CachedSession(object):
         with self.cond:
             self.refreshing = False
             self.cond.notify_all()
+            if self.state != 'ready':
+                return 'ended'                              # released meanwhile: a late reacquisition changes nothing
             if problem or fresh is None:
                 return self._fail_locked(problem or 'link_refused')
             self.request = fresh

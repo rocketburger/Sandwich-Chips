@@ -152,6 +152,8 @@ The full acceptance suite is in Cinema's `tests/test_source_execution.py`. It co
   - **One origin limited to 8 MiB/s in total:** 33.3 MB against 33.0 MB with one fetch, after 2 trials and 2 drops back to one.
   - Further cases cover overlap, the budget, two sessions sharing the pool, busy, seek with late completions, tail metadata, concurrent expiry (and a changed validator), the shared barrier, and release while both fetches are blocked.
 - **Limits:** no native run; real origins differ from these controlled ones; no hedged duplicate requests.
+- **Lifecycle correction (P1 review):** a reacquisition that completes after release changes nothing and restarts nothing.
+- **Promptness depends on the host.** Prompt cancellation of a read blocked in a response body needs Cinema core's media-IO interrupt (core, 2026-11-29). On a host without it, cancellation waits up to its 10 s read timeout. The required host version is a release decision (see Cinema `research/range-cancellation-2026-11-29/README.md`).
 
 ## 0.3.1 (2026-11-29; published serial 9)
 
