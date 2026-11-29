@@ -232,7 +232,7 @@ class StreamSlots(object):
 
 class CachedSession(object):
     def __init__(self, session, request, media, size, validators, reacquire, memory_max=None, sleep=time.sleep, log=lambda t: None,
-                 clock=time.monotonic, slots=None, backing=None):
+                 clock=time.monotonic, slots=None, backing=None, lineage=None):
         """media: the executor's cinema.media-transfer/1 handle; reacquire(request) -> a fresh request for the same selection
         or None (the executor's bounded reacquisition; raises when the provider now offers another file). slots: the
         executor's StreamSlots (a private one when absent)."""
@@ -263,7 +263,13 @@ class CachedSession(object):
         self._window_reset(clock())
         self.state, self.code = 'ready', None
         self.stats = dict(fetched=0, ranges=0, cancelled=0, reconnects=0, refreshed=0, peak=0, escalations=0, downshifts=0,
-                          busy=0, max_parallel=0, discarded=0, save_served=0, save_fetched=0, save_refetched=0, from_partial=0)
+                          busy=0, max_parallel=0, discarded=0, save_served=0, save_fetched=0, save_refetched=0, from_partial=0,
+                          backing_discarded=0)
+        # 0.4.0 correction (R1): the source lineages THIS session validated itself (its opening request, probed by Cinema's
+        # IO, and every request a range_open then accepted under the recorded size and validators: a reacquired link
+        # joins only that way). In memory only: a fingerprint, never an address.
+        self.lineage_of = lineage
+        self.lineage = {lineage(request)} if lineage else set()
         # 0.4.0: save consumers, the playback reader's presence, the partial backing, and every span ever committed (merged
         # runs: the evidence of a refetch after eviction)
         self.saves = {}                     # job -> {'position': int}
@@ -366,11 +372,16 @@ class CachedSession(object):
                 data, durable = None, None
         finally:
             self.cond.acquire()
-        if self.backing is backing:
-            if not data:
-                self.backing, self.backing_reach = None, 0     # gone (cancelled, discarded, revoked): fetch as before
-            elif type(durable) is int:
-                self.backing_reach = max(self.backing_reach, durable)
+        if self.state != 'ready' or self.backing is not backing:
+            # Late bytes of an ended session, or of a backing replaced or dropped meanwhile: discarded, as late network
+            # bytes are (never answered). The caller then fetches (still authorized) or ends.
+            if data:
+                self.stats['backing_discarded'] += len(data)
+            return None
+        if not data:
+            self.backing, self.backing_reach = None, 0     # gone (another representation, cancelled, revoked): fetch as before
+        elif type(durable) is int:
+            self.backing_reach = max(self.backing_reach, durable)
         return data or None
 
     # ---- 0.4.0: save consumers (a linear reader with its own position; never the playback cursor) ---------------------------
@@ -768,6 +779,8 @@ class CachedSession(object):
         with self.cond:
             if not self.validators:
                 self.validators = {k: v for k, v in (value.get('validators') or {}).items() if v}
+            if self.lineage_of is not None and self.validators:
+                self.lineage.add(self.lineage_of(claim['request']))   # validated here: same size, same validators
             self.refusals = 0
             claim['fetch'] = fetch
             self.stats['ranges'] += 1

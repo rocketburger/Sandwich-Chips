@@ -152,14 +152,31 @@ def representation_key(request, size, validators):
     return json.dumps([provider, selection, core.get('identity'), size, v['etag'], v['last_modified']], sort_keys=True)
 
 
-class _PartialBacking(object):
-    """0.4.0: a save's DURABLE bytes, through Cinema's job-owned partial read (never a path)."""
+def source_lineage(request):
+    """0.4.0 correction (R1): the source a request's bytes come from, as a fingerprint held in memory only (never stored,
+    logged or answered): the provider, the transport, the exact stated address and the stated request context (header
+    names/values, secret references). Matching metadata, size and validators from ANOTHER resource never prove the same
+    bytes: sharing also needs the same lineage, validated by Cinema's IO on that very address (the opening probe, a range,
+    or a save's own transfer). A provider's name is not an account boundary; a different address or context is
+    another lineage, and nothing is shared across it."""
+    stated = (request or {}).get('stated') or {}
+    provider = (((request or {}).get('core') or {}).get('provenance') or {}).get('provider')
+    raw = json.dumps([provider, stated.get('transport'), stated.get('address'), stated.get('headers') or [], stated.get('secret_refs') or []],
+                     sort_keys=True)
+    return hashlib.sha256(raw.encode('utf-8')).hexdigest()
 
-    def __init__(self, media, file, job):
-        self.media, self.file, self.job = media, file, job
+
+class _PartialBacking(object):
+    """0.4.0: a save's DURABLE bytes, through Cinema's job-owned partial read (never a path), for ONE generation of that
+    file (R2): once the file holds another representation (a restart, a fresh transfer), Cinema refuses the read and the
+    stream fetches instead."""
+
+    def __init__(self, media, file, job, generation):
+        self.media, self.file, self.job, self.generation = media, file, job, generation
 
     def read(self, offset, most):
-        value = _value(self.media.read({'file': self.file, 'job': self.job, 'offset': offset, 'max': min(most, WRITE_MAX)}))
+        value = _value(self.media.read({'file': self.file, 'job': self.job, 'offset': offset, 'max': min(most, WRITE_MAX),
+                                        'generation': self.generation}))
         if value is None:
             return None, None
         return value.get('data'), value.get('durable')
@@ -186,6 +203,7 @@ class Executor(object):
         self._streaming = None
         self._slots = None              # the extra-fetch slots shared by its cached sessions (0.3.2)
         self.job_keys = {}              # 0.4.0: job -> its representation key (this instance only)
+        self.job_lineage = {}           # 0.4.0 (R1): job -> the lineage its durable bytes were VALIDATED under, this instance
         self.opening = set()            # 0.4.0: keys of cached sessions being opened right now
         self.detached = []              # 0.4.0: sessions whose playback ended while a save still uses them
         self._load()
@@ -379,13 +397,14 @@ class Executor(object):
         if self._slots is None:
             self._slots = streaming.StreamSlots(spare=max(0, RANGE_FETCHES_PER_MODULE - MAX_CACHED))
         key = representation_key(request, facts['size'], validators)
+        lineage = source_lineage(request)
         with self.lock:
             self.opening.add(key)                 # 0.4.0: a save handed over now waits for this session (bounded)
         try:
-            backing = self._backing_for(key)      # 0.4.0, before any fetch
+            backing = self._backing_for(key, lineage)   # 0.4.0, before any fetch
             live = streaming.CachedSession(session, request, self.media, facts['size'], validators, reacquire, log=self.ctx.log,
                                            memory_max=self.memory_budget(),   # snapshot: this session keeps it
-                                           slots=self._slots, backing=backing)
+                                           slots=self._slots, backing=backing, lineage=source_lineage)
             published = _value(player.publish({'session': session, 'size': facts['size'],
                                                'mime': (facts.get('mime') or request['stated'].get('mime') or 'application/octet-stream')[:60]}))
             if not published:
@@ -406,11 +425,13 @@ class Executor(object):
     def _live_key(self, live):
         return representation_key(live.request, live.size, live.validators)
 
-    def _backing_for(self, key):
-        """A stream is opening (before its first fetch): each save of the same representation whose own transfer is
-        fetching hands over to the shared session (core stops it at its durable length; the job goes on shared), and the
-        durable bytes of such a save back the stream: (backing, durable) or None. Nothing is shared without a key (no
-        validator, no exact selection), and only a partial whose recorded total and validators give the SAME key."""
+    def _backing_for(self, key, lineage):
+        """A stream is opening (before its first fetch): each save of the same representation AND the same validated source
+        lineage whose own transfer is fetching hands over to the shared session (core stops it at its durable length; the
+        job goes on shared), and the durable bytes of such a save back the stream: (backing, durable) or None. Nothing is
+        shared without a key (no validator, no exact selection), without the same lineage validated in this instance (R1),
+        and only a partial whose recorded total and validators give the SAME key; the backing is bound to the partial's
+        current generation (R2)."""
         if key is None:
             return None
         with self.lock:
@@ -419,7 +440,8 @@ class Executor(object):
         for job, record in records:
             with self.lock:
                 running = self.transfers.get(job)
-                handover = running is not None and running[0] != 'shared' and self.job_keys.get(job) == key
+                handover = running is not None and running[0] != 'shared' and self.job_keys.get(job) == key \
+                    and self.job_lineage.get(job) == lineage
                 if handover:
                     self.flags[job] = 'share'
                     self._stop_transfer(job)
@@ -428,18 +450,22 @@ class Executor(object):
                 while time.monotonic() < end and (self.transfers.get(job) or ('shared',))[0] != 'shared' and job in self.transfers:
                     time.sleep(0.02)
             part = _value(self.media.partial({'file': record['file'], 'job': job})) or {}
-            if found is None and part.get('durable') and part.get('state') == 'partial' \
+            if found is None and part.get('durable') and part.get('state') == 'partial' and self.job_lineage.get(job) == lineage \
+                    and type(part.get('generation')) is int \
                     and representation_key(record['request'], part.get('total'), part.get('validators')) == key:
-                found = (_PartialBacking(self.media, record['file'], job), part['durable'])
+                found = (_PartialBacking(self.media, record['file'], job, part['generation']), part['durable'])
         return found
 
-    def _shared_live(self, key):
-        if key is None:
+    def _shared_live(self, key, lineage):
+        """A ready session of the same representation whose OWN validated lineage includes this request's (R1)."""
+        if key is None or lineage is None:
             return None
         with self.lock:
             candidates = [entry[0] for entry in self.cached.values()] + list(self.detached)
         for live in candidates:
-            if live.state == 'ready' and self._live_key(live) == key:
+            with live.cond:
+                validated = lineage in live.lineage
+            if live.state == 'ready' and validated and self._live_key(live) == key:
                 return live
         return None
 
@@ -802,16 +828,23 @@ class Executor(object):
         if isinstance(part, dict) and part.get('code') == 'destination_gone':
             self._set(job, state='failed', note='The save folder is no longer allowed.')
             return 'failed'
+        if isinstance(part, dict) and part.get('code') == 'withdrawn':
+            with self.lock:
+                record['state'] = 'queued'     # this instance ended: continued at the next start, never failed here
+            raise OwnerEnded()
         part = _value(part) or {}
         durable = part.get('durable', 0)
         if part.get('state') in ('complete_ready', 'publishing', 'done'):
             return self._complete(job, record, request)     # transferred before a stop: only the completion is left
         key = self.job_keys.get(job) if not restart_now else None
-        live = self._shared_live(key)
+        lineage = source_lineage(request)
+        if durable > 0 and self.job_lineage.get(job) != lineage:
+            key = None    # R1: durable bytes not validated under this lineage in this instance: Cinema's own resume first
+        live = self._shared_live(key, lineage)
         end = time.monotonic() + 5.0
         while live is None and key is not None and key in self.opening and time.monotonic() < end:
             time.sleep(0.02)                      # a stream of this representation is opening: share it, not refetch
-            live = self._shared_live(key)
+            live = self._shared_live(key, lineage)
         if live is not None:
             return self._transfer_shared(job, record, request, live, part)
         resume = durable > 0 and part.get('resumable') and facts.get('range') and not restart_now
@@ -834,6 +867,10 @@ class Executor(object):
             while True:
                 facts_now = _value(handler.progress({'transfer': transfer, 'wait_ms': POLL_MS})) or {'state': 'failed', 'error': 'network'}
                 self._set(job, bytes=facts_now.get('bytes', 0), total=facts_now.get('total') or record.get('total'))
+                if (facts_now.get('bytes') or 0) > from_byte:
+                    # R1: Cinema's transfer passed its own fresh or resume checks on THIS address (Content-Range, size,
+                    # If-Range) and wrote: the file's durable bytes are now this lineage's
+                    self.job_lineage[job] = lineage
                 if facts_now['state'] in ('queued', 'running'):
                     if self.ctx.stopping.is_set():
                         handler.cancel({'transfer': transfer})
@@ -930,15 +967,19 @@ class Executor(object):
                         self._set(job, state='failed', note='The save folder is no longer allowed.')
                         return 'failed'
                     if code == 'withdrawn':
+                        # This instance ended (owner gone; the host sets "stopping" just after): the job stays queued to
+                        # continue at the next start, and the runner ends now, so it is never picked up again by an
+                        # instance whose calls are already refused (that would fail it as "no handler").
                         with self.lock:
                             record['state'] = 'queued'
-                        return 'stopped'
+                        raise OwnerEnded()
                     if code == 'representation_changed':
                         self.job_keys[job] = None             # not shared again this run: never spliced; Cinema's own
                         return 'handover'                     # transfer decides under its validators
                     return self._retry(job, 'storage', {})
                 restart = False
                 position = value['durable']
+                self.job_lineage[job] = source_lineage(request)   # R1: bytes of a session that validated this lineage
                 self._set(job, bytes=position, total=size)
         finally:
             with self.lock:

@@ -190,5 +190,63 @@ class SaveConsumer(Base):
                 self.assertEqual(live.store.available(start + 256 * KiB), 0, 'late bytes of an obsolete range were not committed')
 
 
+class GatedBacking(object):
+    """A partial backing whose read is in flight until the gate opens; it then answers `answer` (wrong bytes on purpose:
+    if they ever reached a reader, the test would see them)."""
+
+    def __init__(self, answer, durable):
+        self.answer, self.durable = answer, durable
+        self.gate, self.entered = threading.Event(), threading.Event()
+
+    def read(self, offset, most):
+        self.entered.set()
+        self.gate.wait(10)
+        return self.answer[:most], self.durable
+
+
+class LateBackingBytes(Base):
+    """0.4.0 correction R3: bytes of a backing read that was in flight when the session ended, or when its backing was
+    replaced or dropped, are discarded (as late network bytes are), never answered."""
+
+    def test_a_backing_read_in_flight_when_the_session_is_released_answers_nothing(self):
+        data = body(32 * MiB)
+        live = self.session(Origin(data, per_conn=64 * MiB), len(data))
+        gated = GatedBacking(b'\xee' * MiB, 8 * MiB)
+        live.set_backing(gated, 8 * MiB)
+        out = {}
+
+        def player():
+            try:
+                out['data'] = live.read(0, MiB, 5.0, 1)
+            except Exception as exc:
+                out['error'] = type(exc).__name__
+        t = threading.Thread(target=player)
+        t.start()
+        self.assertTrue(gated.entered.wait(5), 'the read is in its backing IO')
+        live.release()                                       # the playback (and the session) ends meanwhile
+        gated.gate.set()
+        t.join(10)
+        self.assertNotIn('data', out, 'nothing answered after the session ended')
+        self.assertEqual(out.get('error'), 'Ended')
+        self.assertEqual(live.stats['backing_discarded'], MiB, 'the late bytes were discarded')
+
+    def test_a_backing_read_in_flight_when_the_backing_is_dropped_is_discarded_and_fetched_instead(self):
+        data = body(32 * MiB)
+        origin = Origin(data, per_conn=64 * MiB)
+        live = self.session(origin, len(data))
+        gated = GatedBacking(b'\xee' * MiB, 8 * MiB)         # its (late) answer would be the WRONG bytes
+        live.set_backing(gated, 8 * MiB)
+        out = {}
+        t = threading.Thread(target=lambda: out.__setitem__('data', live.read(0, MiB, 10.0, 1)))
+        t.start()
+        self.assertTrue(gated.entered.wait(5))
+        live.set_backing(None, 0)                            # the save's file is no longer that representation (restart)
+        gated.gate.set()
+        t.join(10)
+        self.assertEqual(out['data'], data[:len(out['data'])], 'the reader got the representation\'s bytes, fetched (still authorized)')
+        self.assertEqual(live.stats['backing_discarded'], MiB)
+        self.assertTrue(any(o[0] == 0 for o in origin.opens), 'fetched from the origin instead')
+
+
 if __name__ == '__main__':
     unittest.main()
