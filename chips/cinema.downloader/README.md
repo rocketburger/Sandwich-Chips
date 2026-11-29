@@ -126,6 +126,22 @@ The full acceptance suite is in Cinema's `tests/test_source_execution.py`. It co
 - [x] **The same file or nothing.** A refresh, a reacquisition or an attached save must name the selected path and size; otherwise the answer is `content_changed`.
 - [x] **No secrets kept.** Saves store no address, header value, cookie or credential.
 
+## 0.3.0 (2026-11-29)
+
+- **Cached streams** (`streaming.py`): when Cinema's player connector can own a session resource (`cinema.player-resource/1`, `describe().session_capture`) and the link answers ranges with a known size, Play is a cached session.
+  - **How:** Cinema's player reads a stable loopback resource whose bytes the Downloader fetches ahead of it, through Cinema's range IO (`cinema.media-transfer/1` minor 1), into a RAM store.
+  - **Memory:** 256 MiB at most, in-flight included. Consumed bytes outside a 16 MiB rewind window are dropped, and **nothing is written to disk**.
+  - **Order:** the read the player waits on comes first, then the nearest hole, then contiguous usable coverage ahead. A seek is a new generation that ends obsolete work; a small read at the other end of the file (an index) does not move playback.
+  - **Requests:** they start at 1 MiB and double on clean delivery, up to 8 MiB.
+  - **Recovery:**
+    - a dropped range resumes at its first missing byte under If-Range, and Retry-After is honoured;
+    - an expired link is reacquired from the same provider and used only when the size and strong validator match;
+    - without a validator, or with another representation, the session stops honestly and nothing is spliced.
+  - **Otherwise,** and with sources that state headers or context, Play is delegated as before.
+- The executor's `read` (`cinema.source-execution/1` minor 1) serves Cinema's connector; `release`, turn-off and the end of playback end the session and free its memory.
+- **Requires Cinema host 1.5.0** (`>=1.5.0 <2`; capability `player-resource`). Hosts 1.4.0 (cy) and older list it incompatible at discovery; 0.2.2 stays the version for them.
+- Owned cached playback also needs the engine's session capture (approved as H1, not yet built). Until an engine offers it, `describe` states `delivery: ["player_direct"]` and Play is delegated.
+
 ## 0.2.2 (2026-11-27)
 
 - **Its own page part** (`ui/main.mjs`; capabilities `ui.surfaces`, `backend.reads`, `sources.actions`): **Save** on each video source row, through Cinema's neutral row-action hook (Cinema draws the control; the trusted request is built by Cinema), and its **Saves** page, a semantic surface the active skin draws. Its job states, wording and actions are its own; they were in Cinema's page before. It polls its saves only while that page is open, and everything of it goes when it is turned off.

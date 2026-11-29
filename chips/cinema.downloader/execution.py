@@ -15,6 +15,11 @@ What it owns (policy and orchestration), and what it never does:
 - What is kept in its storage: the job's selection, identity, provenance, destination and progress; never an address,
   a header value, a cookie or a credential.
 - No provider, site, account or chip is named here: providers and handlers are found by contract.
+- CACHED STREAMS (0.3.0, 2026-11-29; streaming.py): when Cinema's player connector can own a session resource
+  (cinema.player-resource/1 describe.session_capture) and the link supports ranges with a known size, a stream is a
+  cached session: Cinema's player reads a stable loopback resource whose bytes this module fetches ahead of it into a
+  bounded RAM store (never to disk), reconnecting, honouring Retry-After and reacquiring an expired link only for the
+  provably same representation. Otherwise streams are delegated as before.
 
 Python 3.8 (Kodi's): standard library only (and Cinema's own modules)."""
 import copy
@@ -31,6 +36,8 @@ HANDLERS = ('cinema.source-handlers', 1)
 BUILTIN = 'downloader.https'
 MEDIA = ('cinema.media-transfer', 1, 'cinema')
 PROVIDERS = 'cinema.media-provider'
+PLAYER = ('cinema.player-resource', 1, 'cinema')
+MAX_CACHED = 2
 MAX_SESSIONS, MAX_JOBS, MAX_QUEUED, MAX_SAVING = 4, 32, 16, 1
 RETRY_BASE, RETRY_MAX, RETRY_LIMIT = 30, 900, 6
 PROVIDER_DEADLINE = 30.0
@@ -111,7 +118,7 @@ def _value(answer):
 class Executor(object):
     """cinema.source-execution/1 (contracts/cinema.source-execution/1.json in Cinema). Each operation takes one object
     and answers the cinema.answer/1 envelope."""
-    CONTRACT_OPERATIONS = ('describe', 'open', 'status', 'list', 'pause', 'resume', 'cancel', 'release')
+    CONTRACT_OPERATIONS = ('describe', 'open', 'status', 'list', 'pause', 'resume', 'cancel', 'release', 'read')
 
     def __init__(self, ctx, media):
         import cinema_source_request as sr
@@ -125,6 +132,8 @@ class Executor(object):
         self.flags = {}                 # job -> 'pause' | 'cancel' asked while it runs
         self.wake = threading.Event()
         self.jobs = OrderedDict()
+        self.cached = OrderedDict()     # session -> (CachedSession, resource id)
+        self._streaming = None
         self._load()
 
     # ---- storage (no address, header value or secret is ever kept) ---------------------------------------------------
@@ -156,10 +165,12 @@ class Executor(object):
     def describe(self, args):
         usable = self.media is not None
         return ok({'intents': {
-            'stream': {'supported': usable, 'delivery': 'player_direct', 'relay': False, 'seamless_refresh': False, 'context_refs': False},
+            'stream': {'supported': usable, 'delivery': ['session', 'player_direct'] if self._capture() else ['player_direct'],
+                       'relay': False, 'seamless_refresh': self._capture(), 'context_refs': False,
+                       'memory_max': self._streaming_module().MEMORY_MAX, 'disk': False},
             'save': {'supported': usable, 'restart_recovery': 'provider_reference', 'waiting': MAX_QUEUED, 'saving': MAX_SAVING}},
             'transports': ['https'],
-            'unsupported': ['relay', 'context_refs', 'hls', 'bittorrent', 'seamless_refresh']})
+            'unsupported': ['relay', 'context_refs', 'hls', 'bittorrent'] + ([] if self._capture() else ['seamless_refresh'])})
 
     # ---- handlers (by contract; other modules' first, the built-in last) -------------------------------------------------
     def _handler(self, request, why=None):
@@ -251,6 +262,9 @@ class Executor(object):
         if problem is not None:
             return problem
         session = 's-' + secrets.token_hex(12)
+        cached = self._open_cached(session, request, facts)
+        if cached is not None:
+            return cached
         with self.lock:
             self.sessions[session] = dict(request=request, opened=_wall(), provider=request['core']['provenance']['provider'])
             while len(self.sessions) > MAX_SESSIONS:
@@ -258,6 +272,92 @@ class Executor(object):
         return ok({'session': session, 'state': 'ready',
                    'play': {'address': request['stated']['address'], 'delivery': 'player_direct'},
                    'probe': {'range': bool(facts.get('range')), 'size': facts.get('size')}})
+
+    # ---- cached sessions (0.3.0; streaming.py) ---------------------------------------------------------------------------
+    def _player(self):
+        try:
+            return self.ctx.services.get(*PLAYER)
+        except Exception:
+            return None
+
+    def _capture(self):
+        player = self._player()
+        try:
+            return bool(player is not None and (_value(player.describe({})) or {}).get('session_capture'))
+        except Exception:
+            return False
+
+    def _streaming_module(self):
+        if self._streaming is None:
+            import importlib.util
+            import os
+            path = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'streaming.py')
+            spec = importlib.util.spec_from_file_location('cinema_downloader_streaming_%x' % id(self), path)
+            module = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(module)
+            self._streaming = module
+        return self._streaming
+
+    def _open_cached(self, session, request, facts):
+        """A cached session's answer, or None to delegate as before (no session capture, no ranges, no known size, a
+        source with headers or context, or Cinema refused the resource)."""
+        if not facts.get('range') or not isinstance(facts.get('size'), int) or facts['size'] < 1:
+            return None
+        if request['stated'].get('headers') or request['stated'].get('secret_refs') or not self._capture():
+            return None
+        player = self._player()
+        streaming = self._streaming_module()
+        validators = facts.get('validator') or {}
+        def reacquire(current):
+            fresh = self._reacquire(current)
+            return fresh
+        live = streaming.CachedSession(session, request, self.media, facts['size'], validators, reacquire, log=self.ctx.log)
+        published = _value(player.publish({'session': session, 'size': facts['size'],
+                                           'mime': (facts.get('mime') or request['stated'].get('mime') or 'application/octet-stream')[:60]}))
+        if not published:
+            live.release()
+            return None
+        with self.lock:
+            self.cached[session] = (live, published['resource'])
+            while len(self.cached) > MAX_CACHED:
+                _, (old, resource) = self.cached.popitem(last=False)
+                self._end_cached(old, resource)
+        return ok({'session': session, 'state': 'ready', 'play': {'delivery': 'session', 'resource': published['resource']},
+                   'probe': {'range': True, 'size': facts['size']}})
+
+    def _end_cached(self, live, resource):
+        live.release()
+        player = self._player()
+        if player is not None:
+            try:
+                player.withdraw({'resource': resource})
+            except Exception:
+                pass
+
+    def read(self, args):
+        """Cinema's player connector: bytes of a cached session from offset (waits at most wait_ms)."""
+        if not isinstance(args, dict) or not isinstance(args.get('session'), str):
+            return refused('invalid_request')
+        with self.lock:
+            entry = self.cached.get(args['session'])
+        if entry is None:
+            return refused('session_ended')
+        streaming = self._streaming_module()
+        try:
+            reader = args.get('reader') if type(args.get('reader')) is int else None
+            data = entry[0].read(int(args.get('offset', 0)), int(args.get('max', 1 << 20)), min(15000, int(args.get('wait_ms', 0))) / 1000.0, reader)
+        except streaming.Unavailable:
+            return failed('unavailable')
+        except streaming.Ended as exc:
+            return refused('session_ended', exc.code)
+        return ok({'data': data})
+
+    def stop_streams(self):
+        with self.lock:
+            entries = list(self.cached.values())
+            self.cached.clear()
+        for live, resource in entries:
+            self._end_cached(live, resource)
 
     @staticmethod
     def _outcome_problem(facts):
@@ -362,7 +462,10 @@ class Executor(object):
         if isinstance(args, dict) and isinstance(args.get('session'), str):
             with self.lock:
                 session = self.sessions.get(args['session'])
-            return ok({'state': 'ready'}) if session else refused('invalid_session')
+                cached = self.cached.get(args['session'])
+            if cached is not None:
+                return ok(cached[0].status())
+            return ok({'state': 'ready', 'mode': 'delegate'}) if session else refused('invalid_session')
         job, record = self._job(args)
         if record is None:
             return refused('invalid_job')
@@ -427,7 +530,10 @@ class Executor(object):
         session = args.get('session') if isinstance(args, dict) else None
         with self.lock:
             gone = self.sessions.pop(session, None) if isinstance(session, str) else None
-        return ok({'state': 'released'}) if gone else refused('invalid_session')
+            cached = self.cached.pop(session, None) if isinstance(session, str) else None
+        if cached is not None:
+            self._end_cached(*cached)
+        return ok({'state': 'released'}) if gone or cached else refused('invalid_session')
 
     def _stop_transfer(self, job):
         running = self.transfers.get(job)

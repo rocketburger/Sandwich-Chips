@@ -319,4 +319,5 @@ def stop():
     global _instance, _executor
     if _executor is not None:
         _executor.wake.set()           # its runner sees "stopping" at once, not after its idle wait
+        _executor.stop_streams()       # its cached sessions end: their ranges close, their memory is freed
     _instance = _executor = None

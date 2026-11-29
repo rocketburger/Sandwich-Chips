@@ -26,7 +26,7 @@ them from here, and the running app knows only installed packages.
 | `cinema.metadata.franchises` | metadata: cross-media franchises and a title's other editions (Wikidata, CC0) | 2.0.1 |
 | `cinema.metadata.tenrai` | metadata: anime information (Tenrai) | 0.2.1 |
 | `cinema.identity.anibridge` | identity: cross-ids and one season's episode correspondence (AniBridge, MIT; NOTICE.md; metadata api 2; its data refreshed by a `cinema.datasets` provider) | 0.3.0 |
-| `cinema.downloader` | extension: keeps the datasets other chips declare fresh (`cinema.datasets` 1, through Cinema's `cinema.transfer` 1); opens chosen sources for Cinema's player and saves them to the folder you allow (`cinema.source-execution` 1 and its https handler, through Cinema's `cinema.media-transfer` 1; its Save row action and Saves page through `sources.actions`; host 1.4, 0.2.0 was host 1.3) | 0.2.2 |
+| `cinema.downloader` | extension: keeps the datasets other chips declare fresh (`cinema.datasets` 1, through Cinema's `cinema.transfer` 1); opens chosen sources for Cinema's player and saves them to the folder you allow (`cinema.source-execution` 1 and its https handler, through Cinema's `cinema.media-transfer` 1; its Save row action and Saves page through `sources.actions`; cached streams through Cinema's player connector, host 1.5; 0.2.2 was host 1.4, 0.2.0 host 1.3) | 0.3.0 |
 | `cinema.chapters.chaptersdb` | chapters (ChaptersDB; metadata api 2) | 0.2.0 |
 | `cinema.markers.theintrodb` | markers (TheIntroDB; metadata api 2; needs host 1.1) | 0.2.1 |
 | `cinema.editions.cadrame` | Accounts provider: access to Cadrame's public API (CC0), records only; Advanced Media reads what they mean | 0.2.1 |
