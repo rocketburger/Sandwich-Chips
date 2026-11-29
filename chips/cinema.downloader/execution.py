@@ -57,7 +57,20 @@ MEMORY_PREFERENCE, MEMORY_CHOICES_MIB, MEMORY_DEFAULT_MIB = 'stream_memory_mb', 
 DISK_PREFERENCE, DISK_CHOICES_MIB, DISK_DEFAULT_MIB = 'stream_disk_mb', (0, 1024, 2048, 4096), 0
 DISK_WRITES_PREFERENCE, DISK_WRITES_CHOICES_MIB, DISK_WRITES_DEFAULT_MIB = 'stream_disk_writes_mb', (2048, 8192, 32768), 8192
 DISK_LEDGER = 'disk_writes'
+#   Durability: the ledger is the module's own storage (cinema_extensions: written aside, then os.replace; no fsync). A
+#   grant saved before writing therefore survives a PROCESS crash; after a power loss or an OS crash the last grants may
+#   be lost, so the daily cap is claimed for process crashes only (and nothing is claimed about the drive's wear).
 _today = lambda: time.strftime('%Y-%m-%d', time.gmtime())   # the UTC day; tests substitute it
+
+
+def _valid_day(text):
+    """A real calendar date written YYYY-MM-DD (the only form the ledger writes)."""
+    if not isinstance(text, str) or len(text) != 10:
+        return False
+    try:
+        return time.strftime('%Y-%m-%d', time.strptime(text, '%Y-%m-%d')) == text
+    except ValueError:
+        return False
 MAX_SESSIONS, MAX_JOBS, MAX_QUEUED, MAX_SAVING = 4, 32, 16, 1
 RETRY_BASE, RETRY_MAX, RETRY_LIMIT = 30, 900, 6
 PROVIDER_DEADLINE = 30.0
@@ -421,17 +434,27 @@ class Executor(object):
         return self._choice(DISK_WRITES_PREFERENCE, DISK_WRITES_CHOICES_MIB, DISK_WRITES_DEFAULT_MIB) << 20
 
     def _ledger(self):
-        """(the ledger's day, bytes charged on it) with disk_lock held. The day never goes backwards (see DISK_LEDGER)."""
+        """(the ledger's day, bytes charged on it) with disk_lock held, or (None, None): FAIL CLOSED (no disk writes;
+        playback goes on from memory). The day never goes backwards (see DISK_LEDGER).
+        - A ledger genuinely ABSENT from the store (never written) is today with nothing charged.
+        - A ledger PRESENT but malformed (not an object; a day that is not a real YYYY-MM-DD date; a charge that is not a
+          non-negative int, a bool included) is never read as zero: it fails closed, so a damaged record can never give
+          back a day's budget. An unreadable store fails closed too."""
         try:
-            entry = (self.ctx.storage.get() or {}).get(DISK_LEDGER) or {}
+            store = self.ctx.storage.get()
         except Exception:
-            entry = None                                 # unreadable: refuse (see disk_grant), never assume zero
-        if entry is None:
             return None, None
-        stored = entry.get('day') if isinstance(entry, dict) and isinstance(entry.get('day'), str) else ''
-        day = max(_today(), stored)
-        charged = entry.get('charged') if isinstance(entry, dict) and day == stored else 0
-        return day, (charged if type(charged) is int and charged >= 0 else 0)
+        if not isinstance(store, dict):
+            return None, None
+        if DISK_LEDGER not in store:
+            return _today(), 0
+        entry = store[DISK_LEDGER]
+        if not isinstance(entry, dict) or not _valid_day(entry.get('day')) or type(entry.get('charged')) is not int or entry['charged'] < 0:
+            return None, None
+        today = _today()
+        if today > entry['day']:
+            return today, 0                              # a later day starts with nothing charged
+        return entry['day'], entry['charged']             # the same day, or a later one recorded (the clock went back)
 
     def disk_grant(self, day, want):
         """Write-ahead allowance for a reserve opened on `day`: at most `want` and what the day's budget has left, at least
