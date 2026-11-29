@@ -38,6 +38,7 @@ MEDIA = ('cinema.media-transfer', 1, 'cinema')
 PROVIDERS = 'cinema.media-provider'
 PLAYER = ('cinema.player-resource', 1, 'cinema')
 MAX_CACHED = 2
+RANGE_FETCHES_PER_MODULE = 3          # Cinema's stream pool (cinema.media-transfer/1 describe: fetches_per_owner)
 # The memory budget per cached stream (0.3.1): the user's choice in Settings (the manifest's declared preference, kept in
 # this module's own storage), read when a NEW cached session opens; a session keeps the budget it opened with.
 MEMORY_PREFERENCE, MEMORY_CHOICES_MIB, MEMORY_DEFAULT_MIB = 'stream_memory_mb', (128, 256, 512), 256
@@ -137,6 +138,7 @@ class Executor(object):
         self.jobs = OrderedDict()
         self.cached = OrderedDict()     # session -> (CachedSession, resource id)
         self._streaming = None
+        self._slots = None              # the extra-fetch slots shared by its cached sessions (0.3.2)
         self._load()
 
     # ---- storage (no address, header value or secret is ever kept) ---------------------------------------------------
@@ -325,8 +327,11 @@ class Executor(object):
         def reacquire(current):
             fresh = self._reacquire(current)
             return fresh
+        if self._slots is None:
+            self._slots = streaming.StreamSlots(spare=max(0, RANGE_FETCHES_PER_MODULE - MAX_CACHED))
         live = streaming.CachedSession(session, request, self.media, facts['size'], validators, reacquire, log=self.ctx.log,
-                                       memory_max=self.memory_budget())   # snapshot: this session keeps it
+                                       memory_max=self.memory_budget(),   # snapshot: this session keeps it
+                                       slots=self._slots)
         published = _value(player.publish({'session': session, 'size': facts['size'],
                                            'mime': (facts.get('mime') or request['stated'].get('mime') or 'application/octet-stream')[:60]}))
         if not published:

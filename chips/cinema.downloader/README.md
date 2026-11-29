@@ -126,7 +126,34 @@ The full acceptance suite is in Cinema's `tests/test_source_execution.py`. It co
 - [x] **The same file or nothing.** A refresh, a reacquisition or an attached save must name the selected path and size; otherwise the answer is `content_changed`.
 - [x] **No secrets kept.** Saves store no address, header value, cookie or credential.
 
-## 0.3.1 (2026-11-29; source, unpublished)
+## 0.3.2 (2026-11-29; source, unpublished)
+
+- **Adaptive parallel ranges, at most two fetches per stream,** through Cinema's existing range IO. It starts with one fetch.
+- **When a second fetch starts,** all of these must hold:
+  - the representation is pinned (its validator is known);
+  - the first fetch was saturated under demand (the player waited, or the usable reserve shrank) over a 1 s window;
+  - no hold is in force;
+  - a spare slot is free among this Downloader's cached streams (`StreamSlots`). Cinema allows 3 range reads per module; each stream's first fetch has its own slot, so no stream is starved.
+- **Judging a second fetch:** by **usable delivery**, meaning how fast the contiguous ready edge advances (bytes beyond a gap never count), once it has completed a range.
+  - It must beat one fetch's rate by 25%. Otherwise the stream goes back to one fetch, its speculative rest is cancelled, and a hold starts at 4 s and doubles up to 60 s.
+  - A clear loss (below 75%) ends the trial at once.
+  - Busy, Retry-After or a network failure means back to one fetch at once.
+- **Correctness:**
+  - each fetch claims a range that never overlaps a held span or another live claim;
+  - every claim is reserved against the SAME per-stream budget (128/256/512 MiB), so held plus reserved bytes stay within it whatever the worker count;
+  - a waiting read preempts speculative work;
+  - a seek cancels and closes obsolete fetches, and their late bytes are discarded;
+  - a refused link is reacquired once for both workers (a revision);
+  - Retry-After and back-off are one barrier for both workers that nothing shortens;
+  - release closes every fetch, including blocked ones;
+  - Cinema's `busy` is backpressure, never a source failure (bounded).
+- **Evidence (offline, `tests/test_downloader_parallel_ranges.py`, 9 tests; 3.11 and Kodi's 3.8.15):**
+  - **One origin limited to 8 MiB/s per connection,** read as fast as served for 3 s: 46.7 MB against 24.9 MB with one fetch, and the next 24 MiB took 1.59 s against 3.05 s.
+  - **One origin limited to 8 MiB/s in total:** 33.3 MB against 33.0 MB with one fetch, after 2 trials and 2 drops back to one.
+  - Further cases cover overlap, the budget, two sessions sharing the pool, busy, seek with late completions, tail metadata, concurrent expiry (and a changed validator), the shared barrier, and release while both fetches are blocked.
+- **Limits:** no native run; real origins differ from these controlled ones; no hedged duplicate requests.
+
+## 0.3.1 (2026-11-29; published serial 9)
 
 - **Memory per stream:** a Settings choice (Settings > its options) of **128, 256 or 512 MiB**, default **256 MiB**, which is 0.3.0's fixed budget.
   - It is the existing chip preference machinery: a declared `preferences` entry, kept in its own storage as `stream_memory_mb`.

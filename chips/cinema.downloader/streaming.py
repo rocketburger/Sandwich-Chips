@@ -21,6 +21,17 @@ What it owns (all policy, none of it in Cinema):
   Last-Modified a refreshed link cannot be proven to be the same bytes: the session then fails honestly (H2), nothing is
   spliced.
 - release: everything ends on release(), the executor's stop or a fatal failure: the range is closed, the store freed.
+- 0.3.2 (2026-11-29), adaptive parallel ranges: one coordinator per session and two FIXED workers. Each worker claims a
+  range (single-flight, gap-aware, never overlapping a held span or another live claim) and every claim is reserved
+  against the SAME per-stream memory budget, so retained plus reserved bytes stay within it whatever the worker count.
+  A second fetch starts only for an established representation (its validator is known), only while one fetch was
+  saturated under demand (the player waited, or the usable reserve shrank), and only if a spare slot is free among the
+  executor's sessions (StreamSlots; Cinema's pool is 3 per module). It must raise USABLE delivery (how fast the
+  contiguous ready edge advances; bytes beyond a gap do not count) by ADAPT_GAIN within ADAPT_TRIAL windows, and a trial
+  window below the one-fetch rate ends it at once, or the stream goes back to one fetch for a hold that doubles (bounded); any
+  pushback (busy, Retry-After, a network failure) goes back to one at once. A waiting read preempts speculative work; a
+  seek cancels and closes obsolete fetches, and their late bytes are discarded; a refused link is reacquired ONCE for all
+  workers (a revision), and Retry-After or back-off is one barrier for every worker that nothing shortens.
 - corrections (2026-11-29 review): the store holds non-overlapping bounded segments (no duplication from overlapping
   retention windows; no whole-cache copy per read), and back-off and Retry-After are a monotonic deadline that reads and
   seeks cannot shorten.
@@ -171,15 +182,52 @@ class Store(object):
         self.starts, self.pieces, self.bytes, self._kept = [], [], 0, None
 
 
+PARALLEL_MAX = 2                      # at most two fetches per stream (0.3.2)
+ADAPT_WINDOW = 1.0                    # seconds of observation behind each adaptation decision
+ADAPT_TRIAL = 2                       # windows a second fetch is given to prove it raises delivery
+ADAPT_GAIN = 1.25                     # ... by at least this factor over one fetch's measured delivery
+ADAPT_LOSS = 0.75                     # a trial window this far below one fetch's rate is a clear loss: stop at once
+SATURATED = 0.8                       # the first fetch was active this share of a window: one connection is the limit
+HOLD_MIN, HOLD_MAX = 4.0, 60.0        # after a second fetch did not help, or the origin pushed back: no new trial before
+BUSY_WAIT, BUSY_LIMIT = 0.25, 120     # Cinema's stream pool was full: wait, never count it as a source failure (bounded)
+
+
+class StreamSlots(object):
+    """The EXTRA fetch slots shared by all cached sessions of one executor. Cinema's range pool allows 3 open fetches per
+    module (6 in all); each session's FIRST fetch always has its own slot (at most MAX_CACHED sessions), and a second fetch
+    takes a spare slot only when one is free, never waiting for it: no session can be starved by another's extra work."""
+
+    def __init__(self, spare=1):
+        self.lock = threading.Lock()
+        self.spare = spare
+        self.held = {}
+
+    def take(self, owner):
+        with self.lock:
+            if self.spare <= 0:
+                return False
+            self.spare -= 1
+            self.held[owner] = self.held.get(owner, 0) + 1
+            return True
+
+    def give(self, owner):
+        with self.lock:
+            if self.held.get(owner, 0) > 0:
+                self.held[owner] -= 1
+                self.spare += 1
+
+
 class CachedSession(object):
     def __init__(self, session, request, media, size, validators, reacquire, memory_max=None, sleep=time.sleep, log=lambda t: None,
-                 clock=time.monotonic):
+                 clock=time.monotonic, slots=None):
         """media: the executor's cinema.media-transfer/1 handle; reacquire(request) -> a fresh request for the same selection
-        or None (the executor's bounded reacquisition; raises when the provider now offers another file)."""
+        or None (the executor's bounded reacquisition; raises when the provider now offers another file). slots: the
+        executor's StreamSlots (a private one when absent)."""
         self.session, self.request, self.media, self.size = session, request, media, size
         self.validators = {k: v for k, v in (validators or {}).items() if v}
         self.reacquire, self.sleep, self.log, self.clock = reacquire, sleep, log, clock
-        self.not_before = 0.0               # no origin request before this (monotonic): Retry-After and back-off
+        self.slots = slots or StreamSlots(1)
+        self.not_before = 0.0               # no origin request before this (monotonic): Retry-After and back-off, all workers
         self.memory_max = max(memory_max or MEMORY_MAX, 4 * MAX_CHUNK + REWIND + META_ALLOWANCE)
         self.forward = self.memory_max - REWIND - META_ALLOWANCE - MAX_CHUNK
         self.store = Store()
@@ -191,13 +239,33 @@ class CachedSession(object):
         self.readers = {}                   # reader -> (playback, generation) when it was first seen
         self.refusals = 0                   # link refusals since the last good range
         self.meta = []                      # metadata ranges [start, end) kept, newest last
-        self.inflight = 0
+        self.claims = {}                    # worker -> its claim: {start, end, position, generation, revision, fetch, cancelled}
+        self.closing = []                   # fetch handles to close outside the lock (seek, preemption, release)
+        self.revision, self.refreshing = 0, False
         self.chunk = MIN_CHUNK
+        self.failures, self.backoff, self.busy = 0, BACKOFF_FIRST, 0
+        # adaptation: how many fetches may run, and what was observed
+        self.parallel, self.hold, self.hold_until = 1, HOLD_MIN, 0.0
+        self.base_rate, self.trial, self.trial_done = None, [], 0
+        self._window_reset(clock())
         self.state, self.code = 'ready', None
-        self.fetch = None
-        self.stats = dict(fetched=0, ranges=0, cancelled=0, reconnects=0, refreshed=0, peak=0)
-        self.thread = threading.Thread(target=self._run, name='downloader-stream', daemon=True)
-        self.thread.start()
+        self.stats = dict(fetched=0, ranges=0, cancelled=0, reconnects=0, refreshed=0, peak=0, escalations=0, downshifts=0,
+                          busy=0, max_parallel=0, discarded=0)
+        self.threads = [threading.Thread(target=self._worker, args=(i,), name='downloader-stream-%d' % i, daemon=True)
+                        for i in range(PARALLEL_MAX)]
+        self.thread = self.threads[0]
+        for thread in self.threads:
+            thread.start()
+
+    @property
+    def inflight(self):
+        """Bytes reserved for ranges in flight, ALL workers (what is not committed yet)."""
+        return sum(c['end'] - c['position'] + 1 for c in self.claims.values())
+
+    @property
+    def established(self):
+        """The representation is pinned (its size and a validator), so more than one fetch may read it."""
+        return bool(self.validators)
 
     # ---- the reader side (Cinema's connector) --------------------------------------------------------------------------
     def read(self, offset, most, wait, reader=None):
@@ -224,11 +292,16 @@ class CachedSession(object):
             playback = playback and current
             wait_entry = (offset, generation)
             self.waiting.append(wait_entry)
+            if current and self.store.available(offset) == 0:
+                self._preempt_for(offset)
+            self._close_pending()
             self.cond.notify_all()
             try:
                 while self.store.available(offset) == 0:
                     if self.state != 'ready':
                         raise Ended(self.code or 'session_ended')
+                    if playback:
+                        self.win_waited = True      # the player waited: demand outran delivery
                     left = deadline - time.monotonic()
                     if left <= 0:
                         raise Unavailable()
@@ -249,7 +322,7 @@ class CachedSession(object):
         if self.cursor is None:
             self.cursor = offset
             return True
-        frontier = self.store.first_missing(self.cursor)
+        frontier = self._free_from(self.cursor)
         if self.cursor - REWIND <= offset <= max(frontier, self.cursor) + MIN_CHUNK:
             return True
         zone = self._zone(offset)
@@ -261,9 +334,13 @@ class CachedSession(object):
             while sum(b - a for a, b in self.meta) > META_ALLOWANCE:
                 self.meta.pop(0)
             return False
-        self.generation += 1                # a seek: obsolete speculative work ends
+        self.generation += 1                # a seek: obsolete speculative work ends, its fetches are closed now
         self.cursor = offset
         self.chunk = MIN_CHUNK
+        self._window_reset(self.clock())    # observations across a seek say nothing about delivery
+        for claim in self.claims.values():
+            if not self._wanted(claim['position']):
+                self._cancel(claim)
         self._evict()
         return True
 
@@ -277,94 +354,241 @@ class CachedSession(object):
         ranges = [self._window()] + list(self.meta) + [(o, min(self.size, o + META_CHUNK)) for o, g in self.waiting if g == self.generation]
         self.store.keep(ranges)
 
-    # ---- the fetcher -----------------------------------------------------------------------------------------------------
-    def _target(self):
-        """(start, end, generation) of the next range to fetch, or None when there is nothing to do now."""
-        for offset, generation in reversed(self.waiting):   # the newest wait first: that is what the player reads now
-            if generation != self.generation:
-                continue                                    # a reader from before a seek (its connection is going away)
-            if self.store.available(offset) == 0:
-                return self._span(offset, META_CHUNK if offset != self.cursor and not self._in_window(offset) else self.chunk)
-        if self.cursor is None:
-            return self._span(0, MIN_CHUNK) if self.store.bytes == 0 else None   # the file's start, before the first read
-        start = self.store.first_missing(self.cursor)
-        if start >= self.size or start - self.cursor >= self.forward:
-            return None
-        return self._span(start, self.chunk)
-
     def _in_window(self, offset):
         lo, hi = self._window()
         return lo <= offset < hi
 
-    def _span(self, start, length):
-        end = min(self.size, start + length)
-        nxt = self.store.next_start(start)
-        if nxt is not None:
-            end = min(end, nxt)
-        if self.store.bytes + (end - start) > self.memory_max:
-            self._evict()
-            if self.store.bytes + (end - start) > self.memory_max:
-                end = start + max(0, self.memory_max - self.store.bytes)
-        return (start, end - 1, self.generation) if end > start else None
+    def _wanted(self, position):
+        """Whether bytes at position still serve the reader after a seek (in its window or a current wait)."""
+        return self._in_window(position) or any(o <= position < o + META_CHUNK for o, g in self.waiting if g == self.generation)
 
-    def _run(self):
-        failures, backoff = 0, BACKOFF_FIRST
+    # ---- claims: single-flight, gap-aware reservations of the same memory budget -----------------------------------------
+    def _claimed(self, position):
+        return next((c for c in self.claims.values() if c['position'] <= position <= c['end'] and not c['cancelled']), None)
+
+    def _free_from(self, position):
+        """The first byte at or after position that is neither held nor claimed by a live fetch."""
+        while position < self.size:
+            position = self.store.first_missing(position)
+            claim = self._claimed(position)
+            if claim is None:
+                return position
+            position = claim['end'] + 1
+        return position
+
+    def _bound(self, start):
+        """Where a range from start must stop: the next held span or the next live claim (no overlap)."""
+        stops = [self.store.next_start(start)] + [c['position'] for c in self.claims.values() if c['position'] > start and not c['cancelled']]
+        stops = [s for s in stops if s is not None]
+        return min(stops) if stops else self.size
+
+    def _span(self, start, length):
+        end = min(self.size, start + length, self._bound(start))
+        if self.store.bytes + self.inflight + (end - start) > self.memory_max:
+            self._evict()
+            room = self.memory_max - self.store.bytes - self.inflight
+            end = start + max(0, min(end - start, room))
+        return (start, end - 1) if end > start else None
+
+    def _target(self):
+        """(start, end) of the next range for a free worker, or None: a current-generation wait no live fetch covers comes
+        first (the newest first), then the file's start before the first read, then the nearest gap ahead of the cursor."""
+        for offset, generation in reversed(self.waiting):
+            if generation != self.generation or self.store.available(offset) or self._claimed(offset):
+                continue
+            return self._span(offset, META_CHUNK if offset != self.cursor and not self._in_window(offset) else self.chunk)
+        if self.cursor is None:
+            return self._span(0, MIN_CHUNK) if self.store.bytes == 0 and not self.claims else None
+        start = self._free_from(self.cursor)
+        if start >= self.size or start - self.cursor >= self.forward:
+            return None
+        return self._span(start, self.chunk)
+
+    def _cancel(self, claim):
+        if not claim['cancelled']:
+            claim['cancelled'] = True
+            self.stats['cancelled'] += 1
+            if claim['fetch'] is not None:
+                self.closing.append(claim['fetch'])
+
+    def _preempt_for(self, offset):
+        """A wait no live fetch covers, with every allowed worker busy on speculative ranges: the speculative claim farthest
+        ahead is cancelled (its fetch closed), so the waiting read is served next."""
+        if self._claimed(offset):
+            return
+        busy = [c for c in self.claims.values() if not c['cancelled']]
+        if len(busy) < self._allowed():
+            return
+        speculative = [c for c in busy if not any(c['position'] <= o <= c['end'] for o, g in self.waiting if g == self.generation)]
+        if speculative:
+            self._cancel(max(speculative, key=lambda c: c['position']))
+
+    def _close_pending(self):
+        """Closes the collected fetch handles OUTSIDE the lock (the cond is re-taken after); a blocked read then ends."""
+        if not self.closing:
+            return
+        handles, self.closing = self.closing, []
+        self.cond.release()
+        try:
+            for fetch in handles:
+                try:
+                    self.media.range_close({'fetch': fetch})
+                except Exception:
+                    pass
+        finally:
+            self.cond.acquire()
+
+    # ---- adaptation (bounded; from what was actually observed) ---------------------------------------------------------
+    def _allowed(self):
+        return self.parallel if self.established else 1
+
+    def _window_reset(self, now):
+        self.win_start, self.win_bytes, self.win_active, self.win_waited = now, 0, [0.0] * PARALLEL_MAX, False
+        self.win_reserve, self.win_frontier = None, None
+
+    def _frontier(self):
+        """The contiguous ready edge: the cursor plus its usable reserve (what the player can read without a gap)."""
+        return self.cursor + self._reserve() if self.cursor is not None else 0
+
+    def _reserve(self):
+        """Contiguous USABLE bytes ready ahead of the cursor (bytes beyond a gap are not reserve)."""
+        return self.store.available(self.cursor) if self.cursor is not None else 0
+
+    def _adapt(self):
+        """At the end of each observation window: delivered bytes per second, how busy the first fetch was, and whether
+        the player waited or the usable reserve shrank. One fetch saturated under demand -> try a second (not during a
+        hold); a second that did not raise delivery by ADAPT_GAIN within ADAPT_TRIAL windows -> back to one, with a
+        growing hold; no demand -> back to one, without penalty."""
+        now = self.clock()
+        if self.win_reserve is None:
+            self.win_reserve, self.win_frontier = self._reserve(), self._frontier()
+        elapsed = now - self.win_start
+        if elapsed < ADAPT_WINDOW:
+            return
+        # USABLE delivery: how fast the contiguous ready edge advanced (bytes beyond a gap do not count). A second fetch
+        # that only fills ahead while slowing the range the player needs next (a shared, aggregate-limited origin) shows
+        # here as no gain, and is dropped.
+        rate = max(0, self._frontier() - self.win_frontier) / elapsed
+        saturated = self.win_active[0] / elapsed >= SATURATED
+        reserve = self._reserve()
+        pressure = self.win_waited or (reserve < self.win_reserve and reserve < self.forward)
+        if self.parallel == 1:
+            if self.established and pressure and saturated and now >= self.hold_until:
+                self.parallel, self.base_rate, self.trial, self.trial_done = 2, rate, [], 0
+                self.stats['escalations'] += 1
+                self.cond.notify_all()
+        else:
+            if not pressure:
+                self.parallel, self.trial = 1, []           # nothing to gain now: back to one, no penalty
+            else:
+                self.trial.append(rate)
+                # Progress with two fetches is lumpy (the ready edge jumps when the nearer range completes), so a trial
+                # is judged once the second fetch has completed a range (at most 4 x ADAPT_TRIAL windows); only a clear
+                # loss ends it before that.
+                judged = len(self.trial) >= ADAPT_TRIAL and (self.trial_done > 0 or len(self.trial) >= 4 * ADAPT_TRIAL)
+                if self.base_rate is not None and rate < self.base_rate * ADAPT_LOSS:
+                    self._downshift()
+                elif judged:
+                    average = sum(self.trial) / len(self.trial)
+                    if self.base_rate is not None and average < self.base_rate * ADAPT_GAIN:
+                        self._downshift()
+                    else:
+                        self.hold = HOLD_MIN                # it helps: keep two, and forget past holds
+        self._window_reset(now)
+        self.win_reserve, self.win_frontier = reserve, self._frontier()
+
+    def _downshift(self):
+        """Back to one fetch, and no new trial before a hold that doubles each time (bounded): pushback or no gain."""
+        if self.parallel > 1:
+            self.stats['downshifts'] += 1
+            for index, claim in self.claims.items():
+                if index > 0 and not any(claim['position'] <= o <= claim['end'] for o, g in self.waiting if g == self.generation):
+                    self._cancel(claim)             # its speculative rest would keep sharing the origin with what the player needs
+        self.parallel, self.trial = 1, []
+        self.hold_until = self.clock() + self.hold
+        self.hold = min(HOLD_MAX, self.hold * 2)
+
+    # ---- the workers ---------------------------------------------------------------------------------------------------
+    def _worker(self, index):
         while True:
             with self.cond:
+                claim, extra = None, False
                 while self.state == 'ready':
-                    target = self._target()
-                    if target is not None:
-                        break
-                    self.cond.wait(0.5)
+                    self._adapt()
+                    if index >= self._allowed() or self.clock() < self.not_before:
+                        self.cond.wait(0.25)       # not allowed now, or the shared barrier (Retry-After, back-off) holds
+                        continue
+                    span = self._target()
+                    if span is None:
+                        self.cond.wait(0.25)
+                        continue
+                    if index > 0:
+                        if not self.slots.take(self):
+                            self.cond.wait(0.25)   # no spare slot among the sessions: one fetch here, no waiting for it
+                            continue
+                        extra = True
+                    now = self.clock()
+                    claim = dict(start=span[0], end=span[1], position=span[0], generation=self.generation, revision=self.revision,
+                                 request=self.request, fetch=None, cancelled=False, last=now)
+                    self.claims[index] = claim
+                    self.stats['max_parallel'] = max(self.stats['max_parallel'], len(self.claims))
+                    self.stats['peak'] = max(self.stats['peak'], self.store.bytes + self.inflight)
+                    break
                 if self.state != 'ready':
                     return
-                self.inflight = target[1] - target[0] + 1
             try:
-                outcome = self._fetch(*target)
+                outcome = self._fetch(index, claim)
             except Exception:                  # the instance ended (its handles refuse) or Cinema's IO went away
                 outcome = 'ended' if self.state != 'ready' else self._fail('failed')
             with self.cond:
-                self.inflight = 0
-                self.stats['peak'] = max(self.stats['peak'], self.store.bytes)
-            if outcome in ('done', 'superseded'):
-                failures, backoff = 0, BACKOFF_FIRST
-                if outcome == 'done':
-                    self.chunk = min(MAX_CHUNK, self.chunk * 2)
-                continue
-            if outcome == 'ended':
-                return
-            failures += 1
-            self.chunk = MIN_CHUNK
-            server_wait = isinstance(outcome, (int, float)) and not isinstance(outcome, bool)
-            if failures > MAX_ATTEMPTS:
-                return self._fail('rate_limited' if server_wait else 'network')
-            wait = outcome if server_wait else backoff
-            backoff = min(BACKOFF_MAX, backoff * 2)
-            self._cool_down(wait)
-
-    def _cool_down(self, seconds):
-        """No range is asked of the origin before a MONOTONIC deadline: a reader's notification, a seek or a metadata read
-        wakes this wait but never shortens it (0.3.0 correction: a Retry-After was cut short by every read). Only release(),
-        stop or a failure end it at once."""
-        with self.cond:
-            self.stats['reconnects'] += 1
-            self.not_before = max(self.not_before, self.clock() + seconds)
-            while self.state == 'ready':
-                left = self.not_before - self.clock()
-                if left <= 0:
+                self.claims.pop(index, None)
+                if extra:
+                    self.slots.give(self)
+                self._close_pending()              # whatever a failure, seek or preemption left to close
+                self.cond.notify_all()
+                if outcome in ('done', 'superseded', 'retry'):
+                    if outcome == 'done':
+                        self.chunk = min(MAX_CHUNK, self.chunk * 2)
+                        if index > 0:
+                            self.trial_done += 1
+                    continue
+                if outcome == 'ended':
                     return
-                self.cond.wait(min(left, 0.25))
+                if outcome == 'busy':
+                    self.busy += 1
+                    self.stats['busy'] += 1
+                    self._downshift()
+                    if self.busy > BUSY_LIMIT and index == 0:
+                        self._fail('busy')
+                        return
+                    self.cond.wait(BUSY_WAIT)
+                    continue
+                self.failures += 1
+                self.chunk = MIN_CHUNK
+                self._downshift()
+                server_wait = isinstance(outcome, (int, float)) and not isinstance(outcome, bool)
+                if self.failures > MAX_ATTEMPTS:
+                    self._fail('rate_limited' if server_wait else 'network')
+                    return
+                wait = outcome if server_wait else self.backoff
+                if not server_wait:
+                    self.backoff = min(BACKOFF_MAX, self.backoff * 2)
+                self.stats['reconnects'] += 1
+                self.not_before = max(self.not_before, self.clock() + wait)   # a barrier only ever extended
 
-    def _fetch(self, start, end, generation):
-        """'done', 'superseded' (a seek made it obsolete), 'ended', 'failed', or seconds to wait (Retry-After)."""
-        answer = self.media.range_open({'request': self.request, 'start': start, 'end': end, 'expect_size': self.size,
-                                        'validators': self.validators})
+    def _fetch(self, index, claim):
+        """'done', 'superseded', 'retry' (a newer link exists), 'busy', 'ended', 'failed', or seconds to wait."""
+        answer = self.media.range_open({'request': claim['request'], 'start': claim['start'], 'end': claim['end'],
+                                        'expect_size': self.size, 'validators': self.validators})
         value = answer.get('value') if isinstance(answer, dict) and answer.get('state') == 'ok' else None
         if value is None:
-            return 'failed' if (answer or {}).get('code') in ('busy', None) else self._fail((answer or {}).get('code') or 'failed')
+            code = (answer or {}).get('code')
+            if code == 'busy':
+                return 'busy'
+            return 'failed' if code is None else self._fail(code)
         outcome = value.get('outcome')
         if outcome == 'link_refused':
-            return self._refresh()
+            return self._refresh(claim['revision'])
         if outcome == 'rate_limited':
             return float(value.get('retry_after') or BACKOFF_MAX)
         if outcome in ('validator_changed', 'size_changed'):
@@ -373,33 +597,47 @@ class CachedSession(object):
             return self._fail('unsupported_range' if outcome != 'address_refused' else 'link_refused')
         if outcome != 'ok':
             return 'failed'
-        if not self.validators:
-            self.validators = {k: v for k, v in (value.get('validators') or {}).items() if v}
-        self.refusals = 0
-        fetch, position = value['fetch'], start
+        fetch, position = value['fetch'], claim['start']
         with self.cond:
-            self.fetch = fetch
+            if not self.validators:
+                self.validators = {k: v for k, v in (value.get('validators') or {}).items() if v}
+            self.refusals = 0
+            claim['fetch'] = fetch
             self.stats['ranges'] += 1
+            stale = self.state != 'ready' or claim['cancelled']
         try:
-            while position <= end:
+            if stale:
+                return 'ended' if self.state != 'ready' else 'superseded'
+            while position <= claim['end']:
                 with self.cond:
                     if self.state != 'ready':
                         return 'ended'
-                    if generation != self.generation and not self._wanted(position):
-                        self.stats['cancelled'] += 1
+                    if claim['cancelled'] or (claim['generation'] != self.generation and not self._wanted(position)):
+                        self._cancel(claim)
                         return 'superseded'
                 piece = self.media.range_read({'fetch': fetch, 'max': READ_PIECE})
                 got = piece.get('value') if isinstance(piece, dict) and piece.get('state') == 'ok' else None
-                if got is None or got.get('outcome') != 'ok' or not got.get('data'):
-                    return 'failed' if position <= end else 'done'
-                data = got['data']
                 with self.cond:
                     if self.state != 'ready':
                         return 'ended'
+                    if claim['cancelled']:
+                        if got and got.get('data'):
+                            self.stats['discarded'] += len(got['data'])   # a late completion: never committed
+                        return 'superseded'
+                    if got is None or got.get('outcome') != 'ok' or not got.get('data'):
+                        return 'failed'
+                    data = got['data']
+                    now = self.clock()
                     self.store.commit(position, data)
+                    claim['position'] = position + len(data)
+                    self.win_bytes += len(data)
+                    if index < len(self.win_active):
+                        self.win_active[index] += max(0.0, now - claim['last'])
+                    claim['last'] = now
                     self.stats['fetched'] += len(data)
-                    self.inflight = max(0, self.inflight - len(data))
                     self.stats['peak'] = max(self.stats['peak'], self.store.bytes + self.inflight)
+                    self.failures, self.backoff, self.busy = 0, BACKOFF_FIRST, 0
+                    self._adapt()
                     self.cond.notify_all()
                 position += len(data)
                 if got.get('done'):
@@ -407,53 +645,75 @@ class CachedSession(object):
             return 'done'
         finally:
             with self.cond:
-                self.fetch = None
+                claim['fetch'] = None
             try:
                 self.media.range_close({'fetch': fetch})
             except Exception:
                 pass
 
-    def _wanted(self, position):
-        """Whether bytes at position still serve the reader after a seek (in its window or a wait)."""
-        return self._in_window(position) or any(o <= position < o + META_CHUNK for o, g in self.waiting if g == self.generation)
-
-    def _refresh(self):
-        """The link was refused: one bounded reacquisition, used only if the representation is provably the same."""
-        if not self.validators:
-            return self._fail('link_changed')          # H2: nothing proves a refreshed link serves the same bytes
-        self.refusals += 1
-        if self.refusals > 1:
-            return self._fail('link_refused')          # refused again right after a reacquisition
-        try:
-            fresh = self.reacquire(self.request)
-        except Exception:
-            return self._fail('content_changed')
-        if fresh is None:
-            return self._fail('link_refused')
+    def _refresh(self, revision):
+        """The link was refused. ONE reacquisition for all workers (single-flight): a worker whose refusal is older than the
+        current link just retries with it; one that arrives during a refresh waits for it. The fresh link is used only if
+        the representation is provably the same (range_open with the recorded size AND validators)."""
         with self.cond:
+            while self.refreshing and self.state == 'ready':
+                self.cond.wait(0.25)
+            if self.state != 'ready':
+                return 'ended'
+            if self.revision != revision:
+                return 'retry'                              # someone already refreshed: use the newer link
+            if not self.validators:
+                return self._fail_locked('link_changed')    # H2: nothing proves a refreshed link serves the same bytes
+            self.refusals += 1
+            if self.refusals > 1:
+                return self._fail_locked('link_refused')    # refused again right after a reacquisition
+            self.refreshing = True
+            current = self.request
+        fresh, problem = None, None
+        try:
+            fresh = self.reacquire(current)
+        except Exception:
+            problem = 'content_changed'
+        with self.cond:
+            self.refreshing = False
+            self.cond.notify_all()
+            if problem or fresh is None:
+                return self._fail_locked(problem or 'link_refused')
             self.request = fresh
+            self.revision += 1
             self.stats['refreshed'] += 1
-        return 'failed'                                 # retried at once: range_open with the recorded size and validators
+        return 'retry'
+
+    def _fail_locked(self, code):
+        if self.state == 'ready':
+            self.state, self.code = 'failed', code
+            self.log('stream session failed: %s' % code)
+        self.store.clear()
+        for claim in self.claims.values():
+            self._cancel(claim)
+        self.cond.notify_all()
+        return 'ended'
 
     def _fail(self, code):
         with self.cond:
-            if self.state == 'ready':
-                self.state, self.code = 'failed', code
-                self.log('stream session failed: %s' % code)
-            self.store.clear()
-            self.cond.notify_all()
+            self._fail_locked(code)
+            self._close_pending()
         return 'ended'
 
     def release(self):
+        """Ends the session: every fetch is closed (a blocked read ends), every reservation released, nothing more scheduled."""
         with self.cond:
             if self.state == 'ready':
                 self.state, self.code = 'released', 'session_ended'
+            for claim in self.claims.values():
+                self._cancel(claim)
             self.store.clear()
             self.meta, self.cursor = [], None
             self.cond.notify_all()
+            self._close_pending()
 
     def status(self):
         with self.cond:
-            reserve = self.store.first_missing(self.cursor) - self.cursor if self.cursor is not None else 0
+            reserve = self._reserve()
             return dict(mode='cached', state=self.state if self.state != 'ready' else 'ready', reserve_bytes=max(0, reserve),
-                        memory_bytes=self.store.bytes, code=self.code)
+                        memory_bytes=self.store.bytes, code=self.code, fetches=len(self.claims), parallel=self._allowed())
