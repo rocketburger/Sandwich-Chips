@@ -59,6 +59,15 @@ What it owns (all policy, none of it in Cinema):
   start). Playback priority: the reserve never makes the player wait (a full queue drops a block, counted) and its fetches
   run only after playback's and a save's demand.
 
+- 0.6.0 (2026-11-29, Step 4; Cinema research/SESSION-FRAMES-2026-11-29.md): FRAME READERS. Cinema's connector asks
+  read{purpose: "frame"} for the engine's frame-extracting reader of this session (its own demuxer and decoder: the
+  container's index decides which bytes, the decoded frame's own PTS which picture). frame_read serves them from the SAME
+  store, representation and lineage as a SIDE reader: it never classifies, moves or seeks the player's position, never
+  bumps the generation, and never ends a player's wait. Its holes are fetched after the player's demand, the player's
+  read-ahead while its reserve is low, and a save's waits, in FRAME_CHUNK ranges, at most FRAME_BUDGET fetched per session
+  (then frame holes answer "not yet" and the engine's own budget ends that frame); what it read is kept a little
+  (FRAME_KEEP from each read, sharing the metadata allowance META_ALLOWANCE with index reads: the RAM window is unchanged). The Downloader sees byte offsets only; which times or chapters are wanted is the frame consumer's.
+
 Python 3.8 (Kodi's): standard library only."""
 import bisect
 import collections
@@ -78,6 +87,9 @@ SAVE_KEEP = 16 << 20                  # 0.4.0: bytes kept (and fetched ahead, wi
 SAVE_YIELD = 16 << 20                 # 0.4.0: below this ready playback reserve, playback read-ahead outranks a save's hole
 BLOCK = 1 << 20                       # 0.5.0: the disk reserve's unit (one scratch write, one slot, one digest)
 DISK_QUEUE = 8                        # 0.5.0: blocks waiting for the writer (copies, inside the per-stream memory budget)
+FRAME_KEEP = 2 << 20                  # 0.6.0: kept from each frame read (the demuxer reads on from there)
+FRAME_BUDGET = 64 << 20               # 0.6.0: bytes a session may FETCH for frame readers in all
+FRAME_CHUNK = 1 << 20                 # 0.6.0: one frame hole's range
 DISK_GRANT = 64 << 20                 # 0.5.0: the write-ahead allowance asked of the executor's ledger at a time
 
 
@@ -604,7 +616,10 @@ class CachedSession(object):
         self.state, self.code = 'ready', None
         self.stats = dict(fetched=0, ranges=0, cancelled=0, reconnects=0, refreshed=0, peak=0, escalations=0, downshifts=0,
                           busy=0, max_parallel=0, discarded=0, save_served=0, save_fetched=0, save_refetched=0, from_partial=0,
-                          backing_discarded=0, disk_served=0, disk_offered=0, disk_refused=0, disk_discarded=0)
+                          backing_discarded=0, disk_served=0, disk_offered=0, disk_refused=0, disk_discarded=0,
+                          frame_reads=0, frame_served=0, frame_fetched=0, frame_refused=0)
+        self.frames = []                    # 0.6.0: [start, end) kept for frame readers, newest last (shares META_ALLOWANCE)
+        self.frame_waiting = []             # 0.6.0: offsets frame readers wait on, newest last
         # 0.4.0 correction (R1): the source lineages THIS session validated itself (its opening request, probed by Cinema's
         # IO, and every request a range_open then accepted under the recorded size and validators: a reacquired link
         # joins only that way). In memory only: a fingerprint, never an address.
@@ -730,6 +745,56 @@ class CachedSession(object):
             self.backing_reach = max(self.backing_reach, durable)
         return data or None
 
+    # ---- 0.6.0: frame readers (a side reader of the same session; never the player's position) -------------------------------
+    def frame_read(self, offset, most, wait):
+        """Bytes at offset for the engine's frame reader, waiting at most `wait` s. Never classified, never the cursor,
+        never a new generation: the player's position and read-ahead are untouched. Unavailable when nothing is there yet
+        in time, or at once when its fetch budget is spent and nothing holds those bytes."""
+        if not 0 <= offset < self.size:
+            raise Ended('out_of_range')
+        deadline = time.monotonic() + max(0.0, wait)
+        with self.cond:
+            if self.state != 'ready':
+                raise Ended(self.code or 'session_ended')
+            self.stats['frame_reads'] += 1
+            self._frame_keep(offset)
+            if self.store.available(offset) == 0 and not self._backed(offset) and self._disk_has(offset):
+                self._disk_promote(offset)
+            data = None
+            if self.store.available(offset) == 0 and self._backed(offset):
+                data = self._backing_read(offset, min(most, READ_PIECE * 4))
+            if not data:
+                if self.store.available(offset) == 0 and self.stats['frame_fetched'] >= FRAME_BUDGET and not self._claimed(offset):
+                    self.stats['frame_refused'] += 1
+                    raise Unavailable()                  # its budget is spent: never fetched for a frame again
+                self.frame_waiting.append(offset)
+                self.cond.notify_all()
+                try:
+                    while self.store.available(offset) == 0:
+                        if self.state != 'ready':
+                            raise Ended(self.code or 'session_ended')
+                        left = deadline - time.monotonic()
+                        if left <= 0:
+                            raise Unavailable()
+                        self.cond.wait(min(left, 0.5))
+                finally:
+                    self.frame_waiting.remove(offset)
+                data = self.store.take(offset, min(most, READ_PIECE * 4))
+            self.stats['frame_served'] += len(data)
+            self.cond.notify_all()
+            return data
+
+    def _frame_keep(self, offset):
+        """The bytes from a frame read on are kept a little (its demuxer reads on from there), within META_ALLOWANCE."""
+        self.frames = [r for r in self.frames if not (r[0] <= offset < r[1])]
+        self.frames.append((offset, min(self.size, offset + FRAME_KEEP)))
+        self._trim_side()
+
+    def _trim_side(self):
+        """Metadata and frame ranges together stay within META_ALLOWANCE (frames go first: the player's index reads matter more)."""
+        while sum(b - a for a, b in self.meta) + sum(b - a for a, b in self.frames) > META_ALLOWANCE:
+            (self.frames or self.meta).pop(0)
+
     # ---- 0.5.0: the optional disk reserve ---------------------------------------------------------------------------------
     def _disk_has(self, position):
         return self.disk is not None and self.disk.has(position // BLOCK)
@@ -844,6 +909,7 @@ class CachedSession(object):
             else:
                 alone = False
                 self.playback, self.cursor, self.meta, self.readers = False, None, [], {}
+                self.frames = []                     # 0.6.0: frame readers serve a playing session only
                 self._disk_end()                     # 0.5.0: the disk reserve serves the player only
                 self.generation += 1                 # playback's speculative work is obsolete; a save's is still wanted
                 for claim in self.claims.values():
@@ -880,8 +946,7 @@ class CachedSession(object):
             # metadata allowance; the cursor stays. A second read continuing it is playback there (a seek, below).
             self.meta = [r for r in self.meta if not (r[0] <= offset < r[1])]
             self.meta.append((offset, min(self.size, offset + META_CHUNK)))
-            while sum(b - a for a, b in self.meta) > META_ALLOWANCE:
-                self.meta.pop(0)
+            self._trim_side()                 # 0.6.0: shared with frame ranges
             return False
         self.generation += 1                # a seek: obsolete speculative work ends, its fetches are closed now
         self.cursor = offset
@@ -902,6 +967,7 @@ class CachedSession(object):
     def _evict(self):
         ranges = [self._window()] + list(self.meta) + [(o, min(self.size, o + META_CHUNK)) for o, g in self.waiting if g == self.generation]
         ranges += self._save_windows()                           # 0.4.0: each save keeps at most SAVE_KEEP from its position
+        ranges += list(self.frames)                              # 0.6.0: what frame readers read (shares META_ALLOWANCE)
         if self.disk is not None and not self.disk.usable():
             self._disk_end()                                     # 0.5.0: it turned off (failed, revoked): forgotten
         if self.disk is not None and self.cursor is not None and self.playback:
@@ -917,7 +983,8 @@ class CachedSession(object):
     def _wanted(self, position):
         """Whether bytes at position still serve the reader after a seek (in its window or a current wait)."""
         return (self._in_window(position) or any(o <= position < o + META_CHUNK for o, g in self.waiting if g == self.generation)
-                or any(a <= position < b for a, b in self._save_windows()))
+                or any(a <= position < b for a, b in self._save_windows())
+                or any(a <= position < b for a, b in self.frames))
 
     # ---- claims: single-flight, gap-aware reservations of the same memory budget -----------------------------------------
     def _claimed(self, position):
@@ -975,6 +1042,13 @@ class CachedSession(object):
             start = self._free_from(offset)
             if start < self.size and start < offset + SAVE_KEEP:
                 return self._span(start, self.chunk)
+        self._reason = 'frame'                       # 0.6.0: a frame reader's hole, after the player's and a save's
+        if self.stats['frame_fetched'] < FRAME_BUDGET:
+            for offset in reversed(self.frame_waiting):
+                if self.store.available(offset) or self._claimed(offset) or self._backed(offset) or self._disk_has(offset):
+                    continue
+                return self._span(offset, FRAME_CHUNK)
+        self._reason = 'save'
         if self.saves and (not self.playback or self.cursor is None):
             # Without a playback reader the save drives read-ahead, bounded by its own keep window
             lowest = min(s['position'] for s in self.saves.values())
@@ -1153,7 +1227,7 @@ class CachedSession(object):
                     for_save = self._reason == 'save'
                     claim = dict(start=span[0], end=span[1], position=span[0], generation=self.generation, revision=self.revision,
                                  request=self.request, fetch=None, cancelled=False, last=now, for_save=for_save,
-                                 for_disk=self._reason == 'disk')
+                                 for_disk=self._reason == 'disk', for_frame=self._reason == 'frame')
                     if for_save:
                         self.stats['save_refetched'] += self._seen_overlap(span[0], span[1] + 1)   # committed once, evicted since
                     self.claims[index] = claim
@@ -1262,6 +1336,8 @@ class CachedSession(object):
                     self._seen_add(position, position + len(data))
                     if claim.get('for_save'):
                         self.stats['save_fetched'] += len(data)
+                    if claim.get('for_frame'):
+                        self.stats['frame_fetched'] += len(data)
                     claim['position'] = position + len(data)
                     self.win_bytes += len(data)
                     if index < len(self.win_active):
@@ -1345,6 +1421,7 @@ class CachedSession(object):
                 self._cancel(claim)
             self.store.clear()
             self.meta, self.cursor, self.saves, self.backing = [], None, {}, None
+            self.frames = []
             self._disk_end()
             self.cond.notify_all()
             self._close_pending()

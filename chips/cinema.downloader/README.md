@@ -126,7 +126,21 @@ The full acceptance suite is in Cinema's `tests/test_source_execution.py`. It co
 - [x] **The same file or nothing.** A refresh, a reacquisition or an attached save must name the selected path and size; otherwise the answer is `content_changed`.
 - [x] **No secrets kept.** Saves store no address, header value, cookie or credential.
 
-## 0.5.0 (2026-11-29; source, unpublished; requires host 1.8.0)
+## 0.6.0 (2026-11-29; source, unpublished; requires host 1.9.0)
+
+- **Frame readers (Step 4):** the engine's frame reader of a stream this chip keeps, which serves chapter and timeline pictures, reads the SAME buffer through Cinema's connector (`read{purpose: "frame"}`).
+  - **What decides the bytes:** the engine's own demuxer and decoder. The container index places each seek, and the decoded frame's own PTS picks the picture.
+  - **What the Downloader sees:** byte offsets only, never chapters or times.
+- **A side reader:** a frame read never classifies, moves or seeks the player's position, never starts a new generation, and never ends a player's wait.
+- **Priority:** its holes are fetched after the player's demand, the player's read-ahead while its reserve is low, and a save's waits.
+- **Bounds:**
+  - fetches are 1 MiB ranges, at most 64 MiB per session; after that a frame hole answers "not yet" and the engine's own budget ends that frame;
+  - what it read is kept a little (2 MiB from each read), sharing the 8 MiB metadata allowance, so the RAM window and the memory budget are unchanged.
+- **The same session:** the same representation, validators and lineage as playback; release, failure or a representation change ends frame reads too.
+- **Publishing:** the session's resource is published with `frame_readers: true`. An engine without the frame reader's tag is refused frames by Cinema, so there is no misread seek.
+- **Evidence:** Cinema `tests/test_session_frames.py`, offline with the engine's own FFmpeg 6.0.1 over Cinema's real loopback resource; see Cinema research/SESSION-FRAMES-2026-11-29.md.
+
+## 0.5.0 (2026-11-29; published serial 12, active under alpha dd; requires host 1.8.0)
 
 - **An optional disk reserve, OFF by default.** Two new Settings choices:
   - **Disk reserve per stream:** Off (the default), 1, 2 or 4 GiB (`stream_disk_mb`).

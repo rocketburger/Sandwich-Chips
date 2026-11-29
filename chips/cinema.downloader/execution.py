@@ -521,7 +521,8 @@ class Executor(object):
                                            slots=self._slots, backing=backing, lineage=source_lineage,
                                            disk=self._disk_reserve(streaming))   # 0.5.0: None unless the user turned it on
             published = _value(player.publish({'session': session, 'size': facts['size'],
-                                               'mime': (facts.get('mime') or request['stated'].get('mime') or 'application/octet-stream')[:60]}))
+                                               'mime': (facts.get('mime') or request['stated'].get('mime') or 'application/octet-stream')[:60],
+                                               'frame_readers': True}))   # 0.6.0: the engine's frame reader is a side reader here
             if not published:
                 live.release()
                 return None
@@ -607,7 +608,11 @@ class Executor(object):
         streaming = self._streaming_module()
         try:
             reader = args.get('reader') if type(args.get('reader')) is int else None
-            data = entry[0].read(int(args.get('offset', 0)), int(args.get('max', 1 << 20)), min(15000, int(args.get('wait_ms', 0))) / 1000.0, reader)
+            wait = min(15000, int(args.get('wait_ms', 0))) / 1000.0
+            if args.get('purpose') == 'frame':      # 0.6.0: the engine's frame reader (a side reader; never the player's cursor)
+                data = entry[0].frame_read(int(args.get('offset', 0)), int(args.get('max', 1 << 20)), wait)
+            else:
+                data = entry[0].read(int(args.get('offset', 0)), int(args.get('max', 1 << 20)), wait, reader)
         except streaming.Unavailable:
             return failed('unavailable')
         except streaming.Ended as exc:
