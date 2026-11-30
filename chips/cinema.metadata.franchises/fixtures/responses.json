@@ -1,838 +1,783 @@
 {
-  "https://www.wikidata.org/w/api.php?action=wbgetentities&ids=Q901&props=labels%7Cclaims%7Cinfo&languages=en%7Cmul&format=json": {
-    "status": 200,
-    "body": {
-      "entities": {
-        "Q901": {
-          "type": "item",
-          "id": "Q901",
-          "lastrevid": 1901,
-          "labels": {
-            "en": {
-              "language": "en",
-              "value": "Example Film"
-            }
-          },
-          "claims": {
-            "P31": [
-              {
-                "mainsnak": {
-                  "snaktype": "value",
-                  "datavalue": {
-                    "value": {
-                      "entity-type": "item",
-                      "numeric-id": 11424,
-                      "id": "Q11424"
-                    },
-                    "type": "wikibase-entityid"
-                  }
-                },
-                "type": "statement",
-                "rank": "normal"
-              }
-            ],
-            "P577": [
-              {
-                "mainsnak": {
-                  "snaktype": "value",
-                  "datavalue": {
-                    "value": {
-                      "time": "+2001-05-04T00:00:00Z"
-                    },
-                    "type": "time"
-                  }
-                },
-                "type": "statement",
-                "rank": "normal"
-              }
-            ],
-            "P179": [
-              {
-                "mainsnak": {
-                  "snaktype": "value",
-                  "datavalue": {
-                    "value": {
-                      "entity-type": "item",
-                      "numeric-id": 910,
-                      "id": "Q910"
-                    },
-                    "type": "wikibase-entityid"
-                  }
-                },
-                "type": "statement",
-                "rank": "normal"
-              }
-            ],
-            "P4947": [
-              {
-                "mainsnak": {
-                  "snaktype": "value",
-                  "datavalue": {
-                    "value": "9001",
-                    "type": "string"
-                  }
-                },
-                "type": "statement",
-                "rank": "normal"
-              }
-            ],
-            "P495": [
-              {
-                "mainsnak": {
-                  "snaktype": "value",
-                  "datavalue": {
-                    "value": {
-                      "entity-type": "item",
-                      "numeric-id": 930,
-                      "id": "Q930"
-                    },
-                    "type": "wikibase-entityid"
-                  }
-                },
-                "type": "statement",
-                "rank": "normal"
-              }
-            ]
-          }
-        }
-      },
-      "success": 1
-    }
-  },
-  "https://www.wikidata.org/w/api.php?action=query&list=search&srsearch=haswbstatement%3AP31%3DQ24856%7CP31%3DQ7725310%7CP31%3DQ1667921%7CP31%3DQ196600%7CP31%3DQ20937557+haswbstatement%3AP144%3DQ901%7CP179%3DQ901%7CP8345%3DQ901%7CP361%3DQ901%7CP144%3DQ910%7CP179%3DQ910%7CP8345%3DQ910%7CP361%3DQ910&srlimit=20&srnamespace=0&format=json": {
-    "status": 200,
-    "body": {
-      "batchcomplete": "",
-      "query": {
-        "search": []
+ "https://www.wikidata.org/w/api.php?action=wbgetentities&ids=Q901&props=labels%7Cclaims%7Cinfo&languages=en%7Cmul&format=json": {
+  "status": 200,
+  "body": {
+   "entities": {
+    "Q901": {
+     "type": "item",
+     "id": "Q901",
+     "lastrevid": 901,
+     "labels": {
+      "en": {
+       "language": "en",
+       "value": "Example Film"
       }
-    }
-  },
-  "https://www.wikidata.org/w/api.php?action=wbgetentities&ids=Q910&props=labels%7Cinfo&languages=en%7Cmul&format=json": {
-    "status": 200,
-    "body": {
-      "entities": {
-        "Q910": {
-          "type": "item",
-          "id": "Q910",
-          "lastrevid": 1910,
-          "labels": {
-            "en": {
-              "language": "en",
-              "value": "Example Film Series"
-            }
-          }
-        }
-      },
-      "success": 1
-    }
-  },
-  "https://www.wikidata.org/w/api.php?action=query&list=search&srsearch=haswbstatement%3AP144%3DQ901%7CP179%3DQ901%7CP8345%3DQ901%7CP361%3DQ901%7CP144%3DQ910%7CP179%3DQ910%7CP8345%3DQ910%7CP361%3DQ910&srlimit=1&srnamespace=0&srinfo=totalhits&format=json": {
-    "status": 200,
-    "body": {
-      "batchcomplete": "",
-      "query": {
-        "search": [
-          {
-            "ns": 0,
-            "title": "Q901",
-            "pageid": 901
-          }
-        ],
-        "searchinfo": {
-          "totalhits": 5
-        }
-      }
-    }
-  },
-  "https://www.wikidata.org/w/api.php?action=query&list=search&srsearch=haswbstatement%3AP144%3DQ901%7CP179%3DQ901%7CP8345%3DQ901%7CP361%3DQ901%7CP144%3DQ910%7CP179%3DQ910%7CP8345%3DQ910%7CP361%3DQ910+haswbstatement%3AP4947%7CP4983&srlimit=40&srnamespace=0&format=json": {
-    "status": 200,
-    "body": {
-      "batchcomplete": "",
-      "query": {
-        "search": [
-          {
-            "ns": 0,
-            "title": "Q901",
-            "pageid": 901
+     },
+     "claims": {
+      "P31": [
+       {
+        "mainsnak": {
+         "snaktype": "value",
+         "property": "P31",
+         "datavalue": {
+          "value": {
+           "entity-type": "item",
+           "id": "Q11424",
+           "numeric-id": 11424
           },
-          {
-            "ns": 0,
-            "title": "Q902",
-            "pageid": 902
-          },
-          {
-            "ns": 0,
-            "title": "Q903",
-            "pageid": 903
-          },
-          {
-            "ns": 0,
-            "title": "Q904",
-            "pageid": 904
-          },
-          {
-            "ns": 0,
-            "title": "Q906",
-            "pageid": 906
-          }
-        ]
-      }
-    }
-  },
-  "https://www.wikidata.org/w/api.php?action=wbgetentities&ids=Q910&props=labels%7Cclaims%7Cinfo&languages=en%7Cmul&format=json": {
-    "status": 200,
-    "body": {
-      "entities": {
-        "Q910": {
-          "type": "item",
-          "id": "Q910",
-          "lastrevid": 1910,
-          "labels": {
-            "en": {
-              "language": "en",
-              "value": "Example Film Series"
-            }
-          },
-          "claims": {
-            "P11805": [
-              {"mainsnak": {"snaktype": "value", "datavalue": {"value": "9910", "type": "string"}}}
-            ],
-            "P31": [
-              {
-                "mainsnak": {
-                  "snaktype": "value",
-                  "datavalue": {
-                    "value": {
-                      "entity-type": "item",
-                      "numeric-id": 24856,
-                      "id": "Q24856"
-                    },
-                    "type": "wikibase-entityid"
-                  }
-                },
-                "type": "statement",
-                "rank": "normal"
-              }
-            ]
-          }
-        }
-      },
-      "success": 1
-    }
-  },
-  "https://www.wikidata.org/w/api.php?action=wbgetentities&ids=Q902%7CQ903%7CQ904%7CQ906&props=labels%7Cclaims%7Cinfo&languages=en%7Cmul&format=json": {
-    "status": 200,
-    "body": {
-      "entities": {
-        "Q902": {
-          "type": "item",
-          "id": "Q902",
-          "lastrevid": 1902,
-          "labels": {
-            "en": {
-              "language": "en",
-              "value": "Example Film Two"
-            }
-          },
-          "claims": {
-            "P31": [
-              {
-                "mainsnak": {
-                  "snaktype": "value",
-                  "datavalue": {
-                    "value": {
-                      "entity-type": "item",
-                      "numeric-id": 11424,
-                      "id": "Q11424"
-                    },
-                    "type": "wikibase-entityid"
-                  }
-                },
-                "type": "statement",
-                "rank": "normal"
-              }
-            ],
-            "P577": [
-              {
-                "mainsnak": {
-                  "snaktype": "value",
-                  "datavalue": {
-                    "value": {
-                      "time": "+2003-06-01T00:00:00Z"
-                    },
-                    "type": "time"
-                  }
-                },
-                "type": "statement",
-                "rank": "normal"
-              }
-            ],
-            "P179": [
-              {
-                "mainsnak": {
-                  "snaktype": "value",
-                  "datavalue": {
-                    "value": {
-                      "entity-type": "item",
-                      "numeric-id": 910,
-                      "id": "Q910"
-                    },
-                    "type": "wikibase-entityid"
-                  }
-                },
-                "type": "statement",
-                "rank": "normal"
-              }
-            ],
-            "P4947": [
-              {
-                "mainsnak": {
-                  "snaktype": "value",
-                  "datavalue": {
-                    "value": "9002",
-                    "type": "string"
-                  }
-                },
-                "type": "statement",
-                "rank": "normal"
-              }
-            ],
-            "P495": [
-              {
-                "mainsnak": {
-                  "snaktype": "value",
-                  "datavalue": {
-                    "value": {
-                      "entity-type": "item",
-                      "numeric-id": 930,
-                      "id": "Q930"
-                    },
-                    "type": "wikibase-entityid"
-                  }
-                },
-                "type": "statement",
-                "rank": "normal"
-              }
-            ]
-          }
+          "type": "wikibase-entityid"
+         }
         },
-        "Q903": {
-          "type": "item",
-          "id": "Q903",
-          "lastrevid": 1903,
-          "labels": {
-            "en": {
-              "language": "en",
-              "value": "Example Show"
-            }
-          },
-          "claims": {
-            "P31": [
-              {
-                "mainsnak": {
-                  "snaktype": "value",
-                  "datavalue": {
-                    "value": {
-                      "entity-type": "item",
-                      "numeric-id": 5398426,
-                      "id": "Q5398426"
-                    },
-                    "type": "wikibase-entityid"
-                  }
-                },
-                "type": "statement",
-                "rank": "normal"
-              }
-            ],
-            "P580": [
-              {
-                "mainsnak": {
-                  "snaktype": "value",
-                  "datavalue": {
-                    "value": {
-                      "time": "+2010-01-06T00:00:00Z"
-                    },
-                    "type": "time"
-                  }
-                },
-                "type": "statement",
-                "rank": "normal"
-              }
-            ],
-            "P144": [
-              {
-                "mainsnak": {
-                  "snaktype": "value",
-                  "datavalue": {
-                    "value": {
-                      "entity-type": "item",
-                      "numeric-id": 901,
-                      "id": "Q901"
-                    },
-                    "type": "wikibase-entityid"
-                  }
-                },
-                "type": "statement",
-                "rank": "normal"
-              }
-            ],
-            "P4983": [
-              {
-                "mainsnak": {
-                  "snaktype": "value",
-                  "datavalue": {
-                    "value": "9003",
-                    "type": "string"
-                  }
-                },
-                "type": "statement",
-                "rank": "normal"
-              }
-            ],
-            "P495": [
-              {
-                "mainsnak": {
-                  "snaktype": "value",
-                  "datavalue": {
-                    "value": {
-                      "entity-type": "item",
-                      "numeric-id": 930,
-                      "id": "Q930"
-                    },
-                    "type": "wikibase-entityid"
-                  }
-                },
-                "type": "statement",
-                "rank": "normal"
-              }
-            ]
-          }
-        },
-        "Q904": {
-          "type": "item",
-          "id": "Q904",
-          "lastrevid": 1904,
-          "labels": {
-            "en": {
-              "language": "en",
-              "value": "Example Show"
-            }
-          },
-          "claims": {
-            "P31": [
-              {
-                "mainsnak": {
-                  "snaktype": "value",
-                  "datavalue": {
-                    "value": {
-                      "entity-type": "item",
-                      "numeric-id": 5398426,
-                      "id": "Q5398426"
-                    },
-                    "type": "wikibase-entityid"
-                  }
-                },
-                "type": "statement",
-                "rank": "normal"
-              }
-            ],
-            "P580": [
-              {
-                "mainsnak": {
-                  "snaktype": "value",
-                  "datavalue": {
-                    "value": {
-                      "time": "+2012-03-02T00:00:00Z"
-                    },
-                    "type": "time"
-                  }
-                },
-                "type": "statement",
-                "rank": "normal"
-              }
-            ],
-            "P144": [
-              {
-                "mainsnak": {
-                  "snaktype": "value",
-                  "datavalue": {
-                    "value": {
-                      "entity-type": "item",
-                      "numeric-id": 901,
-                      "id": "Q901"
-                    },
-                    "type": "wikibase-entityid"
-                  }
-                },
-                "type": "statement",
-                "rank": "normal"
-              }
-            ],
-            "P4983": [
-              {
-                "mainsnak": {
-                  "snaktype": "value",
-                  "datavalue": {
-                    "value": "9004",
-                    "type": "string"
-                  }
-                },
-                "type": "statement",
-                "rank": "normal"
-              }
-            ],
-            "P495": [
-              {
-                "mainsnak": {
-                  "snaktype": "value",
-                  "datavalue": {
-                    "value": {
-                      "entity-type": "item",
-                      "numeric-id": 931,
-                      "id": "Q931"
-                    },
-                    "type": "wikibase-entityid"
-                  }
-                },
-                "type": "statement",
-                "rank": "normal"
-              }
-            ],
-            "P1476": [
-              {
-                "mainsnak": {
-                  "snaktype": "value",
-                  "datavalue": {
-                    "value": {
-                      "text": "Ejemplo",
-                      "language": "es"
-                    },
-                    "type": "monolingualtext"
-                  }
-                },
-                "type": "statement",
-                "rank": "normal"
-              }
-            ]
-          }
-        },
-        "Q906": {
-          "type": "item",
-          "id": "Q906",
-          "lastrevid": 1906,
-          "labels": {
-            "en": {
-              "language": "en",
-              "value": "Another Show"
-            }
-          },
-          "claims": {
-            "P31": [
-              {
-                "mainsnak": {
-                  "snaktype": "value",
-                  "datavalue": {
-                    "value": {
-                      "entity-type": "item",
-                      "numeric-id": 5398426,
-                      "id": "Q5398426"
-                    },
-                    "type": "wikibase-entityid"
-                  }
-                },
-                "type": "statement",
-                "rank": "normal"
-              }
-            ],
-            "P580": [
-              {
-                "mainsnak": {
-                  "snaktype": "value",
-                  "datavalue": {
-                    "value": {
-                      "time": "+2015-01-01T00:00:00Z"
-                    },
-                    "type": "time"
-                  }
-                },
-                "type": "statement",
-                "rank": "normal"
-              }
-            ],
-            "P144": [
-              {
-                "mainsnak": {
-                  "snaktype": "value",
-                  "datavalue": {
-                    "value": {
-                      "entity-type": "item",
-                      "numeric-id": 901,
-                      "id": "Q901"
-                    },
-                    "type": "wikibase-entityid"
-                  }
-                },
-                "type": "statement",
-                "rank": "normal"
-              }
-            ],
-            "P4983": [
-              {
-                "mainsnak": {
-                  "snaktype": "value",
-                  "datavalue": {
-                    "value": "9999",
-                    "type": "string"
-                  }
-                },
-                "type": "statement",
-                "rank": "normal"
-              }
-            ],
-            "P495": [
-              {
-                "mainsnak": {
-                  "snaktype": "value",
-                  "datavalue": {
-                    "value": {
-                      "entity-type": "item",
-                      "numeric-id": 930,
-                      "id": "Q930"
-                    },
-                    "type": "wikibase-entityid"
-                  }
-                },
-                "type": "statement",
-                "rank": "normal"
-              }
-            ]
-          }
-        }
-      },
-      "success": 1
-    }
-  },
-  "https://www.wikidata.org/w/api.php?action=wbgetentities&ids=Q930%7CQ931&props=labels%7Cinfo&languages=en%7Cmul&format=json": {
-    "status": 200,
-    "body": {
-      "entities": {
-        "Q930": {
-          "type": "item",
-          "id": "Q930",
-          "lastrevid": 1930,
-          "labels": {
-            "en": {
-              "language": "en",
-              "value": "Exampleland"
-            }
-          }
-        },
-        "Q931": {
-          "type": "item",
-          "id": "Q931",
-          "lastrevid": 1931,
-          "labels": {
-            "en": {
-              "language": "en",
-              "value": "Otherland"
-            }
-          }
-        }
-      },
-      "success": 1
-    }
-  },
-  "https://www.wikidata.org/w/api.php?action=wbsearchentities&search=Example+Film&language=en&uselang=en&type=item&limit=5&format=json": {
-    "status": 200,
-    "body": {
-      "searchinfo": {
-        "search": "Example Film"
-      },
-      "search": [
-        {
-          "id": "Q901",
-          "title": "Q901",
-          "pageid": 901,
-          "label": "Example Film",
-          "match": {
-            "type": "label",
-            "language": "en",
-            "text": "Example Film"
-          }
-        }
+        "rank": "normal",
+        "type": "statement"
+       }
       ],
-      "success": 1
-    }
-  },
-  "https://www.wikidata.org/w/api.php?action=query&list=search&srsearch=haswbstatement%3AP144%3DQ901%7CP179%3DQ901%7CP8345%3DQ901%7CP361%3DQ901%7CP144%3DQ910%7CP179%3DQ910%7CP8345%3DQ910%7CP361%3DQ910+haswbstatement%3AP4947%7CP4983&srlimit=40&srnamespace=0&srinfo=totalhits&format=json": {
-    "status": 200,
-    "body": {
-      "batchcomplete": "",
-      "query": {
-        "search": [
-          {
-            "ns": 0,
-            "title": "Q901",
-            "pageid": 901
+      "P4947": [
+       {
+        "mainsnak": {
+         "snaktype": "value",
+         "property": "P4947",
+         "datavalue": {
+          "value": "9001",
+          "type": "string"
+         }
+        },
+        "rank": "normal",
+        "type": "statement"
+       }
+      ],
+      "P179": [
+       {
+        "mainsnak": {
+         "snaktype": "value",
+         "property": "P179",
+         "datavalue": {
+          "value": {
+           "entity-type": "item",
+           "id": "Q910",
+           "numeric-id": 910
           },
-          {
-            "ns": 0,
-            "title": "Q902",
-            "pageid": 902
+          "type": "wikibase-entityid"
+         }
+        },
+        "rank": "normal",
+        "type": "statement"
+       }
+      ],
+      "P577": [
+       {
+        "mainsnak": {
+         "snaktype": "value",
+         "property": "P577",
+         "datavalue": {
+          "value": {
+           "time": "+2001-05-04T00:00:00Z",
+           "precision": 11,
+           "timezone": 0,
+           "calendarmodel": "http://www.wikidata.org/entity/Q1985727"
           },
-          {
-            "ns": 0,
-            "title": "Q903",
-            "pageid": 903
+          "type": "time"
+         }
+        },
+        "rank": "normal",
+        "type": "statement"
+       }
+      ],
+      "P495": [
+       {
+        "mainsnak": {
+         "snaktype": "value",
+         "property": "P495",
+         "datavalue": {
+          "value": {
+           "entity-type": "item",
+           "id": "Q930",
+           "numeric-id": 930
           },
-          {
-            "ns": 0,
-            "title": "Q904",
-            "pageid": 904
-          },
-          {
-            "ns": 0,
-            "title": "Q906",
-            "pageid": 906
-          }
-        ],
-        "searchinfo": {
-          "totalhits": 5
-        }
-      }
+          "type": "wikibase-entityid"
+         }
+        },
+        "rank": "normal",
+        "type": "statement"
+       }
+      ]
+     }
     }
-  },
-  "https://www.wikidata.org/w/api.php?action=wbsearchentities&search=Nothing+Like+This&language=en&uselang=en&type=item&limit=5&format=json": {
-    "status": 200,
-    "body": {
-      "searchinfo": {
-        "search": "Nothing Like This"
-      },
-      "search": [],
-      "success": 1
-    }
-  },
-  "https://www.wikidata.org/w/api.php?action=wbsearchentities&search=Broken+Search&language=en&uselang=en&type=item&limit=5&format=json": {
-    "status": 200,
-    "body": {
-      "error": {
-        "code": "internal_api_error_DBQueryError",
-        "info": "A database query error has occurred."
-      }
-    }
-  },
-  "https://www.wikidata.org/w/api.php?action=wbgetentities&ids=Q999&props=labels%7Cclaims%7Cinfo&languages=en%7Cmul&format=json": {
-    "status": 200,
-    "body": {
-      "entities": {
-        "Q999": {
-          "id": "Q999",
-          "missing": ""
-        }
-      },
-      "success": 1
-    }
-  },
-  "https://www.wikidata.org/w/api.php?action=wbgetentities&ids=Q905&props=labels%7Cclaims%7Cinfo&languages=en%7Cmul&format=json": {
-    "status": 500
-  },
-  "https://www.wikidata.org/w/api.php?action=query&list=search&srsearch=haswbstatement%3AP4983%3D9003&srlimit=2&srnamespace=0&format=json": {
-    "status": 200,
-    "body": {
-      "batchcomplete": "",
-      "query": {
-        "search": [
-          {
-            "ns": 0,
-            "title": "Q903",
-            "pageid": 903
-          }
-        ]
-      }
-    }
-  },
-  "https://www.wikidata.org/w/api.php?action=query&list=search&srsearch=haswbstatement%3AP144%3DQ903%7CP144%3DQ901+haswbstatement%3AP4983&srlimit=40&srnamespace=0&format=json": {
-    "status": 200,
-    "body": {
-      "batchcomplete": "",
-      "query": {
-        "search": [
-          {
-            "ns": 0,
-            "title": "Q903",
-            "pageid": 903
-          },
-          {
-            "ns": 0,
-            "title": "Q904",
-            "pageid": 904
-          },
-          {
-            "ns": 0,
-            "title": "Q906",
-            "pageid": 906
-          }
-        ]
-      }
-    }
-  },
-  "https://www.wikidata.org/w/api.php?action=query&list=search&srsearch=haswbstatement%3AP4983%3D9099&srlimit=2&srnamespace=0&format=json": {
-    "status": 200,
-    "body": {
-      "batchcomplete": "",
-      "query": {
-        "search": []
-      }
-    }
-  },
-  "https://www.wikidata.org/w/api.php?action=query&list=search&srsearch=haswbstatement%3AP4983%3D9005&srlimit=2&srnamespace=0&format=json": {
-    "status": 200,
-    "body": {
-      "batchcomplete": "",
-      "query": {
-        "search": [
-          {
-            "ns": 0,
-            "title": "Q906",
-            "pageid": 906
-          }
-        ]
-      }
-    }
-  },
-  "https://www.wikidata.org/w/api.php?action=query&list=search&srsearch=haswbstatement%3AP144%3DQ906%7CP144%3DQ901+haswbstatement%3AP4983&srlimit=40&srnamespace=0&format=json": {
-    "status": 200,
-    "body": {
-      "batchcomplete": "",
-      "query": {
-        "search": [
-          {
-            "ns": 0,
-            "title": "Q903",
-            "pageid": 903
-          },
-          {
-            "ns": 0,
-            "title": "Q904",
-            "pageid": 904
-          },
-          {
-            "ns": 0,
-            "title": "Q906",
-            "pageid": 906
-          }
-        ]
-      }
-    }
-  },
-  "https://www.wikidata.org/w/api.php?action=query&list=search&srsearch=haswbstatement%3AP4983%3D9101&srlimit=2&srnamespace=0&format=json": {
-    "status": 500
-  },
-  "https://www.wikidata.org/w/api.php?action=wbsearchentities&search=Throttled+Words&language=en&uselang=en&type=item&limit=5&format=json": {
-    "status": 429,
-    "headers": {
-      "Retry-After": "3600"
-    }
+   },
+   "success": 1
   }
+ },
+ "https://www.wikidata.org/w/api.php?action=wbgetentities&ids=Q910&props=labels%7Cclaims%7Cinfo&languages=en%7Cmul&format=json": {
+  "status": 200,
+  "body": {
+   "entities": {
+    "Q910": {
+     "type": "item",
+     "id": "Q910",
+     "lastrevid": 910,
+     "labels": {
+      "en": {
+       "language": "en",
+       "value": "Example Film Series"
+      }
+     },
+     "claims": {
+      "P31": [
+       {
+        "mainsnak": {
+         "snaktype": "value",
+         "property": "P31",
+         "datavalue": {
+          "value": {
+           "entity-type": "item",
+           "id": "Q24856",
+           "numeric-id": 24856
+          },
+          "type": "wikibase-entityid"
+         }
+        },
+        "rank": "normal",
+        "type": "statement"
+       }
+      ],
+      "P144": [
+       {
+        "mainsnak": {
+         "snaktype": "value",
+         "property": "P144",
+         "datavalue": {
+          "value": {
+           "entity-type": "item",
+           "id": "Q920",
+           "numeric-id": 920
+          },
+          "type": "wikibase-entityid"
+         }
+        },
+        "rank": "normal",
+        "type": "statement"
+       }
+      ]
+     }
+    }
+   },
+   "success": 1
+  }
+ },
+ "https://www.wikidata.org/w/api.php?action=query&list=search&srsearch=haswbstatement%3AP8345%3DQ910%7CP179%3DQ910%7CP361%3DQ910+haswbstatement%3AP4947%7CP4983%7CP31%3DQ11424%7CP31%3DQ5398426%7CP31%3DQ506240%7CP31%3DQ18011172%7CP31%3DQ1259759%7CP31%3DQ18011171&srlimit=50&srnamespace=0&srinfo=totalhits&format=json": {
+  "status": 200,
+  "body": {
+   "batchcomplete": "",
+   "query": {
+    "search": [
+     {
+      "ns": 0,
+      "title": "Q901",
+      "pageid": 901
+     },
+     {
+      "ns": 0,
+      "title": "Q902",
+      "pageid": 902
+     }
+    ],
+    "searchinfo": {
+     "totalhits": 2
+    }
+   }
+  }
+ },
+ "https://www.wikidata.org/w/api.php?action=wbgetentities&ids=Q902&props=labels%7Cclaims%7Cinfo&languages=en%7Cmul&format=json": {
+  "status": 200,
+  "body": {
+   "entities": {
+    "Q902": {
+     "type": "item",
+     "id": "Q902",
+     "lastrevid": 902,
+     "labels": {
+      "en": {
+       "language": "en",
+       "value": "Example Film Two"
+      }
+     },
+     "claims": {
+      "P31": [
+       {
+        "mainsnak": {
+         "snaktype": "value",
+         "property": "P31",
+         "datavalue": {
+          "value": {
+           "entity-type": "item",
+           "id": "Q11424",
+           "numeric-id": 11424
+          },
+          "type": "wikibase-entityid"
+         }
+        },
+        "rank": "normal",
+        "type": "statement"
+       }
+      ],
+      "P4947": [
+       {
+        "mainsnak": {
+         "snaktype": "value",
+         "property": "P4947",
+         "datavalue": {
+          "value": "9002",
+          "type": "string"
+         }
+        },
+        "rank": "normal",
+        "type": "statement"
+       }
+      ],
+      "P179": [
+       {
+        "mainsnak": {
+         "snaktype": "value",
+         "property": "P179",
+         "datavalue": {
+          "value": {
+           "entity-type": "item",
+           "id": "Q910",
+           "numeric-id": 910
+          },
+          "type": "wikibase-entityid"
+         }
+        },
+        "rank": "normal",
+        "type": "statement"
+       }
+      ],
+      "P577": [
+       {
+        "mainsnak": {
+         "snaktype": "value",
+         "property": "P577",
+         "datavalue": {
+          "value": {
+           "time": "+2004-06-01T00:00:00Z",
+           "precision": 11,
+           "timezone": 0,
+           "calendarmodel": "http://www.wikidata.org/entity/Q1985727"
+          },
+          "type": "time"
+         }
+        },
+        "rank": "normal",
+        "type": "statement"
+       }
+      ],
+      "P155": [
+       {
+        "mainsnak": {
+         "snaktype": "value",
+         "property": "P155",
+         "datavalue": {
+          "value": {
+           "entity-type": "item",
+           "id": "Q901",
+           "numeric-id": 901
+          },
+          "type": "wikibase-entityid"
+         }
+        },
+        "rank": "normal",
+        "type": "statement"
+       }
+      ]
+     }
+    }
+   },
+   "success": 1
+  }
+ },
+ "https://www.wikidata.org/w/api.php?action=query&list=search&srsearch=haswbstatement%3AP8345%3DQ910%7CP361%3DQ910+haswbstatement%3AP31%3DQ24856%7CP31%3DQ7725310%7CP31%3DQ13593818%7CP31%3DQ130371093%7CP31%3DQ53815%7CP31%3DQ196600%7CP31%3DQ867335&srlimit=50&srnamespace=0&srinfo=totalhits&format=json": {
+  "status": 200,
+  "body": {
+   "batchcomplete": "",
+   "query": {
+    "search": [],
+    "searchinfo": {
+     "totalhits": 0
+    }
+   }
+  }
+ },
+ "https://www.wikidata.org/w/api.php?action=wbgetentities&ids=Q930&props=labels%7Cinfo&languages=en%7Cmul&format=json": {
+  "status": 200,
+  "body": {
+   "entities": {
+    "Q930": {
+     "type": "item",
+     "id": "Q930",
+     "lastrevid": 930,
+     "labels": {
+      "en": {
+       "language": "en",
+       "value": "Exampleland"
+      }
+     }
+    }
+   },
+   "success": 1
+  }
+ },
+ "https://www.wikidata.org/w/api.php?action=wbsearchentities&search=Example+Film&language=en&uselang=en&type=item&limit=5&format=json": {
+  "status": 200,
+  "body": {
+   "searchinfo": {
+    "search": "Example Film"
+   },
+   "search": [
+    {
+     "id": "Q901",
+     "title": "Q901",
+     "label": "Example Film"
+    }
+   ],
+   "success": 1
+  }
+ },
+ "https://www.wikidata.org/w/api.php?action=wbsearchentities&search=Nothing+Like+This&language=en&uselang=en&type=item&limit=5&format=json": {
+  "status": 200,
+  "body": {
+   "searchinfo": {
+    "search": "Nothing Like This"
+   },
+   "search": [],
+   "success": 1
+  }
+ },
+ "https://www.wikidata.org/w/api.php?action=wbsearchentities&search=Broken+Search&language=en&uselang=en&type=item&limit=5&format=json": {
+  "status": 200,
+  "body": {
+   "error": {
+    "code": "internal_api_error_DBQueryError",
+    "info": "A database query error has occurred."
+   }
+  }
+ },
+ "https://www.wikidata.org/w/api.php?action=wbgetentities&ids=Q999&props=labels%7Cclaims%7Cinfo&languages=en%7Cmul&format=json": {
+  "status": 200,
+  "body": {
+   "entities": {
+    "Q999": {
+     "id": "Q999",
+     "missing": ""
+    }
+   },
+   "success": 1
+  }
+ },
+ "https://www.wikidata.org/w/api.php?action=wbgetentities&ids=Q905&props=labels%7Cclaims%7Cinfo&languages=en%7Cmul&format=json": {
+  "status": 500
+ },
+ "https://www.wikidata.org/w/api.php?action=query&list=search&srsearch=haswbstatement%3AP4983%3D9003&srlimit=2&srnamespace=0&srinfo=totalhits&format=json": {
+  "status": 200,
+  "body": {
+   "batchcomplete": "",
+   "query": {
+    "search": [
+     {
+      "ns": 0,
+      "title": "Q903",
+      "pageid": 903
+     }
+    ],
+    "searchinfo": {
+     "totalhits": 1
+    }
+   }
+  }
+ },
+ "https://www.wikidata.org/w/api.php?action=wbgetentities&ids=Q903&props=labels%7Cclaims%7Cinfo&languages=en%7Cmul&format=json": {
+  "status": 200,
+  "body": {
+   "entities": {
+    "Q903": {
+     "type": "item",
+     "id": "Q903",
+     "lastrevid": 903,
+     "labels": {
+      "en": {
+       "language": "en",
+       "value": "Example Show"
+      }
+     },
+     "claims": {
+      "P31": [
+       {
+        "mainsnak": {
+         "snaktype": "value",
+         "property": "P31",
+         "datavalue": {
+          "value": {
+           "entity-type": "item",
+           "id": "Q5398426",
+           "numeric-id": 5398426
+          },
+          "type": "wikibase-entityid"
+         }
+        },
+        "rank": "normal",
+        "type": "statement"
+       }
+      ],
+      "P4983": [
+       {
+        "mainsnak": {
+         "snaktype": "value",
+         "property": "P4983",
+         "datavalue": {
+          "value": "9003",
+          "type": "string"
+         }
+        },
+        "rank": "normal",
+        "type": "statement"
+       }
+      ],
+      "P144": [
+       {
+        "mainsnak": {
+         "snaktype": "value",
+         "property": "P144",
+         "datavalue": {
+          "value": {
+           "entity-type": "item",
+           "id": "Q901",
+           "numeric-id": 901
+          },
+          "type": "wikibase-entityid"
+         }
+        },
+        "rank": "normal",
+        "type": "statement"
+       }
+      ],
+      "P495": [
+       {
+        "mainsnak": {
+         "snaktype": "value",
+         "property": "P495",
+         "datavalue": {
+          "value": {
+           "entity-type": "item",
+           "id": "Q930",
+           "numeric-id": 930
+          },
+          "type": "wikibase-entityid"
+         }
+        },
+        "rank": "normal",
+        "type": "statement"
+       }
+      ],
+      "P580": [
+       {
+        "mainsnak": {
+         "snaktype": "value",
+         "property": "P580",
+         "datavalue": {
+          "value": {
+           "time": "+2010-01-10T00:00:00Z",
+           "precision": 11,
+           "timezone": 0,
+           "calendarmodel": "http://www.wikidata.org/entity/Q1985727"
+          },
+          "type": "time"
+         }
+        },
+        "rank": "normal",
+        "type": "statement"
+       }
+      ]
+     }
+    }
+   },
+   "success": 1
+  }
+ },
+ "https://www.wikidata.org/w/api.php?action=query&list=search&srsearch=haswbstatement%3AP629%3DQ903&srlimit=40&srnamespace=0&srinfo=totalhits&format=json": {
+  "status": 200,
+  "body": {
+   "batchcomplete": "",
+   "query": {
+    "search": [],
+    "searchinfo": {
+     "totalhits": 0
+    }
+   }
+  }
+ },
+ "https://www.wikidata.org/w/api.php?action=query&list=search&srsearch=haswbstatement%3AP2512%3DQ903&srlimit=40&srnamespace=0&srinfo=totalhits&format=json": {
+  "status": 200,
+  "body": {
+   "batchcomplete": "",
+   "query": {
+    "search": [],
+    "searchinfo": {
+     "totalhits": 0
+    }
+   }
+  }
+ },
+ "https://www.wikidata.org/w/api.php?action=query&list=search&srsearch=haswbstatement%3AP144%3DQ903&srlimit=40&srnamespace=0&srinfo=totalhits&format=json": {
+  "status": 200,
+  "body": {
+   "batchcomplete": "",
+   "query": {
+    "search": [],
+    "searchinfo": {
+     "totalhits": 0
+    }
+   }
+  }
+ },
+ "https://www.wikidata.org/w/api.php?action=query&list=search&srsearch=haswbstatement%3AP144%3DQ901&srlimit=40&srnamespace=0&srinfo=totalhits&format=json": {
+  "status": 200,
+  "body": {
+   "batchcomplete": "",
+   "query": {
+    "search": [
+     {
+      "ns": 0,
+      "title": "Q903",
+      "pageid": 903
+     },
+     {
+      "ns": 0,
+      "title": "Q904",
+      "pageid": 904
+     }
+    ],
+    "searchinfo": {
+     "totalhits": 2
+    }
+   }
+  }
+ },
+ "https://www.wikidata.org/w/api.php?action=wbgetentities&ids=Q904&props=labels%7Cclaims%7Cinfo&languages=en%7Cmul&format=json": {
+  "status": 200,
+  "body": {
+   "entities": {
+    "Q904": {
+     "type": "item",
+     "id": "Q904",
+     "lastrevid": 904,
+     "labels": {
+      "en": {
+       "language": "en",
+       "value": "Example Show"
+      }
+     },
+     "claims": {
+      "P31": [
+       {
+        "mainsnak": {
+         "snaktype": "value",
+         "property": "P31",
+         "datavalue": {
+          "value": {
+           "entity-type": "item",
+           "id": "Q5398426",
+           "numeric-id": 5398426
+          },
+          "type": "wikibase-entityid"
+         }
+        },
+        "rank": "normal",
+        "type": "statement"
+       }
+      ],
+      "P4983": [
+       {
+        "mainsnak": {
+         "snaktype": "value",
+         "property": "P4983",
+         "datavalue": {
+          "value": "9004",
+          "type": "string"
+         }
+        },
+        "rank": "normal",
+        "type": "statement"
+       }
+      ],
+      "P144": [
+       {
+        "mainsnak": {
+         "snaktype": "value",
+         "property": "P144",
+         "datavalue": {
+          "value": {
+           "entity-type": "item",
+           "id": "Q901",
+           "numeric-id": 901
+          },
+          "type": "wikibase-entityid"
+         }
+        },
+        "rank": "normal",
+        "type": "statement"
+       }
+      ],
+      "P495": [
+       {
+        "mainsnak": {
+         "snaktype": "value",
+         "property": "P495",
+         "datavalue": {
+          "value": {
+           "entity-type": "item",
+           "id": "Q931",
+           "numeric-id": 931
+          },
+          "type": "wikibase-entityid"
+         }
+        },
+        "rank": "normal",
+        "type": "statement"
+       }
+      ],
+      "P580": [
+       {
+        "mainsnak": {
+         "snaktype": "value",
+         "property": "P580",
+         "datavalue": {
+          "value": {
+           "time": "+2012-02-01T00:00:00Z",
+           "precision": 11,
+           "timezone": 0,
+           "calendarmodel": "http://www.wikidata.org/entity/Q1985727"
+          },
+          "type": "time"
+         }
+        },
+        "rank": "normal",
+        "type": "statement"
+       }
+      ]
+     }
+    }
+   },
+   "success": 1
+  }
+ },
+ "https://www.wikidata.org/w/api.php?action=wbgetentities&ids=Q931&props=labels%7Cinfo&languages=en%7Cmul&format=json": {
+  "status": 200,
+  "body": {
+   "entities": {
+    "Q931": {
+     "type": "item",
+     "id": "Q931",
+     "lastrevid": 931,
+     "labels": {
+      "en": {
+       "language": "en",
+       "value": "Otherland"
+      }
+     }
+    }
+   },
+   "success": 1
+  }
+ },
+ "https://www.wikidata.org/w/api.php?action=query&list=search&srsearch=haswbstatement%3AP4983%3D9099&srlimit=2&srnamespace=0&srinfo=totalhits&format=json": {
+  "status": 200,
+  "body": {
+   "batchcomplete": "",
+   "query": {
+    "search": [],
+    "searchinfo": {
+     "totalhits": 0
+    }
+   }
+  }
+ },
+ "https://www.wikidata.org/w/api.php?action=query&list=search&srsearch=haswbstatement%3AP4983%3D9005&srlimit=2&srnamespace=0&srinfo=totalhits&format=json": {
+  "status": 200,
+  "body": {
+   "batchcomplete": "",
+   "query": {
+    "search": [
+     {
+      "ns": 0,
+      "title": "Q906",
+      "pageid": 906
+     }
+    ],
+    "searchinfo": {
+     "totalhits": 1
+    }
+   }
+  }
+ },
+ "https://www.wikidata.org/w/api.php?action=wbgetentities&ids=Q906&props=labels%7Cclaims%7Cinfo&languages=en%7Cmul&format=json": {
+  "status": 200,
+  "body": {
+   "entities": {
+    "Q906": {
+     "type": "item",
+     "id": "Q906",
+     "lastrevid": 906,
+     "labels": {
+      "en": {
+       "language": "en",
+       "value": "Lagging Show"
+      }
+     },
+     "claims": {
+      "P31": [
+       {
+        "mainsnak": {
+         "snaktype": "value",
+         "property": "P31",
+         "datavalue": {
+          "value": {
+           "entity-type": "item",
+           "id": "Q5398426",
+           "numeric-id": 5398426
+          },
+          "type": "wikibase-entityid"
+         }
+        },
+        "rank": "normal",
+        "type": "statement"
+       }
+      ],
+      "P4983": [
+       {
+        "mainsnak": {
+         "snaktype": "value",
+         "property": "P4983",
+         "datavalue": {
+          "value": "9006",
+          "type": "string"
+         }
+        },
+        "rank": "normal",
+        "type": "statement"
+       }
+      ]
+     }
+    }
+   },
+   "success": 1
+  }
+ },
+ "https://www.wikidata.org/w/api.php?action=query&list=search&srsearch=haswbstatement%3AP4983%3D9101&srlimit=2&srnamespace=0&srinfo=totalhits&format=json": {
+  "status": 500
+ },
+ "https://www.wikidata.org/w/api.php?action=wbsearchentities&search=Throttled+Words&language=en&uselang=en&type=item&limit=5&format=json": {
+  "status": 429,
+  "headers": {
+   "Retry-After": "3600"
+  }
+ }
 }

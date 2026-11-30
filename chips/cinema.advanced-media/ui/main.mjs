@@ -1384,7 +1384,31 @@ export function presentTitle(title) {
   }
   for (const s of umbrella?.sections || []) if (s.id !== 'seasons') sections.push(shelf(s));
   // versions (2026-11-22): the title's other editions (one format's national versions, a remake and its original).
-  for (const ref of ['siblings', 'trailer', 'cast', 'known-for', 'collection', 'versions', 'more-like-this']) if (has(ref)) sections.push(block(ref));
+  // 0.16.0 (2026-11-30): its related works BY THE RELATION THE SOURCE STATES (cinema.metadata/1 minor 3): a "based on"
+  // target is its Source work (never "Original"); siblings sharing a source are "Also based on"; versions, remakes, cuts,
+  // adaptations and spin-offs only from their evidence. The core's legacy versions block (evidence-supported versions
+  // only) is not repeated when the typed versions are shown.
+  const works = title.related_works || [];
+  const typedVersions = works.some(w => ['version_of', 'has_version'].includes(w.kind));
+  for (const ref of ['siblings', 'trailer', 'cast', 'known-for', 'collection', 'versions', 'more-like-this'])
+    if (has(ref) && !(ref === 'versions' && typedVersions)) sections.push(block(ref));
+  if (works.length) {
+    const source = works.find(w => w.kind === 'based_on')?.label;
+    const HEAD = {version_of: 'Versions and editions', has_version: 'Versions and editions', remake_of: 'Remake of', cut_of: 'Cut of',
+      adaptation_of: 'Adaptation of', spin_off_of: 'Spin-off of', has_spin_off: 'Spin-offs', based_on: 'Source work', derivative: 'Derived works',
+      shares_source: source ? `Also based on ${source}` : 'Also based on the same source'};
+    const shelves = new Map(), rows = [];
+    for (const w of works) {
+      const heading = HEAD[w.kind];
+      if (!heading) continue;
+      if (!w.ref) { rows.push({label: w.label, value: heading}); continue; }
+      if (!shelves.has(heading)) shelves.set(heading, []);
+      if (!shelves.get(heading).some(x => x.ref === w.ref)) shelves.get(heading).push(w);
+    }
+    for (const [heading, list] of shelves)
+      sections.push({kind: 'shelf', heading, shape: 'poster', cards: list.map(w => ({ref: w.ref, title: w.label, note: [w.year ? String(w.year) : '', w.country || ''].filter(Boolean).join(' · ')}))});
+    if (rows.length) sections.push({kind: 'information', heading: 'Related works not openable here', rows});
+  }
   // Other titles of the same series (specials, films, other versions), apart, as "More like this" cards are drawn.
   if (title.related.length) sections.push({kind: 'shelf', heading: 'Related', shape: 'poster',
     cards: title.related.map(r => ({ref: r.ref, title: r.label, note: [r.relation, r.note].filter(Boolean).join(' · ')}))});
@@ -1438,6 +1462,138 @@ function readDate(seconds) {
   const d = new Date(seconds * 1000);
   return `${d.getUTCDate()} ${MONTHS[d.getUTCMonth()]} ${d.getUTCFullYear()}`;
 }
+// ---- A franchise's composition (0.16.0, 2026-11-30; core research/FRANCHISE-MODEL-PROPOSAL-R3-2026-11-30.md + A1) -------
+// From the plugin's TYPED statements only (relations, dates at their own precision, parts, unresolved, unopenable,
+// connections, subgroups). Release order is the default, by each work's effective date, else the year the title's own
+// lookup added; a group's numbering only when asked and valid; a curated viewing order is never invented.
+const REJECTED_WORDS = {season: 'seasons', conflict: 'conflicting series statements', not_a_screen_work: 'works that are not films or series',
+  outside_scope: 'outside this franchise'};
+const RELATION_WORDS = {based_on: 'based on', derivative: 'derived from it', version_of: 'a version of', has_version: 'has a version',
+  spin_off: 'spin-off', spin_off_of: 'a spin-off of', has_spin_off: 'has a spin-off', remake_of: 'a remake of', cut_of: 'a cut of',
+  adaptation_of: 'an adaptation of', shares_source: 'shares a source with', follows: 'follows', followed_by: 'followed by', conflict: 'states as its series'};
+// Shelf bounds (the core's layout holds at most 48 sections): what is disclosed after them is never cut.
+const SERIES_SHELVES = 12, DERIVED_SHELVES = 6, EPISODE_SHELVES = 8;
+function effectiveKey(e) {
+  const d = e.date?.value;
+  if (typeof d === 'string') {
+    const [y, m, day] = d.split('-').map(Number);
+    return [y, m || 13, day || 32];
+  }
+  return Number.isInteger(e.year) ? [e.year, 13, 32] : [9999, 13, 32];
+}
+const byRelease = list => [...list].sort((a, b) => { const x = effectiveKey(a), y = effectiveKey(b);
+  return x[0] - y[0] || x[1] - y[1] || x[2] - y[2] || String(a.label).localeCompare(String(b.label)); });
+function whenText(e) {
+  if (e.date?.value) return e.date.precision === 'day' ? templateDate(e.date.value) || e.date.value : e.date.value;
+  return Number.isInteger(e.year) ? String(e.year) : '';
+}
+function composeFranchise(title, members) {
+  const g = title.group || {}, f = title.franchise || {}, sections = [];
+  const word = 'franchise';
+  if (g.coverage && !g.coverage.complete) {
+    const c = g.coverage;
+    if (c.stopped === 'safety_ceiling') sections.push({kind: 'note', text: `Stopped after reading ${c.read} works; ${c.pending} more were found but not read.`});
+    else if (c.stopped === 'no_progress') sections.push({kind: 'note', text: `Reading stopped: no progress could be made just now; ${c.pending} more were found but not read.`});
+    else if (c.waiting === 'throttled') sections.push({kind: 'note', text: 'The source asked Cinema to wait; reading continues shortly.'});
+    else if (!g.continues && g.read_more && c.pending) sections.push({kind: 'note', text: `${c.pending} more not read yet.`});
+  }
+  if ((f.alternatives || []).length) {
+    sections.push({kind: 'note', text: `This saved link names several ${word}s: choose one.`});
+    sections.push({kind: 'shelf', heading: 'Choose a franchise', shape: 'poster', cards: f.alternatives.map(a => ({ref: a.ref, title: a.label, note: ''}))});
+  }
+  const typed = members.some(e => (e.relations || []).length);
+  const rel = (e, kind) => (e.relations || []).filter(r => r.kind === kind);
+  const note = (e, said = '') => [whenText(e), e.country || '', e.original && e.original !== e.label ? e.original : '', e.form || '',
+    ...(e.notes || []), ...(e.status === 'unresolved' ? (e.reasons || []).map(r => r.text) : []),
+    said !== 'spin' ? rel(e, 'spin_off_of').map(r => `spin-off of ${r.target.label || 'another work'}`).join(', ') : '',
+    rel(e, 'based_on').filter(r => said !== 'based').map(r => `based on ${r.target.label || 'another work'}`).slice(0, 1).join(''),
+    rel(e, 'franchise').filter(r => r.target.id !== g.scope?.anchor?.id).map(r => `also in ${r.target.label || 'another franchise'}`).join(', '),
+    !typed && e.basis ? `based on ${e.basis}` : '', !typed && e.part_of ? `part of ${e.part_of}` : '']
+    .filter(Boolean).join(' · ');
+  const card = (e, said, prefix = '') => ({ref: e.ref, title: prefix + e.label, note: note(e, said)});
+  const placed = new Set();
+  // One shelf per series the source states (a member in two is on both), in release order of each shelf's first work.
+  const series = (f.subgroups || []).filter(s => s.kind === 'series');
+  const shelves = [];
+  for (const s of series) {
+    const inIt = members.filter(e => rel(e, 'series').some(r => r.target.id === s.target?.id));
+    if (!inIt.length) continue;
+    let cards;
+    if (g.order === 'numbered' && ['numeric', 'partial'].includes(s.numbering)) {
+      const ord = e => rel(e, 'series').find(r => r.target.id === s.target?.id)?.ordinal;
+      const numbered = inIt.filter(e => ord(e)).sort((a, b) => parseFloat(ord(a)) - parseFloat(ord(b)));
+      cards = [...numbered.map(e => card(e, '', `${ord(e)}. `)), ...byRelease(inIt.filter(e => !ord(e))).map(e => card(e))];
+    } else cards = byRelease(inIt).map(e => card(e));
+    shelves.push({first: effectiveKey(byRelease(inIt)[0]), inIt, shelf: {kind: 'shelf', heading: s.label, shape: 'poster', cards}});
+  }
+  // An older plugin's answer (no typed relations): the series each member states by name, as that plugin stated it.
+  if (!typed) for (const name of [...new Set(members.filter(e => e.series).map(e => e.series))]) {
+    const inIt = members.filter(e => e.series === name);
+    shelves.push({first: effectiveKey(byRelease(inIt)[0]), inIt, shelf: {kind: 'shelf', heading: name, shape: 'poster', cards: byRelease(inIt).map(e => card(e))}});
+  }
+  shelves.sort((a, b) => a.first[0] - b.first[0] || a.first[1] - b.first[1] || a.first[2] - b.first[2]);
+  // At most SERIES_SHELVES series shelves (the card stays within the layout's bound, so what is said after them, episodes,
+  // unresolved and not openable works, is never cut). The rest open from "Groups in this franchise"; their works not on a
+  // kept shelf stay on Films or Series below.
+  const kept = shelves.slice(0, SERIES_SHELVES);
+  kept.forEach(x => x.inIt.forEach(e => placed.add(e)));
+  sections.push(...kept.map(x => x.shelf));
+  if (shelves.length > kept.length)
+    sections.push({kind: 'note', text: (f.subgroups || []).length ? `${shelves.length - kept.length} more series and sets open from “Groups in this franchise”.`
+      : `${shelves.length - kept.length} more series: their works are listed below.`});
+  // Typed derivations (only from stated evidence): spin-offs by their original, remakes, cuts, adaptations, versions.
+  const derived = [['spin_off_of', 'Spin-offs of'], ['remake_of', 'Remakes of'], ['cut_of', 'Cuts of'], ['adaptation_of', 'Adaptations of'], ['version_of', 'Versions and editions of']];
+  let derivedShelves = 0;      // at most DERIVED_SHELVES; works beyond stay on Films or Series, each card saying its relation
+  for (const [kind, heading] of derived) {
+    const origins = new Map();
+    for (const e of members.filter(x => !placed.has(x))) for (const r of rel(e, kind)) {
+      if (!origins.has(r.target.id)) origins.set(r.target.id, {label: r.target.label || 'another work', list: []});
+      origins.get(r.target.id).list.push(e);
+    }
+    for (const {label, list} of origins.values()) {
+      const fresh = list.filter(e => !placed.has(e));
+      if (!fresh.length || derivedShelves >= DERIVED_SHELVES) continue;
+      derivedShelves += 1;
+      fresh.forEach(e => placed.add(e));
+      sections.push({kind: 'shelf', heading: `${heading} ${label}`, shape: 'poster', cards: byRelease(fresh).map(e => card(e, kind === 'spin_off_of' ? 'spin' : ''))});
+    }
+  }
+  const films = members.filter(e => !placed.has(e) && e.media_type === 'movie'), shows = members.filter(e => !placed.has(e) && e.media_type === 'tvshow');
+  if (films.length) sections.push({kind: 'shelf', heading: shelves.length ? 'Other films' : 'Films', shape: 'poster', cards: byRelease(films).map(e => card(e))});
+  if (shows.length) sections.push({kind: 'shelf', heading: 'Series', shape: 'poster', cards: byRelease(shows).map(e => card(e))});
+  // Episodes under their parent series (A1: part evidence first; a film class or a TMDB movie id is said as the source's).
+  const parents = new Map();
+  for (const p of (f.parts || []).filter(p => p.ref)) {
+    const key = p.parent?.id || '';
+    if (!parents.has(key)) parents.set(key, {label: p.parent?.label || 'its series', list: []});
+    parents.get(key).list.push(p);
+  }
+  // At most EPISODE_SHELVES series get a shelf of their own; the episodes of the others share one, each card naming its series.
+  const groupsOf = [...parents.values()], own = groupsOf.slice(0, groupsOf.length > EPISODE_SHELVES ? EPISODE_SHELVES - 1 : EPISODE_SHELVES);
+  const partNote = (p, named) => [named ? `of ${p.parent?.label || 'its series'}` : '', whenText(p), ...(p.notes || [])].filter(Boolean).join(' · ');
+  for (const {label, list} of own)
+    sections.push({kind: 'shelf', heading: `Episodes of ${label}`, shape: 'poster', cards: byRelease(list).map(p => ({ref: p.ref, title: p.label, note: partNote(p, false)}))});
+  const others = groupsOf.slice(own.length).flatMap(x => x.list);
+  if (others.length)
+    sections.push({kind: 'shelf', heading: 'Episodes of other series', shape: 'poster', cards: byRelease(others).map(p => ({ref: p.ref, title: p.label, note: partNote(p, true)}))});
+  const unresolved = (f.unresolved || []).filter(u => u.ref);
+  if (unresolved.length) sections.push({kind: 'shelf', heading: 'Series not stated by the source', shape: 'poster',
+    cards: byRelease(unresolved).map(u => ({ref: u.ref, title: u.label, note: [whenText(u), ...(u.reasons || []).map(r => r.text), ...(u.notes || [])].filter(Boolean).join(' · ')}))});
+  if ((f.unopenable || []).length) sections.push({kind: 'information', heading: 'Not openable here',
+    rows: f.unopenable.map(u => ({label: u.label, value: (u.reasons || []).map(r => r.text).join('; ') || 'No title to open is stated'}))});
+  if ((f.subgroups || []).length) sections.push({kind: 'shelf', heading: 'Groups in this franchise', shape: 'poster',
+    cards: f.subgroups.map(s => ({ref: s.ref, title: s.label, note: [s.class_label, s.numbering === 'numeric' ? 'numbered by the source' : ''].filter(Boolean).join(' · ')}))});
+  if (g.show_connections) {
+    const conn = f.connections || [];
+    const openable = conn.filter(c => c.ref), plainRows = conn.filter(c => !c.ref);
+    if (openable.length) sections.push({kind: 'shelf', heading: 'Connected works', shape: 'poster',
+      cards: openable.map(c => ({ref: c.ref, title: c.label, note: [RELATION_WORDS[c.relation?.kind] || '', c.year ? String(c.year) : ''].filter(Boolean).join(' · ')}))});
+    if (plainRows.length) sections.push({kind: 'information', heading: 'Connected works not openable here',
+      rows: plainRows.map(c => ({label: c.label, value: RELATION_WORDS[c.relation?.kind] || 'connected'}))});
+  }
+  return {sections, shown: members.length};
+}
+
 export function presentGroup(title) {
   const g = title.group || {}, sections = [];
   const source = g.source || 'the metadata source';
@@ -1466,47 +1622,33 @@ export function presentGroup(title) {
   };
   let shown = 0;   // a franchise's titles actually shown (after duplicates), for its coverage note
   const ordered = [...(title.franchise?.sections || [])].sort((a, b) => GROUP_ORDER.indexOf(a.id) - GROUP_ORDER.indexOf(b.id));
-  for (const s of ordered) {
-    // A FRANCHISE (2026-11-18): one card for every identified adaptation, never only one continuity. Films are shelved by
-    // the film series each states (in release order of its first film), then every other film as "Other films and
-    // adaptations"; each card says its year, its form (animated, fan film, ...) and, when it is in no series, what it is
-    // based on. Series and TV keep one shelf. Nothing is left out for being another continuity.
-    if (g.kind === 'franchise' && ['movie', 'tvshow'].includes(s.id)) {
-      const kept = s.items.filter(e => !duplicate(e));
-      shown += kept.length;
-      // Each card: its year, its country (2026-11-22: one format's editions share a name; the country is what tells them
-      // apart), its original title when it is not the name shown, its form, and how it is linked when its shelf does not
-      // already say so.
-      const note = (e, said) => [e.basis_of ? 'Original' : '', e.year ? String(e.year) : '', e.country || '',
-        e.original && e.original !== e.label ? e.original : '', e.form || '',
-        e.part_of && said !== 'part_of' ? `part of ${e.part_of}` : '', !e.series && e.basis && said !== 'basis' ? `based on ${e.basis}` : '']
-        .filter(Boolean).join(' · ');
-      const card = (e, said) => ({ref: e.ref, title: e.label, note: note(e, said)});
-      if (s.id === 'movie') {
-        const series = [...new Set(kept.filter(e => e.series).map(e => e.series))];
-        for (const name of series) sections.push({kind: 'shelf', heading: name, shape: 'poster', cards: kept.filter(e => e.series === name).map(card)});
-        const rest = kept.filter(e => !e.series);
-        if (rest.length) sections.push({kind: 'shelf', heading: series.length ? 'Other films and adaptations' : 'Films', shape: 'poster', cards: rest.map(card)});
-      } else {
-        // Series (2026-11-22): the editions of one original (a format made in many countries) on their own shelf, the
-        // original first; spin-offs of them next; any other series after. A shelf only for two or more editions.
-        const byYear = list => [...list].sort((a, b) => (a.year || 9999) - (b.year || 9999));
-        const editions = [...new Set(kept.filter(e => e.basis && !e.part_of).map(e => e.basis))]
-          .filter(b => kept.filter(e => e.basis === b && !e.part_of).length >= 2);
-        const placed = new Set();
-        for (const b of editions) {
-          const members = [...kept.filter(e => e.basis_of === b), ...byYear(kept.filter(e => e.basis === b && !e.part_of))].filter(e => !placed.has(e));
-          members.forEach(e => placed.add(e));
-          sections.push({kind: 'shelf', heading: `Editions of ${b}`, shape: 'poster', cards: members.map(e => card(e, 'basis'))});
-        }
-        const spinoffs = byYear(kept.filter(e => !placed.has(e) && e.part_of));
-        spinoffs.forEach(e => placed.add(e));
-        if (spinoffs.length) sections.push({kind: 'shelf', heading: 'Spin-offs', shape: 'poster', cards: spinoffs.map(e => card(e, 'part_of'))});
-        const rest = kept.filter(e => !placed.has(e));
-        if (rest.length) sections.push({kind: 'shelf', heading: placed.size ? 'Other series' : 'Series', shape: 'poster', cards: rest.map(e => card(e))});
-      }
-      continue;
+  // 0.16.0 (2026-11-30, franchise model R3 + A1): a franchise answer is composed from its typed statements only. An older
+  // plugin's answer (no typed relations) keeps what it stated plainly (its series shelves, Linked through, its count),
+  // never Editions or Spin-offs shelves derived from its legacy basis / part-of fields.
+  if (g.kind === 'franchise') {
+    const composed = composeFranchise(title, ordered.filter(s => ['movie', 'tvshow'].includes(s.id)).flatMap(s => s.items).filter(e => !duplicate(e)));
+    shown = composed.shown;
+    sections.push(...composed.sections);
+    for (const s of ordered.filter(s => !['movie', 'tvshow'].includes(s.id))) {
+      sections.push({kind: 'shelf', heading: s.heading, shape: 'poster', cards: s.items.map(e => ({ref: e.ref, title: e.label, note: e.facts}))});
     }
+    const rows = [];
+    rows.push({label: 'Sorted by', value: g.order === 'numbered' ? 'Each group\'s own numbering, where the source numbers it' : 'Release date'});
+    const c = g.coverage;
+    if (!c && g.roots?.length) rows.push({label: 'Linked through', value: g.roots.join(', ')});   // an older plugin's statement
+    if (g.not_counted?.length) rows.push({label: 'Not counted', value: g.not_counted.join('; ')});
+    sections.push({kind: 'information', heading: 'Information', rows});
+    sections.push({kind: 'note', text: `Films and series ${source} states are part of this franchise or of its series and groups; each card says how it is `
+      + 'linked, as the source states it. Different adaptations and continuities are listed together; release order is a sorting, not a viewing order.'});
+    if (!c && Number.isInteger(g.linked))      // an older plugin's count, said as it was before
+      sections.push({kind: 'note', text: `${source} links ${g.linked} works in all (books, games and more); the ${shown} here have a TMDB id and open as titles.`});
+    if (c) sections.push({kind: 'note', text: `${c.candidates} works were found and ${c.read} read; ${c.admitted} are part of it here` +
+      (Object.keys(c.rejected || {}).length ? ` (not counted: ${Object.entries(c.rejected).map(([k, n]) => `${n} ${REJECTED_WORDS[k] || k.replace(/_/g, ' ')}`).join(', ')})` : '') + '.'});
+    const inline = title.actions.filter(a => a.group === 'inline').map(a => a.ref);
+    const more = title.actions.filter(a => a.group === 'more').map(a => a.ref);
+    return {line: GROUP_LINE[g.kind] || '', facts: '', primary: null, inline, more, sections};
+  }
+  for (const s of ordered) {
     const cards = s.items.filter(e => !duplicate(e)).map(e => ({ref: e.ref, title: e.label, note: e.facts}));
     if (s.more) cards.push({ref: s.more, title: 'More', note: s.total ? `${s.total} listed` : ''});
     sections.push({kind: 'shelf', heading: s.heading, shape: 'poster', cards,
@@ -1516,12 +1658,10 @@ export function presentGroup(title) {
   if (g.kind === 'company' && g.country) rows.push({label: 'Country', value: COUNTRY_NAMES[g.country] || g.country});
   if (g.parent) rows.push({label: 'Parent company', value: g.parent});
   if (g.sort) rows.push({label: 'Sorted by', value: g.sort === 'released' ? 'Release date' : 'Popularity'});
-  if (g.kind === 'franchise' && g.roots?.length) rows.push({label: 'Linked through', value: g.roots.join(', ')});
   // 2026-11-30: groupings the source links that its plugin did NOT count (e.g. a studio's catalogue), with why: never silent.
   if (g.not_counted?.length) rows.push({label: 'Not counted', value: g.not_counted.join('; ')});
   if (rows.length) sections.push({kind: 'information', heading: 'Information', rows});
   const basis = {
-    franchise: `Films and series ${source} links to this franchise's source works and series: different adaptations, editions and continuities, listed together, with no shared story order.`,
     collection: `A film collection as ${source} lists it.`,
     company: `Titles ${source} lists with a production credit for this company. A production credit is not ownership, distribution or a shared story.`,
     topic: `Titles ${source} tags with this keyword. Tags are incomplete and do not make a canon.`,
@@ -1529,8 +1669,6 @@ export function presentGroup(title) {
   }[g.kind] || '';
   const sorted = g.sort === 'released' ? 'Sorted by release date: a sorting, not a viewing order.' : '';
   sections.push({kind: 'note', text: [basis, sorted].filter(Boolean).join(' ')});
-  if (g.kind === 'franchise' && Number.isInteger(g.linked))   // coverage, said: what the source links and what is shown
-    sections.push({kind: 'note', text: `${source} links ${g.linked} works in all (books, games and more); the ${shown} here have a TMDB id and open as titles.`});
   const inline = title.actions.filter(a => a.group === 'inline').map(a => a.ref);
   return {line: GROUP_LINE[g.kind] || '', facts: '', primary: null, inline, more: [], sections};
 }

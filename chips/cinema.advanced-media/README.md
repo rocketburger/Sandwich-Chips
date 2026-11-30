@@ -4,6 +4,15 @@ Curated media information for Cinema: partial manifests of the titles you keep (
 sets you import for one exact file (`cinema.chapter-sets` 1), per-playback chapter thumbnails (`cinema.source-assets` 1),
 a Library with Find sources and Link, and trailers inside a title's thumbnail through the core's trailer service.
 
+**Franchise cards (0.16.0).** With a franchise answer of `cinema.metadata/1` minor 3, it composes the card's shelves
+from what the answer states and nothing else: one shelf per series in release order (numbered order when the page asks
+and the series' numbering is valid); shelves of spin-offs, remakes, cuts, adaptations and versions only from typed
+relations; then films, other films and series; "Episodes of" each series; "Series not stated by the source"; "Not
+openable here" as information rows; the franchise's groups; connected works only when the viewer shows them; and the
+answer's coverage note. On a title card it lists the related works by their stated kind ("Source work", "Spin-off of",
+"Also based on ..."). A franchise answer of an older Franchises plugin (no scope or coverage) is drawn exactly as 0.15.3
+drew it.
+
 ## Conformance
 
 ```

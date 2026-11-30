@@ -1,58 +1,75 @@
 # Franchises (Wikidata) for Cinema
 
 Optional, and off until you turn it on in Settings › Extensions › Cinema plugins. It gives Search one card for each
-cross-media franchise that Wikidata's relations connect to what you typed. That card holds the franchise's films and
-series across studios, decades and continuities. Each film or series opens its own card, where Find in add-ons looks
-for it.
+franchise or series that Wikidata states for what you typed. That card holds the films and series Wikidata states as
+part of it, across studios, decades and continuities. Each film or series opens its own card, where Find in add-ons
+looks for it.
 
 Data from [Wikidata](https://www.wikidata.org/) (CC0). Cinema uses the Wikidata API but is not endorsed by Wikimedia.
 
-## How it works: the same for every franchise
+## How it works: the same for every franchise (3.0.0)
 
-No franchise, title, alias or member is written anywhere in this plugin. The same steps run for any search:
+No franchise, title, alias or member is written anywhere in this plugin. The only vocabulary it carries is a short list
+of Wikidata classes (film, television series, episode, season, film series, media franchise and the like) and how they
+relate; everything else is read from the data. The same steps run for any search:
 
-1. **Seeds.** Wikidata's own entity search for your words gives up to five items. Only works count: an item that states
-   a publication date, a start time (a series), an author or a director, or that is an identified film or series. A
-   media franchise or series of works counts too. A character, a place or a concept is never followed.
-2. **Roots.** Each seed, plus what it states:
-   - its media franchise (P8345);
-   - the series it is part of (P179);
-   - what it is based on (P144);
-   - the works it follows or is followed by (P155, P156).
-3. **Series.** Film series, novel series, series of works and franchise items that relate to a root become roots too.
-4. **Members.** Films and series with a TMDB id (P4947 or P4983) that state based on, part of the series, media
-   franchise, or part of (P361: a spin-off) with any root, and any root that is itself an identified film or series (the
-   original format the others are based on). Seasons and episodes are never members. The TMDB plugin opens them.
+1. **Seeds.** Wikidata's own entity search for your words gives up to five items.
+2. **Anchor.** A card belongs to one ANCHOR. A seed that is a franchise or series of works is its own anchor. A film or
+   series leads to the franchise it states (P8345), else to the series or set it states it is part of (P179, P361).
+   Something that is not a screen work (a novel, a character) leads only to the franchise it states, never further. A
+   stated franchise Wikidata cannot give is no anchor. A fictional universe opens a card of its own works (P1434).
+   Search reads the seeds one by one within its request limit, offering each seed's anchor (once it has a screen work)
+   before reading the next; a seed's class tree is climbed only as far as deciding where it leads needs. What the limit
+   leaves unread is not offered, and the answer says it is partial.
+3. **Roles.** Every item's role comes from ALL its stated classes together, read up their class tree: an episode first
+   (even when it is also called a film), then a season, a series, a film, a group, a setting. A class tree that cannot
+   be read is said as unresolved, never guessed.
+4. **Members.** A film or series is a member when it states the anchor (P8345), or a series or part-of (P179, P361) to a
+   group already admitted, or a group admitted lists it (P527). Groups are admitted the same way. Episodes and pilots
+   are listed under their series. An episode that states no series is listed apart as "series not stated by the
+   source"; one that states it has NO series (an explicit "no value") is a standalone member.
+5. **Kept apart.** A work that is only based on, a version of, set in or a spin-off of a member is a CONNECTION, one hop,
+   shown only when you ask for connected works (at most 60; each is read, so one that opens as a title says so). A
+   series a member is part of that states nothing about this anchor is
+   named as "states no relation to this franchise", never counted. A work with no TMDB id that Cinema could open is
+   listed by name as "not openable here", with why.
 
-**Opening a card sooner (2.2.0).** When Cinema can show a card in two parts (it asks progressively, cinema.metadata/1
-minor 2), the card lists its first members after one more read, reusing what Search already read (the seeds, the roots
-and the member search). It says it is still being read, and then the whole card follows, exactly as it would be
-without this, with no request made twice. Nothing is dropped, cut or reordered to be fast: the first part is the whole
-card's first members, as the whole card lists them. A first part is never kept as the card's answer. If the rest cannot
-be read just now, the members already shown stay and the card says so.
+**Dates and status.** A member's date is what Wikidata states, at its stated precision (year, month or day): a film's
+publication date (P577), a series' start time (P580, else P577). Deprecated dates are dropped; within one territory a
+preferred date wins over a normal one; across territories the earliest. A work is "released" only when that date is in
+the past. Otherwise it is unresolved and says why (a future or obsolete date, no date, an unfinished project); it is
+never called cancelled. A film class or a TMDB movie id is what the source states about a work's kind, not proof of a
+release.
 
-**Seeds that belong together.** Seeds whose roots meet, or whose identified titles meet, are one card. A seed that shares
-nothing with the others is its own card: your words may also name an unrelated work, and its adaptations are another
-franchise.
+**Relations.** Each member carries what it states, typed: franchise, series (with its number), part of, based on,
+version of, setting, follows / followed by, spin-off of. A group's numbering is said as numeric, partial,
+non-numeric, conflicting or none; Cinema's page offers numbered order only when it is valid.
 
-The card is named as the data names it: a seed that is a franchise, else the media franchise, else the source work, else
-the seed. Each member is labelled with its film series, or else what it is based on, with its form (animated, television
-film, miniseries), and with its **country of origin** (P495) and **original title** (P1476). A format made in many
-countries has many editions with one name; the country is what tells them apart.
+**Reading in rounds (cinema.metadata/1 minor 3).** A large franchise is read in rounds. The first answer comes after at
+most 3 requests (reusing what Search read) and carries a cursor; each later round makes at most 8 requests and
+continues from where the last stopped (the remaining searches, pages beyond the first 50 hits, groups still to expand).
+Cycles are read once. A whole franchise stops at 300 requests or 2,000 items and says so. A cursor belongs to this
+activation, this card and this rule; it is forgotten after 10 minutes unused (at most 8 kept), and an unknown one
+restarts the card and says it restarted. A plain ask (an older Cinema) makes at most 19 requests and says when it is
+partial. Every answer carries `coverage`: what was read, admitted and still pending.
 
-## Other editions of one title (1.2.0)
+**Older keys.** A key from 2.x (one seed, or several joined by dots) opens the anchor it leads to; seeds that lead to
+several anchors are answered as alternatives to choose from.
 
-On a film's or show's card, Cinema asks for its other editions by its exact id (TMDB, else IMDb, else TheTVDB). The
-plugin finds the one item with that id, then every identified work of the same kind based on (P144) the same original,
-and the original itself. Each is listed with its year, country and original title, the original first. The card links
-to the whole franchise too. A title based on nothing, that nothing is based on, has no other editions.
-Members are sorted by release date, which is a sorting, not a viewing order.
+## Related works of one title (3.0.0)
 
-**Coverage is what Wikidata's editors linked.** The card says how many works Wikidata links in all, and how many open as
-titles here. A film or series that states no such relation, or relates only to a work your words did not reach, is
-missing. That is a gap in the data; it is fixed in Wikidata, never with a rule here.
+On a film's or show's card, Cinema asks for its related works by its exact id (TMDB, else IMDb, else TheTVDB). The
+plugin finds the one item with that id (an id two items state names neither, so the title's next id is asked; it never
+guesses between them) and answers what Wikidata states, typed (`related`): what it is based on, the
+works stating the same basis, the works based on it, remakes, cuts and adaptations (by their stated class or
+qualifier), versions (P629, P747) and spin-offs. Each is listed with its year, country and original title. The older
+`versions` list carries only stated versions (P629, P747): two works based on one novel are not called versions of each
+other. A title that states none of these has no related works.
 
-## Requests (1.1.0; limits 1.2.0)
+**Coverage is what Wikidata's editors stated.** A film or series that states no such relation is missing. That is a gap
+in the data; it is fixed in Wikidata, never with a rule here.
+
+## Requests (1.1.0; limits 3.0.0)
 
 - **Where.** HTTPS to `www.wikidata.org` only, through Cinema's bounded fetch.
 - **Identified.** The User-Agent is `Sandwich-Franchises/<version> (https://github.com/rocketburger)`. That is the
@@ -64,14 +81,16 @@ missing. That is a gap in the data; it is fixed in Wikidata, never with a rule h
   its services may still limit any client.
 - **Order.** A card you opened goes first, then a search, then a refresh. A search you replaced by another one stops
   waiting.
-- **Limits per call.** A search makes at most 8 requests. Opening a franchise makes at most 18, a title's other editions
-  at most 14: at most 40 titles each, their facts read five at a time.
+- **Limits per call.** A search makes at most 12 requests. A franchise card's first round at most 3, each later round at
+  most 8, a plain ask at most 19, a whole franchise at most 300; a title's related works at most 20. Facts are read
+  five items at a time, labels fifty at a time.
 - **Throttling.** After an HTTP 429 or 503, or Wikidata's JSON `maxlag` or `ratelimited`, nothing is asked until the
   cooldown ends. This holds for every caller and across a restart.
   - A stated Retry-After, in seconds or as a date, is kept in full.
   - Without one, the cooldown is 5 s, doubled each time, at most 300 s.
   - A call that can wait within its own time limit waits and asks again, at most twice. Otherwise the card or Search
-    says it could not be read just now, never that there is no franchise.
+    says it could not be read just now, never that there is no franchise. A round that is throttled keeps its place:
+    the next round continues from it.
 
 **Since 2.0.0 (metadata api 2).** The gate, the cooldown and turning the plugin on and off are Cinema's own, the same for
 every chip: the manifest's `pace` declares one request in flight and at most 150 a minute, and the setting can only make
@@ -83,11 +102,12 @@ was running when you updated from 1.x is not carried over.
 The data is in Cinema's own folder for this plugin (`metadata-data/cinema.metadata.franchises/data`, at most 8 MiB).
 
 **What is kept:**
-- of each item read, only the facts used here: label, the relations above, dates, TMDB, IMDb and TheTVDB ids, country
-  of origin, original title, Wikidata's revision, and when it was read (1.2.0 keeps more of each item, so facts kept by
-  an older version are read again);
+- of each item read, only the facts used here, each statement with its rank, its qualifiers used here and its date
+  precision: label, classes, the relations above, dates, TMDB, IMDb and TheTVDB ids, country of origin, original title,
+  Wikidata's revision, and when it was read (3.0.0 keeps ranks and precision, so facts kept by an older version are
+  read again);
 - the answers to its searches;
-- its last good answers.
+- its last good (complete) answers.
 
 **How long:**
 - Item facts are reused for a week.
@@ -95,8 +115,8 @@ The data is in Cinema's own folder for this plugin (`metadata-data/cinema.metada
 - After that, the last good answer (at most 30 days old) is shown at once, marked "As read on ...", while it is read
   again in the background.
 
-**Never kept:** a throttled, failed or partial read is never kept as an answer, and "no franchise" is kept only when
-Wikidata's data says so.
+**Never kept:** a throttled, failed, partial or first-round read is never kept as an answer, and "no franchise" is kept
+only when Wikidata's data says so. Answers kept by 2.x are never shown (3.0.0 keys its answers anew).
 
 ## Checklist
 
@@ -104,20 +124,23 @@ The metadata starter's checklist, marked for this chip. `fixtures/` holds a synt
 franchise) answering groups, group and versions; run it offline from Cinema's folder with
 `python engine/chip_conformance.py <this folder>`. Every request is to the one API address with different parameters,
 so `fixtures/responses.json` is keyed by the full request URL (address and query string, as Cinema's fetch forms it).
+3.0.0 asks other requests than 2.x, so the answers were regenerated from one synthetic graph by Cinema's
+`research/franchise-model-impl-2026-11-30/make_conformance_fixtures.py`.
 
 - [x] **Ids only.** `versions` looks a title up by the exact TMDB, IMDb or TheTVDB id it is given (the `ids` it
       declares) and is not asked without one; `groups` takes a search's words, as that operation of the contract says,
       and `group` only a key its own `groups` gave.
-- [ ] **Every fact has a source.** Not met: Cinema names this chip as the source and each member names its Wikidata
-      item, but answers carry no `retrieved_at` (only a stale card's `as_of`).
-- [x] **`none` only for real absence.** `none` is answered only for a seed item Wikidata states is missing;
-      failures, throttling, error answers and a search hit that states another id than the one asked fail. (A search
-      that finds nothing is answered as an empty list.)
+- [ ] **Every fact has a source.** Partly met: each member, part, connection and related work names its Wikidata item
+      and the properties stating it, but answers carry no `retrieved_at` (only a stale card's `as_of`).
+- [x] **`none` only for real absence.** `none` is answered only for an item Wikidata states is missing; failures,
+      throttling, error answers and a search hit that states another id than the one asked fail. (A search that finds
+      nothing is answered as an empty list.)
 - [x] **Budget declared.** groups and group 40 s, versions 30 s, within the contract; every request goes through
-      `host.fetch`, and the chip adds its own request limits (8, 18 and 14).
+      `host.fetch`, and the chip adds its own request limits (above).
 - [x] **Pace declared.** `pace`: one request in flight, at most 150 a minute; the "Gentle" setting makes it slower.
 - [ ] **Nothing kept from a withdrawn activation.** Not met: facts and answers are per activation (`host.local`,
-      `host.store`) and a withdrawn one writes nothing, but module globals still hold the latest search's key, the
-      in-flight and refreshing calls, and request counters across activations.
+      `host.store`) and a withdrawn one writes nothing, and its cursors are refused; but module globals still hold the
+      latest search's key, the in-flight and refreshing calls, the cursors' table and request counters across
+      activations.
 - [ ] **No presentation.** Not met: values are plain (no markup), but a card or edition list that the data names no
-      title for is titled with the English word "Franchise".
+      title for is titled with the English word "Franchise", and reasons carry an English text beside their code.

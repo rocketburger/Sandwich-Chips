@@ -1,75 +1,51 @@
 """Cross-media franchises for Cinema (optional metadata plugin). Data from Wikidata (CC0).
 
-UNIVERSAL: no franchise, title, alias or membership is named anywhere in this plugin or its data. A franchise is
-whatever Wikidata's relations connect, found from the viewer's own words and traversed the same way for every franchise:
+3.0.0 (2026-11-30): the accepted franchise model (core research/FRANCHISE-MODEL-PROPOSAL-R3-2026-11-30.md and its
+amendment A1; R2 where R3 does not change it). Every rule is a property, a class hierarchy, a rank or a qualifier: no
+franchise, title or alias is named anywhere in this plugin or its data. What it says is what the source states, at the
+strength it states it (a film class or a TMDB movie id is the source's classification and identity, not proven release
+history).
 
-  groups({"text"})  Wikidata's entity search for the text gives SEED items (at most five). Each seed's own relations
-                    give ROOTS: itself, its media franchise (P8345), the series it is part of (P179), what it is based on
-                    (P144), and the works it follows or is followed by (P155, P156). A
-                    candidate is offered only when at least one film or series with a TMDB id states a relation to a root
-                    (one counting search). Its title is the franchise item's label, else the source work's, else the
-                    seed's: whatever the data names. ref {"kind": "franchise", "key": "<seed ids>"}.
-  group({"ref"})    The same roots, then the SERIES and FRANCHISE items that state a relation to a root (film series,
-                    novel series, series of works, media franchises) join them; then the MEMBERS: films and series with a
-                    TMDB id (P4947 film, P4983 series) that state based on (P144), part of the series (P179) or media
-                    franchise (P8345) with any root. Each member says how it is linked (its series, else what it is based
-                    on) and its form; the number of ALL linked works (books, games, ...) is reported.
-
-  group({"ref", "progressive": true})
-                    (2.2.0, 2026-11-30, #4 cold-open latency; cinema.metadata/1 minor 2) The card's FIRST PART: the same
-                    seeds, roots and member search (after a Search: that Search's own kept reads), then ONE facts read
-                    for the first members in the card's member order; said as `continues`, never kept, never cached. The
-                    follow-up plain ask answers the whole card exactly as before, reusing every fact read for the first
-                    part, so no request is made twice. Nothing is dropped, cut or reordered to be fast: the first part is
-                    the whole card's first members, listed as the whole card lists them.
-
+  groups({"text"})  Search: the seeds Wikidata's search gives for the words, each resolved to its ANCHOR(S): itself when
+                    it is a group (a franchise, a film series, a series of works, a canon), else the franchises it states
+                    (P8345), else the groups it is part of (P179 / P361). One candidate per anchor; candidates are NEVER
+                    merged (a crossover's seed states two franchises: two candidates, each saying it is `connected`).
+  group({"ref", "progressive"?, "cursor"?})
+                    One anchor's card. Identity is the anchor ({kind: franchise, key: q<anchor>}; a setting's own scope
+                    q<id>-setting), never the words. Admission: a group node (class closure, never a television series
+                    or a season) joins the scope by P8345 = the anchor, P361 = an admitted group or the anchor's / a
+                    group's P527; a member is a film or series work stating P8345 = the anchor, P179 / P361 = an admitted
+                    group, or listed in a group's P527. Episodes and seasons (class closure; part evidence first, A1) are
+                    parts under their parent series; a missing parent is unresolved, never standalone; an explicit
+                    "no value" series makes a standalone member. Retrieval is paged and resumable: each ask does a bounded
+                    step over a retained frontier and says `continues` with an opaque `cursor`; coverage is stated; a
+                    total safety ceiling ends it honestly.
   versions({media_type, ids})
-                    (1.2.0) One title's other editions, found by its exact id: works of the same kind based on (P144) the
-                    same original, and the original itself, each with its year, country of origin and original title.
+                    A title's related works, each with its relation, direction and evidence (`related`, minor 3); the
+                    legacy `versions` list holds ONLY works with explicit version / edition evidence (P629, P747, or a
+                    P144 whose kind is a version by the vocabulary), so older readers' "Other editions" is true.
 
-Members and versions state their country of origin (P495) and original title (P1476): one format's national editions
-share a name, and those facts are what tell them apart. A series counts as a work by its start time (P580).
+Every answer also carries a SAFE LEGACY representation for older readers (R3 section 1): `series` from an admitted
+membership; `basis` for films (based on), for television series only with version evidence; `basis_of` only on the
+original of stated versions; `part_of` for films only; `unidentified` counts what cannot be opened; `partial` while
+coverage is incomplete.
 
-Nothing here decides a viewing order (members are sorted by release date, said as a sorting), merges continuities or
-claims completeness: Wikidata states what its editors linked; a relation it lacks is a coverage gap the card states.
+Requests: HTTPS GET to www.wikidata.org only, through the host's fetch and ONE serial gate (the manifest's pace: one in
+flight, at most 150 a minute, "gentle" 60), this plugin's own User-Agent; a 429 / 503 / maxlag cooldown kept in full
+(cinema_host). Each call has its own request and time bound; a round of a card at most ROUND_REQUESTS.
 
-Metadata api 2 (2.0.0, 2026-11-23, chip standards step 5c): groups, group and versions, each op(query, host). The host
-keeps the gate, the cooldown and the activation; this plugin keeps what it reads (Facts) and its own rules.
+Lifetime: each turn-on is an ACTIVATION; a withdrawn one makes no request, keeps nothing and answers nothing. Cursors
+belong to the activation that made them (at most CURSORS_MAX, CURSOR_IDLE seconds idle).
 
-Requests (1.1.0, 2026-11-18 reliability correction):
-- HTTPS GET to www.wikidata.org only, through the host's fetch (same origin), with this plugin's own User-Agent: its
-  name, its packaged version and the maintainer's public contact (Wikimedia's User-Agent policy). Nothing about the
-  viewer.
-- ONE serial gate for every search, open and refresh (the manifest's "pace": one request in flight, at most 150 a
-  minute): request starts at most every 0.4 s (Settings "Request pace": 150 a minute, or 60, host.gate.spacing), below
-  Wikimedia's published 200 a minute for an identified client without an account. A card the viewer opened goes before
-  a search, a search before a refresh; a search the viewer replaced by another one stops waiting (host.superseded).
-  Every wait is bounded by its call's own deadline.
-- HTTP 429 or 503 (the host), or a JSON maxlag / ratelimited error (host.gate.throttle): nothing is asked again until
-  the cooldown ends, for every caller and across a restart. A stated Retry-After (seconds or an HTTP date) is kept IN
-  FULL; without one, 5 s, doubled per consecutive throttle (at most 300 s). A call that can wait within its deadline
-  waits and asks again (twice at most); else it fails with the remaining time ("could not be read just now"), never
-  "no franchise".
-- groups at most 8 requests, group at most 18, versions at most 14; claims are read five items at a time (a film's item carries hundreds of
-  claims and Cinema's fetch is bounded at 2 MB); labels fifty at a time.
-
-Lifetime (1.1.1, Codex BM review; the host's since 2.0.0): each turn-on is a new ACTIVATION (start(host)); stop() and
-the host withdraw it. A call works only through the activation it started under (its Facts in host.local). Once that is
-withdrawn (turned off, on again, removed), the call makes no further request, applies no answer (also no throttle),
-writes nothing anywhere, and returns no answer. No call of a newer activation joins its work. A request already on the
-wire is not killed: it finishes, is counted (STATS withdrawn), and its answer is unused.
-
-Data kept (Cinema's per-plugin data store, "data" in the manifest; in memory only without one): the facts this plugin
-uses of each item it read (label, the relations above, dates, TMDB ids, revision, when read; never whole responses), its
-searches' answers, and its last good answers. Facts are reused for a week, searches and search answers for a day, a
-franchise card for six hours; afterwards the last good answer (at most 30 days old) is shown at once, said as such, while
-it is read again in the background. Only an answer Wikidata gave is kept: "no franchise" only when the data says so, and
-a throttled, failed or partial read is never stored as an answer. No key, no account."""
+Data kept: the facts this plugin uses of each item it read (label, the statements of the properties it uses with their
+rank, qualifiers that matter and date precision), search pages, and last complete answers. No key, no account."""
+import collections
 import json
 import os
 import re
 import threading
 import time
+import uuid
 
 API = 'https://www.wikidata.org/w/api.php'
 CONTACT = 'https://github.com/rocketburger'       # the maintainer's public profile (a reachable contact)
@@ -77,66 +53,95 @@ CONTACT = 'https://github.com/rocketburger'       # the maintainer's public prof
 
 def _packaged_version():
     try:
-        with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'manifest.json'), 'r', encoding='utf-8') as stream:
-            value = json.load(stream).get('version')
-        return value if isinstance(value, str) and re.fullmatch(r'\d{1,4}\.\d{1,4}\.\d{1,4}', value) else '0'
-    except (OSError, ValueError, NameError):
-        return '0'
+        with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'manifest.json'), encoding='utf-8') as stream:
+            return str(json.load(stream).get('version') or 'unknown')
+    except (OSError, ValueError):
+        return 'unknown'
 
 
 VERSION = _packaged_version()
 USER_AGENT = 'Sandwich-Franchises/%s (%s)' % (VERSION, CONTACT)
 HEADERS = {'User-Agent': USER_AGENT}
+RULE = 'franchise/3'
 
 QID = re.compile(r'Q[1-9]\d{0,10}')
-KEY = re.compile(r'q[1-9]\d{0,10}(\.q[1-9]\d{0,10}){0,4}')
-SEEDS, MAX_ROOTS, MAX_MEMBERS, BATCH = 5, 32, 40, 5
-UP = ('P8345', 'P179', 'P144', 'P155', 'P156')      # a seed's own relations: its roots ('part of', P361, drifts: not used)
-# A seed counts only when it is a WORK: it states a publication date or a start time (a television series states when it
-# began airing, not a publication date: 1.2.0, 2026-11-22), an author or a director, or it is an identified film or series.
-WORK = ('P577', 'P580', 'P50', 'P57', 'P4947', 'P4983')
-# What a member states about a root: based on, part of the series, media franchise, and (1.2.0) part of: a spin-off of an
-# identified series is "part of" it. A member must still be an identified film or series, so seasons and episodes (also
-# "part of" their series) never are.
-DOWN = ('P144', 'P179', 'P8345', 'P361')
-# Identity and description (1.2.0): IMDb and TheTVDB ids (versions() finds a title by any id it is given), the country of
-# origin and the original title (what tells same-named editions of one format apart).
-IDS = {'tmdb': {'movie': 'P4947', 'tvshow': 'P4983'}, 'imdb': {'movie': 'P345', 'tvshow': 'P345'}, 'tvdb': {'tvshow': 'P4835'}}
-DESCRIBE = ('P495', 'P1476', 'P345', 'P4835')
-# 2.1.0: TMDB collection id (P11805): a series' own statement of which TMDB film collection it is, so a franchise can say
-# it INCLUDES that collection (cinema.metadata/1 minor 1 `includes`) by exact id, never by name.
-COLLECTION = 'P11805'
-KEPT = tuple(sorted(set(UP + WORK + DOWN + DESCRIBE + ('P31', 'P4947', 'P4983', COLLECTION))))   # the only claims this plugin keeps
-SERIES_CLASSES = ('Q24856', 'Q7725310', 'Q1667921', 'Q196600', 'Q20937557')   # film series, series of works, novel series, media franchise
-# A small ontology vocabulary (classes of works), never titles: what kind of adaptation a member is.
-# Items that are parts of a title, never titles themselves (a season's item may carry a TMDB id): never members.
-PARTS = ('Q3464665', 'Q21191270', 'Q1983062', 'Q70990126')   # television season, television episode, episode, season
-FORMS = {'Q202866': 'animated film', 'Q506240': 'television film', 'Q1259759': 'miniseries', 'Q336144': 'fan film',
-         'Q2297927': 'parody film', 'Q581714': 'animated series', 'Q117467246': 'animated series', 'Q93204': 'short film'}
+KEY = re.compile(r'(q[1-9]\d{0,10})(?:-(setting))?|q[1-9]\d{0,10}(?:\.q[1-9]\d{0,10}){1,4}')
+CURSOR = re.compile(r'v3\.[0-9a-f]{32}')
 
-INTERVALS = {'standard': 0.4, 'gentle': 1.0}         # seconds between request starts (150 or 60 a minute)
-RETRIES = 2                                          # a JSON maxlag / ratelimited answer: asked again at most twice
-FRESH = {'entity': 7 * 86400, 'query': 3600, 'groups': 86400, 'group': 21600, 'versions': 21600}   # searches: an hour
-KEEP = 30 * 86400                                    # the oldest last-good answer still shown (said as such)
-LIMITS = {'entities': 4000, 'queries': 600, 'answers': 300}
-SCHEMA = 3                                           # 2.1.0: items keep the TMDB collection id too; older kept facts are read again
-STALE_SECONDS = 120                                  # how long Cinema keeps a last-good answer before asking again
-_mono, _wall = time.monotonic, time.time             # tests substitute clocks
+# ---- what is read -------------------------------------------------------------------------------------------------------
+IDS = {'tmdb': {'movie': 'P4947', 'tvshow': 'P4983'}, 'imdb': {'movie': 'P345', 'tvshow': 'P345'}, 'tvdb': {'tvshow': 'P4835'}}
+KEPT = ('P31', 'P279', 'P8345', 'P179', 'P361', 'P527', 'P144', 'P4969', 'P2512', 'P629', 'P747', 'P5059', 'P155', 'P156', 'P1434',
+        'P577', 'P580', 'P4947', 'P4983', 'P345', 'P4835', 'P495', 'P1476', 'P11805')
+QUALIFIERS = ('P1545', 'P291', 'P2241', 'P3831', 'P1552')
+TIMES = ('P577', 'P580')
+COLLECTION = 'P11805'
+
+# ---- the vocabulary (verified on Wikidata: core research/franchise-model-2026-11-30/probe5.json) ------------------------
+FILM, TV_FILM, TV_SERIES, MINISERIES = 'Q11424', 'Q506240', 'Q5398426', 'Q1259759'
+EPISODE, SEASONS = 'Q1983062', ('Q3464665', 'Q70990126')
+SERIES_OF_WORKS, FRANCHISE, CANON = 'Q7725310', 'Q196600', 'Q53815'
+UNIVERSE = 'Q559618'
+UNFINISHED = ('Q18011171', 'Q2910675')       # unfinished or abandoned film project; unfinished creative work
+FILM_PROJECT = 'Q18011172'
+KIND_CLASSES = {'Q104840802': 'remake_of', 'Q240862': 'cut_of', 'Q1257444': 'adaptation_of', 'Q101716172': 'adaptation_of',
+                'Q1213562': 'adaptation_of', 'Q1407219': 'version_of'}
+SPINOFF_CLASS = 'Q1186399'
+OBSOLETE = 'Q107356532'
+# The verified superclass edges of the vocabulary classes (probe5): the closure needs no request for them.
+EDGES = {TV_FILM: [FILM], 'Q21191270': [EPISODE], 'Q21664088': [EPISODE], 'Q1261214': [EPISODE], 'Q24856': [SERIES_OF_WORKS, FRANCHISE],
+         'Q13593818': ['Q24856'], 'Q130371093': ['Q24856', FRANCHISE], CANON: [SERIES_OF_WORKS], 'Q867335': [SERIES_OF_WORKS],
+         'Q47306921': [UNIVERSE], FILM_PROJECT: [FILM], 'Q18011171': [FILM_PROJECT], 'Q104840802': [FILM], 'Q240862': [FILM],
+         'Q1257444': [FILM]}
+# Where the closure stops: the role classes (nothing above them changes the role) and the general superclasses of the
+# vocabulary roots (probe5: a class reaching one of them without a root cannot reach a root above it).
+TERMINAL = {FILM, TV_SERIES, MINISERIES, EPISODE, SERIES_OF_WORKS, FRANCHISE, UNIVERSE, 'Q2910675'} | set(SEASONS)
+STOPS = {'Q2431196', 'Q15416', 'Q11578774', 'Q17537576', 'Q17489659', 'Q20937557', 'Q15621286', 'Q108764372', 'Q7724161', 'Q10301427',
+         'Q4502142', 'Q10688145', 'Q386724', 'Q35120', 'Q16887380'}
+# 3.0.0 (2026-11-30, measured on public Wikidata, research/franchise-model-impl-2026-11-30): general classes the Search's
+# seeds reach that are neither screen works nor groups of works and have no vocabulary root above them. Walking above
+# them spent the Search's whole request limit ("Star Wars": a brand; "Alien": a video game, fictional entities):
+# brand, intangible entity, video game, product, software, game, object, written work, literary work, work of art,
+# artificial object, fictional entity, fictional object, collection.
+STOPS |= {'Q431289', 'Q7048977', 'Q7889', 'Q2424752', 'Q7397', 'Q11410', 'Q488383', 'Q47461344', 'Q7725634', 'Q838948',
+          'Q16686448', 'Q14897293', 'Q15706911', 'Q2668072'}
+VOCAB_LABELS = {FILM: 'film', TV_FILM: 'television film', TV_SERIES: 'television series', MINISERIES: 'miniseries', EPISODE: 'episode',
+                'Q3464665': 'television series season', 'Q70990126': 'creative work season', SERIES_OF_WORKS: 'series of creative works',
+                'Q24856': 'film series', 'Q13593818': 'film trilogy', 'Q130371093': 'film franchise', FRANCHISE: 'media franchise',
+                CANON: 'canon', 'Q867335': 'literary cycle', UNIVERSE: 'fictional universe', 'Q47306921': 'fictional parallel universe',
+                FILM_PROJECT: 'film project', 'Q18011171': 'unfinished or abandoned film project', 'Q1261214': 'television special',
+                'Q21191270': 'television series episode', 'Q21664088': 'two-part episode'}
+FORMS = {'Q202866': 'animated film', TV_FILM: 'television film', MINISERIES: 'miniseries', 'Q336144': 'fan film', 'Q2297927': 'parody film',
+         'Q581714': 'animated series', 'Q117467246': 'animated series', 'Q93204': 'short film', 'Q1261214': 'television special'}
+# Retrieval prefilters (what a search can test: direct statements). Coverage says what they cannot find.
+SCREEN = ' haswbstatement:P4947|P4983|P31=%s|P31=%s|P31=%s|P31=%s|P31=%s|P31=Q18011171' % (FILM, TV_SERIES, TV_FILM, FILM_PROJECT, MINISERIES)
+GROUPISH = ' haswbstatement:' + '|'.join('P31=%s' % c for c in ('Q24856', SERIES_OF_WORKS, 'Q13593818', 'Q130371093', CANON, FRANCHISE, 'Q867335'))
+
+# ---- bounds (initial; measured, not promised) ---------------------------------------------------------------------------
+BATCH, LABEL_BATCH, PAGE, SEEDS = 5, 50, 50, 5
+FIRST_REQUESTS, ROUND_REQUESTS, LEGACY_REQUESTS = 3, 8, 19
+CEILING_REQUESTS, CEILING_ITEMS = 300, 2000
+CURSORS_MAX, CURSOR_IDLE = 8, 600.0
+NO_PROGRESS_ROUNDS = 3
+CALLS = {'groups': (12, 20.0), 'group': (19, 40.0), 'versions': (20, 30.0)}
+
+INTERVALS = {'standard': 0.4, 'gentle': 1.0}
+RETRIES = 2
+FRESH = {'entity': 7 * 86400, 'query': 3600, 'groups': 86400, 'group': 21600, 'versions': 21600}
+KEEP = 30 * 86400
+LIMITS = {'entities': 6000, 'queries': 1200, 'answers': 300}
+SCHEMA = 4                    # 3.0.0: statements keep rank, qualifiers and precision; older kept facts are read again
+STALE_SECONDS = 120
+_mono, _wall = time.monotonic, time.time
 STATS = dict(requests=0, withdrawn=0, throttled=0, answer_hits=0, entity_hits=0, query_hits=0, coalesced=0, stale=0, refreshed=0, errors={})
 
 
 class ServiceError(Exception):
-    """An answer that is an error (not throttling)."""
     retry_after = 60
 
 
+# ---- kept facts ----------------------------------------------------------------------------------------------------------
 class Facts(object):
-    """What ONE ACTIVATION of this plugin keeps: compact item facts, search answers and last-good answers, each with when
-    it was read. In memory, and in Cinema's data store (host.store) when it has one. Bounded by LIMITS.
-
-    Every call works only through the Facts of the activation it started under (host.local). stop() withdraws them
-    (alive False) before the host withdraws the activation: from then on they write nothing (memory or store), and no
-    new call joins their work."""
+    """What ONE ACTIVATION keeps (in memory, and in Cinema's data store when it has one). Withdrawn: it keeps nothing."""
     _ids = [0]
 
     def __init__(self, store=None):
@@ -171,14 +176,14 @@ class Facts(object):
     def _put(self, name, key, entry):
         with self.lock:
             if not self.alive:
-                return                       # a withdrawn activation keeps nothing
+                return
             entry['t'] = _wall()
             self.items[name][key] = entry
             self.dirty.add(name)
 
-    def entity(self, qid, claims):
+    def entity(self, qid, claims=True):
         entry = self._get('entities', qid, FRESH['entity'])
-        if entry is None or (claims and entry.get('c') is None and not entry.get('m')):
+        if entry is None or (claims and entry.get('s') is None and not entry.get('m')):
             return None
         return entry
 
@@ -187,18 +192,16 @@ class Facts(object):
             self._put('entities', qid, dict(m=1))
             return
         if not claims:
-            held = self.entity(qid, True)
-            if held is not None:
-                return                       # an item already kept with its claims (and label)
-        kept = None
-        if claims:
-            kept = {}
-            for prop in KEPT:
-                values = [_compact(_value(c)) for c in (raw.get('claims') or {}).get(prop) or []]
-                values = [v for v in values if v is not None]
-                if values:
-                    kept[prop] = values[:50]
-        self._put('entities', qid, dict(l=_label(raw), c=kept, r=raw.get('lastrevid') if type(raw.get('lastrevid')) is int else None))
+            if self.entity(qid, True) is not None:
+                return
+            self._put('entities', qid, dict(l=_label(raw), s=None))
+            return
+        kept = {}
+        for prop in KEPT:
+            out = [s for s in (_statement(prop, c) for c in (raw.get('claims') or {}).get(prop) or []) if s is not None]
+            if out:
+                kept[prop] = out[:60]
+        self._put('entities', qid, dict(l=_label(raw), s=kept, r=raw.get('lastrevid') if type(raw.get('lastrevid')) is int else None))
 
     def query(self, key):
         entry = self._get('queries', key, FRESH['query'])
@@ -208,7 +211,6 @@ class Facts(object):
         self._put('queries', key, dict(v=value))
 
     def answer(self, key):
-        """(value, age seconds) of a kept answer at most KEEP old, else None."""
         entry = self._get('answers', key, KEEP)
         return (entry['v'], _wall() - entry['t']) if entry is not None and isinstance(entry.get('v'), dict) else None
 
@@ -230,21 +232,105 @@ class Facts(object):
                     for key in sorted(items, key=lambda k: items[k].get('t', 0))[:len(items) - LIMITS[name]]:
                         del items[key]
                 blobs[name] = dict(schema=SCHEMA, source='www.wikidata.org', items=dict(items))
-            if store is not None:                # still under the lock: a withdrawal waits for the write, then wins
+            if store is not None:
                 for name, blob in blobs.items():
                     try:
                         if not store.put(name, blob):
-                            self.dirty.add(name)      # written at the next flush
+                            self.dirty.add(name)
                     except Exception:
-                        pass                          # keeping facts never breaks an answer
+                        pass
 
 
-_state = dict(current=None, latest_search=None)       # the current activation's Facts (start/stop)
+def _time(v):
+    """A Wikidata time as 'YYYY' / 'YYYY-MM' / 'YYYY-MM-DD' at its own precision; None below a year."""
+    if not isinstance(v, dict) or not isinstance(v.get('time'), str):
+        return None
+    m = re.match(r'([+-])(\d{4,})-(\d\d)-(\d\d)', v['time'])
+    if not m or m.group(1) == '-':
+        return None
+    p = v.get('precision')
+    year = m.group(2)[-4:]
+    if p is None:                    # no precision stated (never from Wikidata itself): what the time string itself states
+        p = 9 if m.group(3) == '00' else 10 if m.group(4) == '00' else 11
+    if p == 9:
+        return year
+    if p == 10:
+        return '%s-%s' % (year, m.group(3))
+    if p == 11:
+        return '%s-%s-%s' % (year, m.group(3), m.group(4))
+    return None
+
+
+def _snak_value(prop, snak):
+    if not isinstance(snak, dict):
+        return None
+    if snak.get('snaktype') == 'novalue':
+        return '!none'
+    if snak.get('snaktype') == 'somevalue':
+        return '!some'
+    v = (snak.get('datavalue') or {}).get('value')
+    if isinstance(v, dict) and 'id' in v:
+        return v['id'] if QID.fullmatch(str(v['id'])) else None
+    if prop in TIMES or (isinstance(v, dict) and 'time' in v):
+        return _time(v)
+    if isinstance(v, dict) and isinstance(v.get('text'), str):
+        return v['text'][:200]
+    return v if isinstance(v, (str, int)) else None
+
+
+def _statement(prop, claim):
+    """[value, rank, qualifiers?] with rank p (preferred) / n / d (deprecated)."""
+    if not isinstance(claim, dict):
+        return None
+    value = _snak_value(prop, claim.get('mainsnak'))
+    if value is None:
+        return None
+    rank = {'preferred': 'p', 'deprecated': 'd'}.get(claim.get('rank'), 'n')
+    quals = {}
+    for qp in QUALIFIERS:
+        vals = [_snak_value(qp, s) for s in (claim.get('qualifiers') or {}).get(qp) or []]
+        vals = [str(x) for x in vals if x is not None]
+        if vals:
+            quals[qp] = vals[:6]
+    return [value, rank, quals] if quals else [value, rank]
+
+
+def _label(entity):
+    labels = (entity or {}).get('labels') or {}
+    for lang in ('en', 'mul'):
+        v = (labels.get(lang) or {}).get('value')
+        if isinstance(v, str) and v.strip():
+            return v.strip()[:120]
+    return None
+
+
+def _stmts(f, prop, deprecated=False):
+    return [s for s in ((f or {}).get('s') or {}).get(prop) or [] if deprecated or s[1] != 'd']
+
+
+def _vals(f, prop):
+    return [s[0] for s in _stmts(f, prop) if s[0] not in ('!none', '!some')]
+
+
+def _qids(f, prop):
+    return [v for v in _vals(f, prop) if isinstance(v, str) and QID.fullmatch(v)]
+
+
+def _novalue(f, prop):
+    return any(s[0] == '!none' for s in _stmts(f, prop))
+
+
+def _qual(s, qp):
+    return (s[2] if len(s) > 2 else {}).get(qp) or []
+
+
+# ---- lifetime ------------------------------------------------------------------------------------------------------------
+_state = dict(current=None, latest_search=None)
 _inflight, _refreshing, _inflight_lock = {}, set(), threading.Lock()
+_cursors = collections.OrderedDict()        # (facts id, cursor id) -> State
 
 
 def start(host):
-    """Turned on: a new activation over its kept files (host.store), after the previous one is withdrawn."""
     old = _state['current']
     if old is not None:
         old.withdraw()
@@ -252,14 +338,15 @@ def start(host):
 
 
 def stop():
-    """Turned off or removed: this activation's Facts keep nothing from now on (the host then withdraws it)."""
     old, _state['current'] = _state['current'], None
     if old is not None:
         old.withdraw()
+        with _inflight_lock:
+            for k in [k for k in _cursors if k[0] == old.id]:
+                del _cursors[k]
 
 
 def _facts(host):
-    """The Facts of the activation this call belongs to (in memory when it was never started with a store)."""
     with _inflight_lock:
         kept = host.local.get('facts')
         if kept is None:
@@ -267,13 +354,18 @@ def _facts(host):
         return kept
 
 
+def cursor_count():
+    with _inflight_lock:
+        return len(_cursors)
+
+
 class Client(object):
     """One call's requests: its own count and deadline, through the host's gate."""
 
     def __init__(self, host, limit, budget, kept):
         self.host, self.limit, self.requests, self.kept = host, limit, 0, kept
-        self.deadline = host.deadline = min(host.deadline, _mono() + budget)     # its own budget, within the call's
-        self.short = (host.BudgetExceeded, host.RateLimited)                     # what a partial read tolerates
+        self.deadline = host.deadline = min(host.deadline, _mono() + budget)
+        self.short = (host.BudgetExceeded, host.RateLimited)
 
     def get(self, **params):
         params['format'] = 'json'
@@ -286,14 +378,14 @@ class Client(object):
             try:
                 data = self.host.fetch(API, dict(params), dict(HEADERS), same_origin=True)
             except self.host.Withdrawn:
-                STATS['withdrawn'] += 1        # its activation ended: its answer, if any, unused
+                STATS['withdrawn'] += 1
                 raise
             except self.host.RateLimited:
                 STATS['throttled'] += 1
                 raise
             except Exception as exc:
                 status = getattr(exc, 'code', None)
-                if not isinstance(status, str):        # not the host's own (superseded, timed out)
+                if not isinstance(status, str):
                     key = 'http-%d' % status if type(status) is int else type(exc).__name__[:40]
                     STATS['errors'][key] = STATS['errors'].get(key, 0) + 1
                 raise
@@ -301,407 +393,808 @@ class Client(object):
             if not isinstance(error, dict):
                 return data
             code = re.sub(r'[^a-z0-9_-]', '', str(error.get('code')).lower())[:60] or 'unknown'
-            STATS['errors'][code] = STATS['errors'].get(code, 0) + 1              # codes only, for diagnosis
+            STATS['errors'][code] = STATS['errors'].get(code, 0) + 1
             if code not in ('maxlag', 'ratelimited'):
                 raise ServiceError(code)
             if not self.host.alive:
-                raise self.host.Withdrawn()                                       # never applied for a withdrawn call
+                raise self.host.Withdrawn()
             seconds = self.host.gate.throttle()
             STATS['throttled'] += 1
             attempts += 1
             if attempts > RETRIES or self.host.priority == self.host.BACKGROUND or _mono() + seconds > self.deadline:
                 raise self.host.RateLimited(seconds)
-            # else: the host's gate waits out the cooldown (within this call's deadline) and the request is made again
 
-    def cached(self, key, **params):
-        held = self.kept.query(key)
-        if held is not None:
-            STATS['query_hits'] += 1
-            return held
-        data = self.get(**params)
-        if not isinstance(data, dict):
-            raise ServiceError('not an answer')
-        return data
-
-    def facts(self, ids, claims):
-        """{qid: compact facts} for these items: kept ones reused, the others read (claims five at a time)."""
+    def facts(self, ids, claims=True):
         need = [q for q in ids if self.kept.entity(q, claims) is None]
         STATS['entity_hits'] += len(ids) - len(need)
-        size = BATCH if claims else 50
+        size = BATCH if claims else LABEL_BATCH
         for i in range(0, len(need), size):
             chunk = need[i:i + size]
-            data = self.get(action='wbgetentities', ids='|'.join(chunk), props='labels|claims|info' if claims else 'labels|info',
-                            languages='en|mul')
+            data = self.get(action='wbgetentities', ids='|'.join(chunk), props='labels|claims|info' if claims else 'labels|info', languages='en|mul')
             if not isinstance(data, dict):
                 raise ServiceError('not an answer')
             entities = data.get('entities') or {}
             for q in chunk:
                 self.kept.put_entity(q, entities.get(q), claims)
-        return {q: self.kept.entity(q, False) for q in ids}
+        return {q: self.kept.entity(q, claims) for q in ids}
 
-    def search(self, query, limit, total=False):
-        key = json.dumps(['search', query, limit, total])
+    def page(self, query, offset, limit=PAGE):
+        """(hits, total) of one search page, kept."""
+        key = json.dumps(['page', query, offset, limit])
         held = self.kept.query(key)
-        if held is None and not total:
-            # 2.2.0 (#4): the same search already asked WITH its total (Search's counting search is the card's member
-            # search) answers it: the same hits, the same limit. Never the other way (a count is not invented).
-            held = self.kept.query(json.dumps(['search', query, limit, True]))
         if held is not None:
             STATS['query_hits'] += 1
             return held[0], held[1]
-        params = dict(action='query', list='search', srsearch=query, srlimit=limit, srnamespace=0)
-        if total:
-            params['srinfo'] = 'totalhits'
+        params = dict(action='query', list='search', srsearch=query, srlimit=limit, srnamespace=0, srinfo='totalhits')
+        if offset:
+            params['sroffset'] = offset
         data = self.get(**params)
         if not isinstance(data, dict) or not isinstance(data.get('query'), dict):
-            STATS['errors']['no-search-answer'] = STATS['errors'].get('no-search-answer', 0) + 1
             raise ServiceError('not a search answer')
         found = data['query']
         hits = [h.get('title') for h in found.get('search') or [] if isinstance(h, dict) and QID.fullmatch(str(h.get('title')))]
-        count = (found.get('searchinfo') or {}).get('totalhits')
-        self.kept.put_query(key, [hits, count if type(count) is int else None])
-        return hits, count if type(count) is int else None
+        total = (found.get('searchinfo') or {}).get('totalhits')
+        total = total if type(total) is int else len(hits) + offset
+        self.kept.put_query(key, [hits, total])
+        return hits, total
+
+    def seeds(self, text):
+        key = json.dumps(['seeds', text.casefold()])
+        held = self.kept.query(key)
+        if held is not None:
+            return held
+        data = self.get(action='wbsearchentities', search=text, language='en', uselang='en', type='item', limit=SEEDS)
+        seeds = [s.get('id') for s in (data or {}).get('search') or [] if isinstance(s, dict) and QID.fullmatch(str(s.get('id')))][:SEEDS]
+        self.kept.put_query(key, seeds)
+        return seeds
 
 
-def _value(claim):
-    v = (claim.get('mainsnak') or {}).get('datavalue', {}).get('value') if isinstance(claim, dict) else None
-    return v.get('id') if isinstance(v, dict) and 'id' in v else v
+# ---- classes ------------------------------------------------------------------------------------------------------------
+def _closure(kept, classes):
+    """(markers reached, unread class ids) of these classes' superclass closure: the vocabulary edges, else kept facts."""
+    reached, unread, seen = set(), [], set()
+    frontier = list(classes)
+    while frontier:
+        c = frontier.pop()
+        if c in seen:
+            continue
+        seen.add(c)
+        if c in VOCAB_LABELS or c in KIND_CLASSES or c in UNFINISHED or c == SPINOFF_CLASS:
+            reached.add(c)
+        if c in TERMINAL or c in STOPS:
+            continue
+        if c in EDGES:
+            frontier.extend(EDGES[c])
+            continue
+        f = kept.entity(c, True)
+        if f is None:
+            unread.append(c)
+            continue
+        frontier.extend(_qids(f, 'P279'))
+    return reached, unread
 
 
-def _compact(v):
-    if isinstance(v, dict):
-        if isinstance(v.get('time'), str):
-            return v['time']                                                 # a date: its time string only
-        return v['text'][:200] if isinstance(v.get('text'), str) else None   # a title (monolingual text): its text
-    return v if isinstance(v, (str, int)) else None
+def _role(kept, f):
+    """A1: the role from ALL non-deprecated classes together, part evidence first. (role, kind, markers, unread)."""
+    classes = _qids(f, 'P31')
+    markers, unread = _closure(kept, classes)
+    if unread:
+        return 'unresolved_class', None, markers, unread
+    if EPISODE in markers:
+        return 'episode', None, markers, []
+    if markers & set(SEASONS):
+        return 'season', None, markers, []
+    if TV_SERIES in markers or MINISERIES in markers:
+        return 'series', None, markers, []
+    if FILM in markers:
+        return 'film', None, markers, []
+    if CANON in markers:
+        return 'group', 'canon', markers, []
+    if SERIES_OF_WORKS in markers or FRANCHISE in markers:
+        return 'group', 'franchise' if FRANCHISE in classes else 'series', markers, []
+    if UNIVERSE in markers:
+        return 'setting', None, markers, []
+    return 'other', None, markers, []
 
 
-def _values(facts, prop):
-    return list(((facts or {}).get('c') or {}).get(prop) or [])
-
-
-def _label(entity):
-    labels = (entity or {}).get('labels') or {}
-    for lang in ('en', 'mul'):
-        v = (labels.get(lang) or {}).get('value')
-        if isinstance(v, str) and v.strip():
-            return v.strip()[:120]
+def _class_label(kept, f):
+    for c in _qids(f, 'P31'):
+        if c in VOCAB_LABELS:
+            return VOCAB_LABELS[c]
+        e = kept.entity(c, False)
+        if e and e.get('l'):
+            return e['l'][:80]
     return None
 
 
-def _year(facts):
-    for prop in ('P577', 'P580'):        # published, else began (a series)
-        years = [int(m.group(1)) for m in (re.match(r'\+(\d{4})-', v) for v in _values(facts, prop) if isinstance(v, str)) if m]
-        if years:
-            return min(years)
+# ---- dates and status ---------------------------------------------------------------------------------------------------
+def _date_key(value):
+    parts = value.split('-')
+    return (int(parts[0]), int(parts[1]) if len(parts) > 1 else 13, int(parts[2]) if len(parts) > 2 else 32)
+
+
+def _effective(f, prop):
+    """(value, territory id or None) of the earliest date: contexts by territory (P291; unqualified its own), deprecated
+    dropped and preferred over normal WITHIN a context, then the earliest across contexts. None when none."""
+    contexts = {}
+    for s in _stmts(f, prop):
+        if not isinstance(s[0], str) or not re.fullmatch(r'\d{4}(-\d\d){0,2}', s[0]):
+            continue
+        ctx = tuple(sorted(_qual(s, 'P291')))
+        contexts.setdefault(ctx, []).append(s)
+    best = None
+    for ctx, stmts in contexts.items():
+        chosen = [s for s in stmts if s[1] == 'p'] or stmts
+        for s in chosen:
+            k = _date_key(s[0])
+            if best is None or k < best[0]:
+                best = (k, s[0], ctx[0] if ctx else None)
+    return (best[1], best[2]) if best else (None, None)
+
+
+def _date(f, role):
+    order = ('P580', 'P577') if role == 'series' else ('P577', 'P580')
+    for prop in order:
+        value, territory = _effective(f, prop)
+        if value:
+            precision = {1: 'year', 2: 'month', 3: 'day'}[len(value.split('-'))]
+            out = dict(value=value, precision=precision, basis='started' if prop == 'P580' else 'published')
+            if territory:
+                out['territory'] = dict(source='wikidata', id=territory)
+            return out
     return None
 
 
-def _is_work(facts):
-    return any(_values(facts, p) for p in WORK)
+def _past(date):
+    today = time.gmtime(_wall())
+    y, m, d = _date_key(date['value'])
+    if date['precision'] == 'year':
+        return y < today.tm_year
+    if date['precision'] == 'month':
+        return (y, m) < (today.tm_year, today.tm_mon)
+    return (y, m, d) <= (today.tm_year, today.tm_mon, today.tm_mday)
 
 
-def _is_series(facts):
-    return any(v in SERIES_CLASSES for v in _values(facts, 'P31'))
+def _status(f, date, markers):
+    """(status, reasons): released only on a current past date; everything else unresolved, with each fact."""
+    reasons = []
+    if markers & set(UNFINISHED):
+        reasons.append(dict(code='class_unfinished_project', text='the source classes it as unfinished or abandoned'))
+    obsolete = [s for p in TIMES for s in _stmts(f, p, deprecated=True) if s[1] == 'd' and OBSOLETE in _qual(s, 'P2241')]
+    if obsolete and not date:
+        reasons.append(dict(code='date_obsolete', text='its stated release date (%s) is deprecated as obsolete' % obsolete[0][0],
+                            evidence=dict(property='P577', rank='deprecated', qualifier='P2241')))
+    if date and not _past(date):
+        reasons.append(dict(code='future_date', text='a future date is stated: %s' % date['value']))
+    if not date and not obsolete:
+        reasons.append(dict(code='no_date', text='no date or status stated'))
+    if date and _past(date) and not reasons:
+        return 'released', []
+    return 'unresolved', reasons
 
 
-def _described(member, facts, labels):
-    """A member's country of origin (labels, at most two) and its original title when the label is not it."""
-    countries = [labels.get(q) for q in _values(facts, 'P495') if isinstance(q, str) and labels.get(q)][:2]
+def _usable_id(f, kind):
+    prop = IDS['tmdb'][kind]
+    for v in _vals(f, prop):
+        if isinstance(v, str) and v.isdigit() and 0 < int(v) < 10 ** 10:
+            return int(v)
+    return None
+
+
+def _any_deprecated_id(f):
+    return any(s[1] == 'd' for p in ('P4947', 'P4983') for s in _stmts(f, p, deprecated=True))
+
+
+# ---- the card's traversal state ------------------------------------------------------------------------------------------
+class State(object):
+    """One card's retained frontier (R3 section 4): groups to expand, search pages, items to read, parents to look for;
+    what is admitted and why. Kept per activation and cursor; rebuilt from kept facts after a restart."""
+
+    def __init__(self, key, anchor, scope):
+        self.key, self.anchor, self.scope, self.rule = key, anchor, scope, RULE
+        self.groups = collections.OrderedDict()     # admitted group id -> depth
+        self.group_queue = collections.deque()      # groups whose searches are not made yet
+        self.searches = collections.deque()         # [query, offset, total or None, purpose]
+        self.queue = collections.deque()            # item ids to read
+        self.queued = set()
+        self.classified = set()
+        self.has_parts = {}                         # item id -> parent ids that list it in P527
+        self.parent_search = collections.deque()    # episodes whose parent is searched by P527
+        self.parent_searched = set()
+        self.requests = 0
+        self.candidates = 0
+        self.no_progress = 0
+        self.restarted = False
+        self.stopped = None
+        self.waiting = None
+        self.waiting_exc = None
+        self.used = _mono()
+        self.rejected = collections.Counter()
+        self.conflicts = []
+        self.not_counted = {}
+
+    def enqueue(self, q):
+        if isinstance(q, str) and QID.fullmatch(q) and q not in self.queued:
+            self.queued.add(q)
+            self.queue.append(q)
+            self.candidates += 1
+
+    def admit_group(self, q, depth):
+        if q in self.groups:
+            return
+        self.groups[q] = depth
+        self.group_queue.append(q)
+
+
+def _group_queries(state, g):
+    """The searches that expand group g in this scope: its screen works, and its group nodes."""
+    if state.scope == 'setting':
+        return [('haswbstatement:P1434=%s' % g) + SCREEN] if g == state.anchor else []
+    member = 'haswbstatement:' + '|'.join('%s=%s' % (p, g) for p in (('P8345', 'P179', 'P361') if g == state.anchor else ('P179', 'P361')))
+    groupish = 'haswbstatement:' + '|'.join('%s=%s' % (p, g) for p in (('P8345', 'P361') if g == state.anchor else ('P361',)))
+    return [member + SCREEN, groupish + GROUPISH]
+
+
+def _new_state(kept, key, anchor, scope):
+    st = State(key, anchor, scope)
+    st.admit_group(anchor, 0)
+    st.enqueue(anchor)
+    return st
+
+
+def _in_scope(state, f, q):
+    """Which stated relation admits this item (None: none). Franchise / group scope: P8345 = the anchor, P179 / P361 = an
+    admitted group, or a group's P527 lists it; a setting's scope: P1434 = the setting."""
+    if state.scope == 'setting':
+        return 'setting' if state.anchor in _qids(f, 'P1434') else None
+    if state.anchor in _qids(f, 'P8345'):
+        return 'franchise'
+    if any(t in state.groups for t in _qids(f, 'P179')):
+        return 'series'
+    if any(t in state.groups for t in _qids(f, 'P361')):
+        return 'part_of'
+    if any(p in state.groups for p in state.has_parts.get(q, ())):
+        return 'has_part'
+    return None
+
+
+def _step(state, client, kept):
+    """One unit of work, or False when nothing is left. Order: classes of items in hand, items to read, searches,
+    group expansion, parent searches."""
+    # classes needed by items already read
+    need = []
+    for q in list(state.queued):
+        f = kept.entity(q, True)
+        if f is None or f.get('m') or q in state.classified:
+            continue
+        _, _, _, unread = _role(kept, f)
+        need.extend(c for c in unread if c not in need)
+        if len(need) >= BATCH:
+            break
+    if need:
+        client.facts(need[:BATCH], True)
+        return True
+    unread = [q for q in state.queue if kept.entity(q, True) is None]
+    if unread:
+        batch = unread[:BATCH]
+        client.facts(batch, True)
+        for q in batch:
+            try:
+                state.queue.remove(q)
+            except ValueError:
+                pass
+        return True
+    state.queue.clear()
+    if state.searches:
+        spec = state.searches[0]
+        hits, total = client.page(spec[0], spec[1])
+        spec[2] = total
+        for q in hits:
+            state.enqueue(q)
+        spec[1] += PAGE
+        if spec[1] >= total or not hits:
+            state.searches.popleft()
+        return True
+    if state.group_queue:
+        g = state.group_queue.popleft()
+        for query in _group_queries(state, g):
+            state.searches.append([query, 0, None, g])
+        gf = kept.entity(g, True)
+        for part in _qids(gf, 'P527'):
+            state.has_parts.setdefault(part, set()).add(g)
+            state.enqueue(part)
+        return 'free'
+    if state.parent_search:
+        chunk = [state.parent_search.popleft() for _ in range(min(10, len(state.parent_search)))]
+        query = 'haswbstatement:' + '|'.join('P527=%s' % q for q in chunk)
+        hits, _ = client.page(query, 0)
+        for q in chunk:
+            state.parent_searched.add(q)
+        for h in hits:
+            state.enqueue(h)
+            hf = kept.entity(h, True)
+            if hf:
+                for part in _qids(hf, 'P527'):
+                    state.has_parts.setdefault(part, set()).add(h)
+        return True
+    conn = _connection_needs(state, kept)
+    if conn:
+        client.facts(conn[:BATCH], True)
+        return True
+    labels = _label_needs(state, kept)
+    if labels:
+        client.facts(labels[:LABEL_BATCH], False)
+        return True
+    return False
+
+
+CONNECTION_PROPS = (('P144', 'based_on', 'to'), ('P4969', 'derivative', 'from'), ('P2512', 'spin_off', 'from'), ('P629', 'version_of', 'to'),
+                    ('P747', 'has_version', 'from'), ('P155', 'follows', 'to'), ('P156', 'followed_by', 'from'))
+CONNECTIONS_MAX = 60
+
+
+def _connection_needs(state, kept):
+    """The members' one-hop targets outside this scope (the connections), and their classes, not read yet: read so a
+    connected work says truthfully whether it opens as a title (its class and TMDB id). At most CONNECTIONS_MAX targets."""
+    need, seen = [], set()
+    for q in sorted(state.classified):
+        f = kept.entity(q, True)
+        if not f or f.get('m') or not _in_scope(state, f, q):
+            continue
+        for prop, _, _ in CONNECTION_PROPS:
+            for t in _qids(f, prop):
+                if t in state.groups or t in state.classified or t in seen:
+                    continue
+                seen.add(t)
+                if len(seen) > CONNECTIONS_MAX:
+                    return need
+                tf = kept.entity(t, True)
+                if tf is None:
+                    need.append(t)
+                elif not tf.get('m'):
+                    need.extend(c for c in _role(kept, tf)[3] if c not in need)
+    return need
+
+
+def _label_needs(state, kept):
+    """The names the card shows for its members' relation targets and countries, not read yet (labels only)."""
+    need = []
+    for q in state.classified:
+        f = kept.entity(q, True)
+        if not f or f.get('m') or not _in_scope(state, f, q):
+            continue
+        for prop in ('P8345', 'P179', 'P361', 'P144', 'P629', 'P747', 'P1434', 'P155', 'P156', 'P495'):
+            for t in _qids(f, prop):
+                if t not in need and kept.entity(t, False) is None:
+                    need.append(t)
+    return need
+
+
+def _classify(state, kept):
+    """Every read item: admitted groups and settings join; parts' parents are looked for; P179 / P361 / P1434 targets of
+    members are read (to admit, or to tell a conflict). Repeats until nothing new is admitted."""
+    changed = True
+    while changed:
+        changed = False
+        for q in list(state.queued):
+            f = kept.entity(q, True)
+            if f is None or f.get('m'):
+                continue
+            # a group's P527 makes its parts candidates (and their parent known)
+            for part in _qids(f, 'P527'):
+                state.has_parts.setdefault(part, set()).add(q)
+            role, kind, _, unread = _role(kept, f)
+            if unread:
+                continue
+            how = _in_scope(state, f, q) if q != state.anchor else 'anchor'
+            if role == 'group' and how in ('anchor', 'franchise', 'part_of', 'has_part') and q not in state.groups:
+                state.admit_group(q, state.groups.get(next(iter(_qids(f, 'P361')), state.anchor), 0) + 1)
+                changed = True
+            if q in state.classified:
+                continue
+            state.classified.add(q)
+            if role in ('film', 'series', 'episode') and how:
+                for t in _qids(f, 'P179') + _qids(f, 'P361') + _qids(f, 'P1434'):
+                    state.enqueue(t)
+                if role == 'episode' and not _novalue(f, 'P179') and not _qids(f, 'P179') and not _qids(f, 'P361') \
+                        and not state.has_parts.get(q) and q not in state.parent_searched:
+                    state.parent_search.append(q)
+
+
+def _run(state, client, kept, budget):
+    """A bounded round: work until the budget is spent or nothing is left. Progress (units done) is returned."""
+    done = 0
+    while True:
+        if state.requests + client.requests >= CEILING_REQUESTS or state.candidates >= CEILING_ITEMS:
+            if _pending(state, kept):
+                state.stopped = 'safety_ceiling'
+            break
+        if client.requests >= budget:
+            break
+        before = client.requests
+        try:
+            step = _step(state, client, kept)
+        except client.host.RateLimited as exc:
+            state.waiting = getattr(exc, 'wait', None) or getattr(exc, 'seconds', None) or 5
+            state.waiting_exc = exc
+            break
+        except client.host.BudgetExceeded:
+            break
+        _classify(state, kept)
+        if step is False:
+            break
+        done += 1
+    state.requests += client.requests
+    return done
+
+
+def _pending(state, kept):
+    unread = sum(1 for q in state.queue if kept.entity(q, True) is None)
+    classes = sum(1 for q in state.queued if kept.entity(q, True) and not kept.entity(q, True).get('m') and _role(kept, kept.entity(q, True))[3])
+    return (unread + classes + len(state.searches) + len(state.group_queue) + len(state.parent_search) + len(_connection_needs(state, kept))
+            + len(_label_needs(state, kept)))
+
+
+# ---- the answer ---------------------------------------------------------------------------------------------------------
+def _target(kept, q):
+    out = dict(source='wikidata', id=q)
+    e = kept.entity(q, False)
+    if e and e.get('l'):
+        out['label'] = e['l']
+    return out
+
+
+def _relations(state, kept, q, f, members):
+    rel = []
+    for t in _qids(f, 'P8345'):
+        rel.append(dict(kind='franchise', target=_target(kept, t)))
+    for s in _stmts(f, 'P179'):
+        if isinstance(s[0], str) and QID.fullmatch(s[0]) and s[0] in state.groups:
+            r = dict(kind='series', target=_target(kept, s[0]))
+            ords = _qual(s, 'P1545')
+            if ords:
+                r['ordinal'] = ords[0][:16]
+            rel.append(r)
+    for t in _qids(f, 'P361'):
+        if t in state.groups:
+            rel.append(dict(kind='part_of', target=_target(kept, t)))
+    for t in _qids(f, 'P144'):
+        rel.append(dict(kind='based_on', target=_target(kept, t)))
+    for t in _qids(f, 'P629'):
+        rel.append(dict(kind='version_of', target=_target(kept, t)))
+    for t in _qids(f, 'P747'):
+        rel.append(dict(kind='has_version', target=_target(kept, t)))
+    for t in _qids(f, 'P1434'):
+        rel.append(dict(kind='setting', target=_target(kept, t)))
+    for t in _qids(f, 'P155'):
+        rel.append(dict(kind='follows', target=_target(kept, t)))
+    for t in _qids(f, 'P156'):
+        rel.append(dict(kind='followed_by', target=_target(kept, t)))
+    # spin-off: stated by the original (P2512), read on it
+    for o in members:
+        of = kept.entity(o, True)
+        if of and q in _qids(of, 'P2512'):
+            rel.append(dict(kind='spin_off_of', target=_target(kept, o)))
+    return rel[:24]
+
+
+def _numbering(ordinals):
+    """The validity of a parent's numbering from its members' ordinals (None: a member without one)."""
+    if not ordinals:
+        return 'none'
+    values = [o for o in ordinals if o is not None]
+    if not values:
+        return 'none'
+    if any(not re.fullmatch(r'\d+(\.\d+)?', o) for o in values):
+        return 'non_numeric'
+    if len(set(values)) != len(values):
+        return 'conflicting'
+    return 'numeric' if len(values) == len(ordinals) else 'partial'
+
+
+def _build(state, kept):
+    anchor = kept.entity(state.anchor, True) or {}
+    members, parts, unresolved, unopenable, rejected = {}, [], [], [], collections.Counter(state.rejected)
+    roles = {}
+    for q in state.queued:
+        f = kept.entity(q, True)
+        if f is None or f.get('m') or q == state.anchor:
+            continue
+        role, kind, markers, unread = _role(kept, f)
+        roles[q] = (role, markers, unread)
+    member_ids = [q for q, (role, _, unread) in roles.items() if role in ('film', 'series') and _in_scope(state, kept.entity(q, True), q)]
+    episode_ids = [q for q, (role, _, unread) in roles.items() if role == 'episode' and _in_scope(state, kept.entity(q, True), q)]
+    standalone = [q for q in episode_ids if _novalue(kept.entity(q, True), 'P179')]          # explicit no series: first
+    member_ids += standalone
+    sections = {'movie': [], 'tvshow': []}
+    for q in member_ids:
+        f = kept.entity(q, True)
+        role, markers, _ = roles[q]
+        ekind = 'tvshow' if role == 'series' else 'movie'
+        date = _date(f, role)
+        status, reasons = _status(f, date, markers)
+        tmdb = _usable_id(f, ekind)
+        rel = _relations(state, kept, q, f, member_ids)
+        if tmdb is None:
+            why = list(reasons)
+            if markers & set(UNFINISHED) and not any(r['code'] == 'class_unfinished_project' for r in why):
+                why.append(dict(code='class_unfinished_project', text='the source classes it as unfinished or abandoned'))
+            why.append(dict(code='no_usable_id', text='its TMDB ids are all deprecated' if _any_deprecated_id(f) else 'no TMDB id is stated'))
+            why = [r for r in why if r['code'] not in ('no_date',)] or why
+            row = dict(label=f.get('l') or q, target=dict(source='wikidata', id=q), status=status, reasons=why[:4])
+            if rel:
+                row['relations'] = rel
+            if date:
+                row['date'] = date
+            unopenable.append(row)
+            continue
+        m = dict(title=f.get('l') or q, ref=dict(kind=ekind, tmdb=tmdb), wikidata=q,
+                 role='series' if role == 'series' else ('standalone' if q in standalone else 'film'),
+                 relations=rel, status=status)
+        if date:
+            m['date'] = date
+            m['year'] = int(date['value'][:4])
+        if reasons:
+            m['reasons'] = reasons[:4]
+        notes = []
+        if q in standalone:
+            notes.append('the source states it is part of no series')
+        part_classes = [c for c in _qids(f, 'P31') if EPISODE in _closure(kept, [c])[0]]
+        if part_classes:
+            m['evidence'] = dict(classes=dict(part=part_classes, work=[c for c in _qids(f, 'P31') if c not in part_classes]))
+        if notes:
+            m['notes'] = notes
+        form = next((FORMS[c] for c in _qids(f, 'P31') if c in FORMS), None)
+        if form:
+            m['form'] = form
+        _legacy(state, kept, m, f, role, member_ids)
+        _described(kept, m, f)
+        sections[ekind].append(m)
+    for q in episode_ids:
+        if q in standalone:
+            continue
+        f = kept.entity(q, True)
+        role, markers, _ = roles[q]
+        parent = (_qids(f, 'P179') + _qids(f, 'P361') + sorted(state.has_parts.get(q, ())))[:1]
+        tmdb = _usable_id(f, 'movie') or None
+        date = _date(f, 'film')
+        part_classes = [c for c in _qids(f, 'P31') if EPISODE in _closure(kept, [c])[0]]
+        work_classes = [c for c in _qids(f, 'P31') if c not in part_classes]
+        row = dict(title=f.get('l') or q, wikidata=q, evidence=dict(classes=dict(part=part_classes, work=work_classes)))
+        if tmdb:
+            row['ref'] = dict(kind='movie', tmdb=tmdb)
+        if date:
+            row['date'] = date
+        notes = []
+        film_classes = [c for c in work_classes if FILM in _closure(kept, [c])[0]]
+        if film_classes:
+            notes.append('the source also classes it as a %s' % (VOCAB_LABELS.get(film_classes[0]) or 'film'))
+        if tmdb:
+            notes.append('a TMDB movie id is recorded for it')
+        if parent:
+            row['parent'] = _target(kept, parent[0])
+            if notes:
+                row['notes'] = notes
+            parts.append(row)
+        else:
+            pending = q not in state.parent_searched
+            row['reasons'] = [dict(code='parent_not_stated', text='an episode-type work; its series is not stated by the source' +
+                                   (' (still being looked for)' if pending else ''))]
+            if notes:
+                row['notes'] = notes
+            if tmdb:
+                unresolved.append(row)
+            else:
+                unopenable.append(dict(label=row['title'], target=dict(source='wikidata', id=q), status='unresolved', reasons=row['reasons']))
+    for q, (role, markers, unread) in roles.items():
+        f = kept.entity(q, True)
+        if unread and _in_scope(state, f, q):
+            row = dict(title=f.get('l') or q, wikidata=q, reasons=[dict(code='classification_unfinished', text='its classification is not finished yet')])
+            unresolved.append(row)
+        elif role in ('other',) and _in_scope(state, f, q):
+            rejected['not_a_screen_work'] += 1
+        elif role == 'season':
+            rejected['season'] += 1
+    # conflicts: a member's series target that is not a group
+    conflicts = 0
+    connections = []
+    for q in member_ids:
+        f = kept.entity(q, True)
+        for t in _qids(f, 'P179'):
+            tf = kept.entity(t, True)
+            if tf and t not in state.groups and _role(kept, tf)[0] in ('film', 'series', 'episode'):
+                conflicts += 1
+                connections.append(dict(title=tf.get('l') or t, target=_target(kept, t), label=tf.get('l') or t,
+                                        relation=dict(kind='conflict', direction='to', evidence=[dict(property='P179')]), via=dict(source='wikidata', id=q)))
+    if conflicts:
+        rejected['conflict'] += conflicts
+    # groups a member states it belongs to that are NOT admitted to this scope (e.g. a studio's catalogue series): said
+    not_counted = []
+    for q in member_ids:
+        f = kept.entity(q, True)
+        for t in _qids(f, 'P179') + _qids(f, 'P361'):
+            if t in state.groups:
+                continue
+            tf = kept.entity(t, True)
+            if tf and not tf.get('m') and _role(kept, tf)[0] == 'group':
+                label = '%s (states no relation to this franchise)' % (tf.get('l') or t)
+                if label not in not_counted:
+                    not_counted.append(label)
+    # connections: one hop, out of scope
+    in_scope = set(member_ids) | set(episode_ids) | set(state.groups)
+    for q in member_ids:
+        f = kept.entity(q, True)
+        for prop, kind, direction in CONNECTION_PROPS:
+            for t in _qids(f, prop):
+                if t in in_scope or len(connections) >= CONNECTIONS_MAX:
+                    continue
+                tf = kept.entity(t, True)
+                row = dict(target=_target(kept, t), label=(tf or kept.entity(t, False) or {}).get('l') or t,
+                           relation=dict(kind=kind, direction=direction, evidence=[dict(property=prop)]), via=dict(source='wikidata', id=q))
+                row['title'] = row['label']
+                if tf:
+                    r = _role(kept, tf)[0]
+                    tid = _usable_id(tf, 'tvshow' if r == 'series' else 'movie') if r in ('film', 'series') else None
+                    if tid:
+                        row['ref'] = dict(kind='tvshow' if r == 'series' else 'movie', tmdb=tid)
+                connections.append(row)
+    # subgroups
+    subgroups = []
+    for g, depth in state.groups.items():
+        if g == state.anchor:
+            continue
+        gf = kept.entity(g, True)
+        if not gf:
+            continue
+        role, kind, _, _ = _role(kept, gf)
+        ordinals = []
+        for q in member_ids:
+            for s in _stmts(kept.entity(q, True), 'P179'):
+                if s[0] == g:
+                    ords = _qual(s, 'P1545')
+                    ordinals.append(ords[0] if ords else None)
+        numbering = _numbering(ordinals)
+        sg = dict(ref=dict(kind='franchise', key=g.lower()), target=_target(kept, g), title=gf.get('l') or g,
+                  kind='canon' if kind == 'canon' else ('setting' if role == 'setting' else 'series'), class_label=_class_label(kept, gf) or 'group',
+                  numbering=numbering)
+        subgroups.append(sg)
+    # settings stated by members (typed; a setting's own scope)
+    for q in member_ids:
+        for t in _qids(kept.entity(q, True), 'P1434'):
+            tf = kept.entity(t, True)
+            if not tf or t in state.groups or any(s['target']['id'] == t for s in subgroups):
+                continue
+            role = _role(kept, tf)[0]
+            if role == 'setting' and (state.anchor in _qids(tf, 'P8345') or any(x in state.groups for x in _qids(tf, 'P361'))):
+                subgroups.append(dict(ref=dict(kind='franchise', key=t.lower() + '-setting'), target=_target(kept, t), title=tf.get('l') or t,
+                                      kind='setting', class_label=_class_label(kept, tf) or 'setting', numbering='none'))
+    for items in sections.values():
+        items.sort(key=lambda m: (_date_key(m['date']['value']) if m.get('date') else (9999, 13, 32), m['title']))
+    pending = _pending(state, kept)
+    complete = not pending and not state.stopped
+    admitted = len(member_ids) + len(parts) + len(unresolved) + len(unopenable)
+    coverage = dict(candidates=state.candidates, read=sum(1 for q in state.queued if kept.entity(q, True) is not None),
+                    admitted=admitted, rejected=dict(rejected), connections=len(connections), pending=pending, complete=complete)
+    if state.stopped:
+        coverage['stopped'] = state.stopped
+    if state.waiting:
+        coverage['waiting'] = 'throttled'
+        coverage['retry_after'] = int(state.waiting)
+    if state.restarted:
+        coverage['restarted'] = True
+    title = anchor.get('l') or state.anchor
+    out = dict(kind='franchise', ref=dict(kind='franchise', key=state.key), title=title, sort='released', complete=False,
+               scope=dict(anchor=_target(kept, state.anchor), scope=state.scope if state.scope != 'franchise' else 'franchise', rule=RULE),
+               sections=[dict(id=k, items=v[:200], page=1, pages=1, total=len(v) if complete else None) for k, v in sections.items() if v],
+               parts=parts[:200], unresolved=unresolved[:200], unopenable=unopenable[:50], connections=connections[:60],
+               subgroups=subgroups[:40], coverage=coverage, roots=[s['title'] for s in subgroups][:24])
+    if not_counted:
+        out['not_counted'] = not_counted[:12]
+    if complete:      # the legacy whole-franchise counts only once the whole franchise was read (coverage says the rest)
+        out.update(linked=state.candidates, unidentified=len(unopenable) + len([u for u in unresolved if 'ref' not in u]))
+    else:
+        out['partial'] = True
+    return out
+
+
+def _legacy(state, kept, m, f, role, member_ids):
+    """R3 section 1: the legacy fields, emitted only where the old readers' own rules make true statements."""
+    for s in _stmts(f, 'P179'):
+        if s[0] in state.groups:
+            e = kept.entity(s[0], False)
+            if e and e.get('l'):
+                m['series'] = e['l']
+                break
+    if role == 'film':
+        for t in _qids(f, 'P144'):
+            e = kept.entity(t, False)
+            if e and e.get('l'):
+                m['basis'] = e['l']
+                break
+        for t in _qids(f, 'P361'):
+            if t in state.groups:
+                e = kept.entity(t, False)
+                if e and e.get('l'):
+                    m['part_of'] = e['l']
+                    break
+    else:
+        for t in _qids(f, 'P629'):                     # a television series: basis ONLY with version evidence
+            e = kept.entity(t, False)
+            if e and e.get('l'):
+                m['basis'] = e['l']
+                break
+    q = m.get('wikidata')
+    if _qids(f, 'P747') or any(q in _qids(kept.entity(o, True), 'P629') for o in member_ids):
+        m['basis_of'] = m['title']
+
+
+def _described(kept, member, f):
+    countries = [(kept.entity(q, False) or {}).get('l') for q in _qids(f, 'P495')][:2]
+    countries = [c for c in countries if c]
     if countries:
         member['country'] = ', '.join(countries)
-    original = next((t for t in _values(facts, 'P1476') if isinstance(t, str) and t.strip()), None)
+    original = next((t for t in _vals(f, 'P1476') if isinstance(t, str) and t.strip()), None)
     if original and original.strip().casefold() != str(member.get('title') or '').casefold():
         member['original'] = original.strip()[:120]
     return member
 
 
-def _country_ids(facts_list):
-    return list(dict.fromkeys(q for f in facts_list for q in _values(f, 'P495') if isinstance(q, str) and QID.fullmatch(q)))[:50]
-
-
-def _relates(roots, props=DOWN):
-    return 'haswbstatement:' + '|'.join('%s=%s' % (p, q) for q in roots for p in props)
-
-
-def _anchors(f):
-    """What a work or series states it belongs to as a story: its media franchise (P8345) and its source (P144)."""
-    return {v for p in ('P8345', 'P144') for v in _values(f, p) if isinstance(v, str) and QID.fullmatch(v)}
-
-
-def _series_verdicts(client, seed_facts, seeds):
-    """(2.1.0, 2026-11-30; user report: a franchise card listed a studio's unrelated films; review R1: by stated relations
-    only, never by size) Which "part of the series" (P179) targets of the seeds are counted as this franchise's series.
-    A series is counted only on an explicit relation the data states:
-    - it states a franchise or source (P8345, P144) shared with the seed's own (or the seed states none): its story;
-    - it states none, but it is an identified film collection (its own TMDB collection id, P11805).
-    Not counted, said with what the data said (an unresolved relation, never a confident claim about the series): it
-    states ANOTHER franchise or source than the seed (a conflict); it states none of these (e.g. a series that collects a
-    studio's works, or a real series whose data is incomplete: either way the franchise is not widened on it); its facts
-    could not be read (partial). Size is never used: a large series with a shared franchise counts; a small one with no
-    stated relation does not. {target: (counted, label, why or None)}, partial."""
-    targets = list(dict.fromkeys(v for q in seeds for v in _values(seed_facts.get(q), 'P179') if isinstance(v, str) and QID.fullmatch(v)))
-    if not targets:
-        return {}, False
-    partial = False
-    try:
-        held = client.facts(targets, True)
-    except client.short:
-        held, partial = {t: client.kept.entity(t, True) for t in targets}, True
-    out = {}
-    for t in targets:
-        f = held.get(t)
-        label = (f or {}).get('l')
-        if not isinstance(f, dict) or f.get('m'):
-            out[t] = (False, label, 'could not be read')
-            partial = partial or not isinstance(f, dict)
-            continue
-        mine = _anchors(f)
-        theirs = set()
-        for q in seeds:
-            if t in _values(seed_facts.get(q), 'P179'):
-                theirs |= _anchors(seed_facts.get(q))
-        if mine:
-            # It states its story: the seed's own (or the seed states none): counted. Another one: a conflict, not counted.
-            out[t] = (True, label, None) if not theirs or mine & theirs else (False, label, 'states another franchise or source')
-        elif _values(f, COLLECTION):
-            out[t] = (True, label, None)            # an identified film collection (its own TMDB collection id)
-        else:
-            out[t] = (False, label, 'states no franchise, source or film collection')   # unresolved: not widened
-    return out, partial
-
-
-def _seed_roots(f, q, verdicts=None):
-    """One seed's roots: itself and what it states it belongs to, is based on or follows; [] when it is not a work. A
-    "part of the series" target counts only when _series_verdicts admitted it (verdicts None: not judged, none counts)."""
-    if not isinstance(f, dict) or f.get('m') or not (_is_work(f) or _is_series(f)):
-        return []          # a character, a place, a concept: never a root (its own relations would drift)
-    verdicts = verdicts or {}
-    return list(dict.fromkeys([q] + [v for p in UP for v in _values(f, p) if isinstance(v, str) and QID.fullmatch(v)
-                                     and (p != 'P179' or (verdicts.get(v) or (False,))[0])]))
-
-
-def _not_counted(verdicts):
-    """The series a seed is part of that were NOT counted, each with what the data said (or did not say) about it: an
-    unresolved relation, not a claim about what the series is."""
-    return ['%s (%s)' % (label, why) for admitted, label, why in verdicts.values() if not admitted and label and why][:12]
-
-
-def _roots(client, seeds):
-    """The seeds' facts and their roots (each seed and what it states it belongs to, is based on or follows), with the
-    series verdicts and whether a verdict could not be read."""
-    facts = client.facts(seeds, True)
-    verdicts, partial = _series_verdicts(client, facts, seeds)
-    roots = []
-    for q in seeds:
-        for r in _seed_roots(facts.get(q), q, verdicts):
-            if r not in roots:
-                roots.append(r)
-    return facts, roots[:MAX_ROOTS], verdicts, partial
-
-
-def _clusters(facts, seeds, verdicts=None):
-    """The seeds that belong together (1.2.0, 2026-11-22): seeds whose roots meet are one franchise; a seed that shares
-    nothing with the others is its own candidate (a search's words may also name an unrelated work, whose adaptations
-    are another franchise). [(seeds, roots)] in the order of each cluster's first seed. A catalogue (2.1.0) is never a
-    root, so it never joins two unrelated seeds."""
-    groups = []
-    for q in seeds:
-        mine = _seed_roots(facts.get(q), q, verdicts)
-        if not mine:
-            continue
-        joined = [g for g in groups if set(g[1]) & set(mine)]
-        merged = ([q], list(mine))
-        for g in joined:
-            groups.remove(g)
-            merged = (g[0] + merged[0], list(dict.fromkeys(g[1] + merged[1])))
-        groups.append(merged)
-    groups.sort(key=lambda g: min(seeds.index(q) for q in g[0]))
-    return [(sorted(g[0], key=seeds.index), g[1][:MAX_ROOTS]) for g in groups]
-
-
-def _title(seed_facts, seeds, labels):
-    """The franchise's name, as the data states it: a seed that IS a franchise or series of works, else a seed's media
-    franchise, else what it is based on, else the seed."""
-    for q in seeds:
-        f = seed_facts.get(q)
-        if _is_series(f) and (labels.get(q) or (f or {}).get('l')):
-            return labels.get(q) or f.get('l')
-    for prop in ('P8345', 'P144'):
-        for q in seeds:
-            for v in _values(seed_facts.get(q), prop):
-                if labels.get(v):
-                    return labels[v]
-    return next((labels.get(q) or (seed_facts.get(q) or {}).get('l') for q in seeds
-                 if labels.get(q) or (seed_facts.get(q) or {}).get('l')), None)
-
-
-def _labels(client, ids):
-    return {q: (f or {}).get('l') for q, f in client.facts(ids, False).items()}
-
-
-def _groups_live(text, client):
-    found = client.cached(json.dumps(['seeds', text.casefold()]), action='wbsearchentities', search=text, language='en',
-                          uselang='en', type='item', limit=SEEDS)
-    seeds = [s.get('id') for s in found.get('search') or [] if isinstance(s, dict) and QID.fullmatch(str(s.get('id')))][:SEEDS]
-    client.kept.put_query(json.dumps(['seeds', text.casefold()]), dict(search=[dict(id=q) for q in seeds]))
-    if not seeds:
-        return dict(groups=[], absent=True)
-    seed_facts = client.facts(seeds, True)
-    verdicts, _ = _series_verdicts(client, seed_facts, seeds)
-    found = []
-    for members, roots in _clusters(seed_facts, seeds, verdicts)[:4]:
-        hits, total = client.search(_relates(roots) + ' haswbstatement:P4947|P4983', MAX_MEMBERS, total=True)
-        if total:
-            found.append((members, roots, set(hits)))
-    # Candidates whose identified titles meet are one franchise too (a franchise item and the original format it names
-    # are linked only through the editions that state both).
-    offered = []
-    for members, roots, hits in found:
-        for other in [o for o in offered if o[2] & hits]:
-            offered.remove(other)
-            members, roots, hits = other[0] + members, list(dict.fromkeys(other[1] + roots)), other[2] | hits
-        offered.append((members, roots, hits))
-    offered = [(sorted(m, key=seeds.index), r[:MAX_ROOTS]) for m, r, _ in sorted(offered, key=lambda o: min(seeds.index(q) for q in o[0]))]
-    if not offered:
-        return dict(groups=[], absent=True)
-    labels = _labels(client, list(dict.fromkeys(r for _, roots in offered for r in roots))[:50])
+# ---- anchors and identity ------------------------------------------------------------------------------------------------
+def _anchors(client, kept, q):
+    """The anchors a seed (or an old key's id) resolves to: itself when it is a group; else its franchises (P8345); else
+    the groups it is part of (P179 / P361). [(id, scope)]; [] when none (no card)."""
+    f = kept.entity(q, True) or client.facts([q], True).get(q)
+    if not f or f.get('m'):
+        return []
+    franchises = _qids(f, 'P8345')[:4]
+    # Its role, within a bound (3.0.0, measured: a seed that is a concept, a character or a game walks deep class trees
+    # and spent a Search's whole request limit). A group's or setting's classes are the vocabulary's and read at once;
+    # the full climb is made only when its role decides where it leads (a stated series or part-of, no franchise).
+    rounds = 3 if (not franchises and (_qids(f, 'P179') or _qids(f, 'P361'))) else 1
+    for _ in range(rounds):
+        role, kind, _, unread = _role(kept, f)
+        if not unread:
+            break
+        client.facts(unread[:BATCH], True)
+    role, kind, _, unread = _role(kept, f)
+    if unread and not franchises:
+        return []       # its role not read within the bound, and it states no franchise: it leads nowhere stated
+    if not unread and role == 'group':
+        return [(q, 'franchise')]
+    if not unread and role == 'setting':
+        return [(q, 'setting')]
+    if franchises:
+        unread = [a for a in franchises if not kept.entity(a, True)]
+        if unread:
+            client.facts(unread, True)
+        # a stated franchise the source cannot give (missing, deleted) is no anchor: nothing could be shown for it
+        return [(a, 'franchise') for a in franchises if not (kept.entity(a, True) or {'m': 1}).get('m')]
+    if role not in ('film', 'series', 'episode', 'season'):
+        return []      # not a screen work (a character, a novel): only its stated franchise leads anywhere, never its "part of"
+    targets = [t for t in _qids(f, 'P179') + _qids(f, 'P361')][:4]
     out = []
-    for members, roots in offered:
-        title = _title(seed_facts, members, labels)
-        if title:
-            candidate = dict(ref=dict(kind='franchise', key='.'.join(q.lower() for q in members[:5])), title=title)
-            # 2.1.0: the TMDB film collections this franchise's own seeds and admitted series state they ARE (P11805): by
-            # exact id, from facts already read (no request). Search then shows one umbrella with them inside it.
-            known = {q: seed_facts.get(q) or client.kept.entity(q, True) for q in roots}
-            ids = list(dict.fromkeys(int(v) for f in known.values() for v in _values(f, COLLECTION)
-                                     if isinstance(v, str) and v.isdigit() and 0 < int(v) < 10 ** 10))[:8]
-            if ids:
-                candidate['includes'] = [dict(kind='collection', tmdb=v) for v in ids]
-            out.append(candidate)
-    return dict(groups=out) if out else dict(groups=[], absent=True)
-
-
-def _group_first(ref, client):
-    """(2.2.0, 2026-11-30, #4 cold-open latency) A franchise card's FIRST PART, for a caller that asked progressively
-    (cinema.metadata/1 minor 2): the same seeds, roots and member search as the whole card (after a Search, all of them
-    are that Search's own kept reads), then ONE facts read for the first members in the card's own member order, at most
-    BATCH. Those members are listed exactly as the whole card lists them (the same builder, the labels already kept);
-    nothing about the whole franchise is stated yet (no linked count, no unidentified count, no section total), and the
-    answer says it `continues`. It is never kept as an answer: the follow-up plain ask reads the rest (the series that
-    join the roots, the remaining members, the counts), reusing every fact read here, so no request is made twice."""
-    seeds = [q.upper() for q in ref['key'].split('.')]
-    seed_facts, roots, verdicts, partial = _roots(client, seeds)
-    if not roots:
-        return None
-    labels = _labels(client, roots)
-    found, _ = client.search(_relates(roots) + ' haswbstatement:P4947|P4983', MAX_MEMBERS)
-    known = {q: seed_facts.get(q) or client.kept.entity(q, True) for q in roots}
-    order = list(dict.fromkeys([q for q in roots if _values(known.get(q), 'P4947') or _values(known.get(q), 'P4983')] + found))
-    # The one read: a whole batch of the members the whole card reads first (not a root, not kept yet). The whole card
-    # then reads the roots and the remaining members in its own batches, so the two parts never make more requests in
-    # all than the whole card alone. (The first after-run read the first BATCH of the order instead, some kept or
-    # roots: the whole card's batches came out one item short and Shrek made 8 requests where the plain card makes 7.)
-    fresh = [q for q in order if q not in roots and client.kept.entity(q, True) is None][:BATCH]
-    try:
-        client.facts(fresh, True)                         # one request at most (BATCH items), none when all are kept
-    except client.short:
-        partial = True
-    first = [q for q in order if client.kept.entity(q, True) is not None][:BATCH]     # the first members now known
-    facts = {q: client.kept.entity(q, True) for q in first}
-    countries = {q: (client.kept.entity(q, False) or {}).get('l') for q in _country_ids(facts.values())}
-    labels.update({q: v for q, v in countries.items() if v and q not in labels})   # only names already kept: no request
-    out = _card(ref, seeds, seed_facts, roots, labels, first, facts, verdicts, partial, None, first=True)
-    out['continues'] = True
+    if targets:
+        client.facts(targets, True)
+        for t in targets:
+            tf = kept.entity(t, True)
+            if not tf:
+                continue
+            for _ in range(3):
+                r, _, _, unread = _role(kept, tf)
+                if not unread:
+                    break
+                client.facts(unread[:BATCH], True)
+            if r == 'group':
+                out.append((t, 'franchise'))
     return out
 
 
-def _group_live(ref, client):
-    seeds = [q.upper() for q in ref['key'].split('.')]
-    seed_facts, roots, verdicts, partial = _roots(client, seeds)
-    if not roots:
-        return None
-    # Series and franchise items linked to a root join the roots (e.g. a film series based on a source work).
-    series, _ = client.search('haswbstatement:' + '|'.join('P31=%s' % c for c in SERIES_CLASSES) + ' ' + _relates(roots, DOWN), 20)
-    for q in series:
-        if q not in roots and len(roots) < MAX_ROOTS:
-            roots.append(q)
-    labels = _labels(client, roots)
-    _, linked = client.search(_relates(roots), 1, total=True)
-    members, _ = client.search(_relates(roots) + ' haswbstatement:P4947|P4983', MAX_MEMBERS)
-    # A root that is itself an identified film or series is a member too (1.2.0: the original format the editions are
-    # based on states no relation to itself, so it was missing from its own franchise).
-    try:
-        held = client.facts(roots, True)
-    except client.short:
-        held, partial = {q: client.kept.entity(q, True) for q in roots}, True
-    members = list(dict.fromkeys([q for q in roots if _values(held.get(q), 'P4947') or _values(held.get(q), 'P4983')] + members))[:MAX_MEMBERS]
-    try:
-        facts = client.facts(members, True)
-    except client.short:
-        facts, partial = {q: client.kept.entity(q, True) for q in members}, True      # what is already kept, said as partial
-    try:
-        labels.update(_labels(client, [q for q in _country_ids(facts.values()) if q not in labels]))
-    except client.short:
-        partial = True
-    return _card(ref, seeds, seed_facts, roots, labels, members, facts, verdicts, partial, linked)
+def _key_of(anchor, scope):
+    return anchor.lower() + ('-setting' if scope == 'setting' else '')
 
 
-def _card(ref, seeds, seed_facts, roots, labels, members, facts, verdicts, partial, linked, first=False):
-    """The card, from what was read: the whole card, or (first) its first part, where a member not read yet is simply
-    not listed yet (neither unidentified nor partial) and nothing about the whole franchise is counted."""
-    sections, unidentified, claimed = {'movie': [], 'tvshow': []}, 0, {}
-    based = {v for f in facts.values() for v in _values(f, 'P144')}        # the works members are based on
-    for qid in members:      # which items claim each TMDB id (a season's item may carry its show's id)
-        f = facts.get(qid)
-        for prop in ('P4947', 'P4983'):
-            for v in _values(f, prop)[:1]:
-                claimed.setdefault((prop, v), []).append(qid)
-    for qid in members:
-        f = facts.get(qid)
-        if not isinstance(f, dict):
-            partial = partial or not first
-            continue
-        movie, show = (_values(f, 'P4947') or [None])[0], (_values(f, 'P4983') or [None])[0]
-        tmdb, title = movie or show, f.get('l')
-        if any(v in PARTS for v in _values(f, 'P31')):
-            continue                      # a season or an episode: part of a title, never a member
-        twins = claimed.get(('P4947', movie) if movie else ('P4983', show), [])
-        if any(v in twins and v != qid for p in ('P179', 'P361') for v in _values(f, p)):
-            continue                      # part of another item with the same TMDB id: that title, listed once
-        if not (isinstance(tmdb, str) and tmdb.isdigit() and title):
-            unidentified += 1
-            continue
-        kind = 'movie' if movie else 'tvshow'
-        member = dict(title=title, ref=dict(kind=kind, tmdb=int(tmdb)), wikidata=qid)
-        series_of = next((labels.get(v) for v in _values(f, 'P179') if v in roots and labels.get(v)), None)
-        basis = next((labels.get(v) for v in _values(f, 'P144') if v in roots and labels.get(v)), None)
-        part_of = next((labels.get(v) for v in _values(f, 'P361') if v in roots and labels.get(v)), None)
-        form = next((FORMS[v] for v in _values(f, 'P31') if v in FORMS), None)
-        basis_of = (labels.get(qid) or title) if qid in roots and qid in based else None   # the original the others adapt
-        for k, v in (('year', _year(f)), ('series', series_of), ('basis', basis), ('basis_of', basis_of), ('part_of', part_of), ('form', form)):
-            if v:
-                member[k] = v
-        sections[kind].append(_described(member, f, labels))
-    for items in sections.values():
-        items.sort(key=lambda m: (m.get('year') or 9999, m['title']))
-    out = dict(kind='franchise', ref=dict(ref), title=_title(seed_facts, seeds, labels) or 'Franchise',
-               sort='released', complete=False,
-               sections=[dict(id=k, items=v, page=1, pages=1, total=None if first else len(v)) for k, v in sections.items() if v],
-               roots=list(dict.fromkeys(labels[q] for q in roots if labels.get(q)))[:24])
-    if not first:
-        out.update(linked=linked if type(linked) is int else None, unidentified=unidentified)
-    excluded = _not_counted(verdicts)
-    if excluded:
-        out['not_counted'] = excluded
-    if partial:
-        out['partial'] = True
-    return out
-
-
+# ---- operations ----------------------------------------------------------------------------------------------------------
 def _coalesce(kept, key, compute, deadline, expired):
-    """One computation per activation and key at a time: a second identical call OF THE SAME activation waits for the
-    first one's answer (or its error). A call of a newer activation never joins an older one's work."""
     slot_key = (kept.id, key)
     with _inflight_lock:
         slot = _inflight.get(slot_key)
@@ -727,20 +1220,12 @@ def _coalesce(kept, key, compute, deadline, expired):
         slot['event'].set()
 
 
-# requests and seconds; priority: the contract's. 2.1.0: +1 for groups and group (the seeds' series facts). 2.2.0: a
-# progressive first part has group's bound; the card's member search after a Search is that Search's (no request).
-CALLS = {'groups': (9, 20.0), 'group': (19, 40.0), 'versions': (14, 30.0)}
-
-
 def _keep(kept, key, value):
-    """Only a whole answer Wikidata gave is kept as last good; a partial read never replaces one."""
-    if isinstance(value, dict) and not value.get('partial'):
+    if isinstance(value, dict) and not value.get('partial') and not value.get('continues'):
         kept.put_answer(key, value)
 
 
 def _refresh(host, kept, key, kind, live):
-    """Read a kept, no longer fresh answer again in the background (host.background: one at a time per activation and
-    key, lowest priority). It belongs to the activation that started it: withdrawn, it stops and keeps nothing."""
     with _inflight_lock:
         if (kept.id, key) in _refreshing:
             return
@@ -756,7 +1241,7 @@ def _refresh(host, kept, key, kind, live):
                 kept.flush()
                 STATS['refreshed'] += 1
         except Exception:
-            pass                             # the kept answer stays; the next look asks again
+            pass
         finally:
             with _inflight_lock:
                 _refreshing.discard((kept.id, key))
@@ -765,8 +1250,12 @@ def _refresh(host, kept, key, kind, live):
             _refreshing.discard((kept.id, key))
 
 
+def _shown(value):
+    return {k: v for k, v in value.items() if k != 'absent'}
+
+
 def _answer(host, key, kind, live):
-    kept = _facts(host)                      # this call's activation, fixed for all its work
+    kept = _facts(host)
     host.gate.spacing(INTERVALS.get(host.settings.get('pace'), INTERVALS['standard']))
     held = kept.answer(key)
     if held is not None and held[1] < FRESH[kind]:
@@ -786,7 +1275,7 @@ def _answer(host, key, kind, live):
     finally:
         kept.flush()
     if not (kept.alive and host.alive):
-        raise host.Withdrawn()               # turned off or removed meanwhile: nothing answered from it
+        raise host.Withdrawn()
     if value is None:
         return None
     _keep(kept, key, value)
@@ -794,9 +1283,62 @@ def _answer(host, key, kind, live):
     return host.ok(_shown(value), cache_seconds=60 if value.get('partial') else FRESH[kind])
 
 
-def _shown(value):
-    """What is answered of a kept value ("absent" is kept, never said)."""
-    return {k: v for k, v in value.items() if k != 'absent'}
+def _groups_live(text, client):
+    kept = client.kept
+    seeds = client.seeds(text)
+    if not seeds:
+        return dict(groups=[], absent=True)
+    client.facts(seeds, True)
+    # Within the Search's own request limit, seed by seed in the order the source ranks them: a seed's anchors are
+    # resolved and offered (each probed once for a screen work) before the next seed is read, so the first seed's
+    # candidate comes first. What the limit (or a throttle) leaves unread is not offered, and the answer says it is
+    # partial (never kept, never "no franchise"); with nothing offered it fails.
+    out, by_seed, probed, short = [], {}, set(), None
+    for q in seeds:
+        try:
+            found = _anchors(client, kept, q)
+            by_seed[q] = found
+            for a, scope in found:
+                if (a, scope) in probed or len(probed) >= 6:
+                    continue
+                probed.add((a, scope))
+                probe = ('haswbstatement:P1434=%s' % a) if scope == 'setting' else 'haswbstatement:P8345=%s|P179=%s|P361=%s' % (a, a, a)
+                hits, total = client.page(probe + SCREEN, 0)
+                if not total:
+                    continue
+                if kept.entity(a, False) is None:
+                    client.facts([a], False)
+                e = kept.entity(a, False) or {}
+                out.append(dict(ref=dict(kind='franchise', key=_key_of(a, scope)), title=e.get('l') or a, _anchor=(a, scope)))
+        except client.short as e:
+            short = e
+            break
+    try:
+        # the seeds' own series (one batch): a series that states its anchor (P8345) and an identified film collection says
+        # the candidate includes that collection (the page then offers one card, not the franchise and its collection twice)
+        series = [t for q in by_seed for t in _qids(kept.entity(q, True), 'P179') + _qids(kept.entity(q, True), 'P361')]
+        series = list(dict.fromkeys(t for t in series if not kept.entity(t, True)))[:BATCH]
+        if series and out:
+            client.facts(series, True)
+    except client.short as e:
+        short = short or e
+    for cand in out:
+        a, scope = cand.pop('_anchor')
+        connected = sorted({_key_of(b, s) for found in by_seed.values() if (a, scope) in found for b, s in found if (b, s) != (a, scope)})
+        if connected:
+            cand['connected'] = [dict(kind='franchise', key=k) for k in connected][:8]
+        owners = [kept.entity(a, True)] + [kept.entity(t, True) for q in by_seed if (a, scope) in by_seed[q]
+                                           for t in _qids(kept.entity(q, True), 'P179') + _qids(kept.entity(q, True), 'P361')
+                                           if a in _qids(kept.entity(t, True), 'P8345')]
+        ids = list(dict.fromkeys(int(v) for f in owners for v in _vals(f, COLLECTION)
+                                 if isinstance(v, str) and v.isdigit() and 0 < int(v) < 10 ** 10))[:8]
+        if ids:
+            cand['includes'] = [dict(kind='collection', tmdb=v) for v in ids]
+    if short is not None:
+        if not out:
+            raise short
+        return dict(groups=out, partial=True)
+    return dict(groups=out) if out else dict(groups=[], absent=True)
 
 
 def groups(query, host):
@@ -804,103 +1346,294 @@ def groups(query, host):
     if not isinstance(text, str) or not 1 <= len(text.strip()) <= 100:
         return None
     text = ' '.join(text.split())
-    key = 'groups.2:' + text.casefold()          # 2.1.0: answers of the earlier membership rule are never shown again
-    _state['latest_search'] = key            # a newer, different search makes this one stop waiting
+    key = 'groups.3:' + text.casefold()
+    _state['latest_search'] = key
     host.superseded = lambda: _state['latest_search'] != key
     try:
         return _answer(host, key, 'groups', lambda client: _groups_live(text, client))
     except host.Superseded:
-        return host.ok(dict(groups=[], partial=True), cache_seconds=0)   # replaced: nothing said, nothing kept
+        return host.ok(dict(groups=[], partial=True), cache_seconds=0)
+
+
+def _resolve_key(client, kept, key):
+    """(canonical key, anchor, scope) or ('alternatives', [(anchor, scope)]) or None."""
+    m = KEY.fullmatch(key)
+    if not m:
+        return None
+    if '.' in key:
+        ids = [q.upper() for q in key.split('.')]
+        found = []
+        for q in ids:
+            for a in _anchors(client, kept, q):
+                if a not in found:
+                    found.append(a)
+        if len(found) == 1:
+            return (_key_of(*found[0]),) + found[0]
+        return ('alternatives', found) if found else None
+    q = m.group(1).upper()
+    if m.group(2) == 'setting':
+        return (key, q, 'setting')
+    f = kept.entity(q, True) or client.facts([q], True).get(q)
+    if not f or f.get('m'):
+        return None
+    for _ in range(3):
+        role, _, _, unread = _role(kept, f)
+        if not unread:
+            break
+        client.facts(unread[:BATCH], True)
+    if role == 'group':
+        return (key, q, 'franchise')
+    found = _anchors(client, kept, q)
+    if len(found) == 1:
+        return (_key_of(*found[0]),) + found[0]
+    return ('alternatives', found) if found else None
+
+
+def _cursor_state(kept, cursor, key):
+    with _inflight_lock:
+        now = _mono()
+        for k in [k for k, st in _cursors.items() if now - st.used > CURSOR_IDLE]:
+            del _cursors[k]
+        st = _cursors.get((kept.id, cursor)) if cursor else None
+    if st is None or st.key != key or st.rule != RULE:
+        return None
+    return st
+
+
+def _store_cursor(kept, st):
+    cid = 'v3.' + uuid.uuid4().hex
+    with _inflight_lock:
+        for k in [k for k, v in _cursors.items() if v is st]:
+            del _cursors[k]
+        _cursors[(kept.id, cid)] = st
+        mine = [k for k in _cursors if k[0] == kept.id]
+        while len(mine) > CURSORS_MAX:
+            del _cursors[mine.pop(0)]
+    st.used = _mono()
+    return cid
+
+
+def _group_full(key, anchor, scope, client):
+    """A background re-read of a kept card (its last good answer stays shown meanwhile): one bounded pass; kept only when
+    it completes (_keep never keeps a partial answer)."""
+    st = _new_state(client.kept, key, anchor, scope)
+    _run(st, client, client.kept, client.limit)
+    return _build(st, client.kept)
 
 
 def group(request, host):
     ref = request.get('ref') if isinstance(request, dict) else None
-    if not (isinstance(ref, dict) and ref.get('kind') == 'franchise' and KEY.fullmatch(str(ref.get('key')))):
+    if not (isinstance(ref, dict) and ref.get('kind') == 'franchise' and isinstance(ref.get('key'), str) and KEY.fullmatch(ref['key'])):
         return None
-    key = 'group.2:' + ref['key']                                                                    # 2.1.0 rule
-    if request.get('progressive') is True:
-        return _first_answer(host, key, ref)
-    return _answer(host, key, 'group', lambda client: _group_live(ref, client))
-
-
-def _first_answer(host, key, ref):
-    """(2.2.0, #4) A progressive ask: a kept card (fresh, or last good while it is read again) is answered whole, as to
-    any ask; else the card's first part (_group_first), said as continuing, never kept and never cached (cache_seconds
-    0: the follow-up ask must reach this plugin). Identical progressive asks of one activation share one read."""
     kept = _facts(host)
-    if kept.answer(key) is not None:
-        return _answer(host, key, 'group', lambda client: _group_live(ref, client))
     host.gate.spacing(INTERVALS.get(host.settings.get('pace'), INTERVALS['standard']))
+    cursor = request.get('cursor') if isinstance(request.get('cursor'), str) and CURSOR.fullmatch(request.get('cursor') or '') else None
+    progressive = request.get('progressive') is True
     limit, budget = CALLS['group']
-    client = Client(host, limit, budget, kept)
+    resolver = Client(host, limit, budget, kept)
+
+    def compute():
+        resolved = _resolve_key(resolver, kept, ref['key'])          # a throttle or a bound here is raised, never "nothing"
+        if resolved is None:
+            return None
+        if resolved[0] == 'alternatives':                              # an old link naming several groups: never one picked
+            alts = []
+            for a, scope in resolved[1][:8]:
+                e = kept.entity(a, False) or resolver.facts([a], False).get(a) or {}
+                alts.append(dict(ref=dict(kind='franchise', key=_key_of(a, scope)), title=e.get('l') or a))
+            return dict(kind='franchise', title='Several franchises', sections=[], alternatives=alts), 0
+        key, anchor, scope = resolved
+        answer_key = 'group.3:' + key
+        held = kept.answer(answer_key)
+        if held is not None and not cursor:
+            if held[1] < FRESH['group']:
+                STATS['answer_hits'] += 1
+                return _shown(held[0]), max(1, int(FRESH['group'] - held[1]))
+            STATS['stale'] += 1
+            _refresh(host, kept, answer_key, 'group', lambda c: _group_full(key, anchor, scope, c))
+            out = _shown(held[0])
+            out.update(stale=True, as_of=int(_wall() - held[1]))
+            return out, STALE_SECONDS
+        st = _cursor_state(kept, cursor, key)
+        if st is None:
+            st = _new_state(kept, key, anchor, scope)
+            st.restarted = bool(cursor)
+        else:
+            st.restarted = False
+        st.waiting, st.waiting_exc = None, None
+        step = ROUND_REQUESTS if cursor else (FIRST_REQUESTS if progressive else LEGACY_REQUESTS)
+        round_client = Client(host, step, budget, kept)
+        done = _run(st, round_client, kept, step)
+        st.requests += resolver.requests
+        if done == 0 and _pending(st, kept) and not st.stopped and not st.waiting:
+            st.no_progress += 1
+            if st.no_progress >= NO_PROGRESS_ROUNDS:
+                st.stopped = 'no_progress'
+        else:
+            st.no_progress = 0
+        value = _build(st, kept)
+        if value['coverage']['complete']:
+            value.pop('partial', None)
+            _keep(kept, answer_key, value)
+            return value, FRESH['group']
+        if value['coverage'].get('stopped'):
+            return value, 0
+        if cursor or progressive:
+            value = dict(value, continues=True, cursor=_store_cursor(kept, st))
+            return value, 0
+        if st.waiting_exc is not None and not value['coverage']['admitted']:
+            raise st.waiting_exc                                       # a plain ask that learned nothing: the throttle, said
+        return value, 60                                               # the bounded legacy pass: partial, never kept
     try:
-        value = _coalesce(kept, key + '#first', lambda: _group_first(ref, client), client.deadline, host.BudgetExceeded)
+        result = _coalesce(kept, 'group:%s:%s' % (ref['key'], cursor or ('first' if progressive else 'plain')), compute,
+                           resolver.deadline, host.BudgetExceeded)
     finally:
         kept.flush()
     if not (kept.alive and host.alive):
         raise host.Withdrawn()
-    if value is None:
+    if result is None:
         return None
-    return host.ok(_shown(value), cache_seconds=0)
+    value, seconds = result
+    return host.ok(_shown(value), cache_seconds=seconds)
 
-
-# Versions (1.2.0, 2026-11-22): the other editions of ONE title, found by its exact id. A format made in many countries,
-# a remake and its original, a film and its foreign-language version: Wikidata states each as its own work "based on"
-# (P144) the original. versions({media_type, ids}) finds the title's item by an exact id (TMDB, else IMDb, else TheTVDB;
-# exactly one item), then every identified work of the same kind based on the same original, and the original itself:
-# each with its year, its country of origin and its original title. A title based on nothing has no versions here. The
-# title's franchise card (group) is named too, so the whole franchise (its spin-offs, its films) opens from the title.
+# ---- versions ------------------------------------------------------------------------------------------------------------
 def _find_item(client, kind, ids):
     for scheme in ('tmdb', 'imdb', 'tvdb'):
         prop, value = IDS[scheme].get(kind), ids.get(scheme)
         if not prop or not isinstance(value, str) or not re.fullmatch(r'tt\d{5,10}|\d{1,10}', value):
             continue
-        found, _ = client.search('haswbstatement:%s=%s' % (prop, value), 2)
-        return (found[0], prop, value) if len(found) == 1 else (None, None, None)   # several items claim the id: none is taken
+        found, _ = client.page('haswbstatement:%s=%s' % (prop, value), 0, 2)
+        if len(found) == 1:
+            return found[0], prop, value
+        # none, or an id two items state (measured: a film and its recut both state one TMDB id): it names no one item,
+        # so the title's next id is asked; never a guess between them
     return None, None, None
 
 
+def _kind_of(kept, f, s=None):
+    """The relation kind a work's own classes (or a P144 statement's role qualifiers) establish, else None."""
+    classes = _qids(f, 'P31') + ((_qual(s, 'P3831') + _qual(s, 'P1552')) if s else [])
+    for c in classes:
+        if c in KIND_CLASSES:
+            return KIND_CLASSES[c]
+        markers, _ = _closure(kept, [c])
+        for k, v in KIND_CLASSES.items():
+            if k in markers:
+                return v
+    return None
+
+
 def _versions_live(kind, ids, client):
+    kept = client.kept
     qid, prop_used, value = _find_item(client, kind, ids)
     if not qid:
         return dict(versions=[], absent=True)
     own = client.facts([qid], True).get(qid) or {}
-    if value not in [str(v) for v in _values(own, prop_used)]:
-        raise ServiceError('another-item')   # the search's item does not state the asked id: a failure, never its editions
-    originals = [v for v in _values(own, 'P144') if isinstance(v, str) and QID.fullmatch(v)][:6]
-    roots = [qid] + [q for q in originals if q != qid]
-    prop = IDS['tmdb'][kind]
-    found, _ = client.search(_relates(roots, ('P144',)) + ' haswbstatement:' + prop, MAX_MEMBERS)
-    wanted = [q for q in list(dict.fromkeys(originals + found)) if q != qid][:MAX_MEMBERS]
+    if value not in [str(v) for v in _vals(own, prop_used)]:
+        raise ServiceError('another-item')
+    rel = []                               # (target, kind, direction, evidence)
+    sources = [s for s in _stmts(own, 'P144') if isinstance(s[0], str) and QID.fullmatch(s[0])][:6]
+    own_kind = _kind_of(kept, own)
+    for s in sources:
+        k = _kind_of(kept, own, s) or own_kind
+        rel.append((s[0], k or 'based_on', 'to', dict(property='P144', **({'class': k} if k else {}))))
+    for t in _qids(own, 'P629'):
+        rel.append((t, 'version_of', 'to', dict(property='P629')))
+    for t in _qids(own, 'P747'):
+        rel.append((t, 'has_version', 'from', dict(property='P747')))
+    for t in _qids(own, 'P4969'):
+        rel.append((t, 'derivative', 'from', dict(property='P4969')))
+    for t in _qids(own, 'P2512'):
+        rel.append((t, 'has_spin_off', 'from', dict(property='P2512')))
+    searches = [('P629=%s' % qid, 'has_version', 'from', 'P629'), ('P2512=%s' % qid, 'spin_off_of', 'to', 'P2512'),
+                ('P144=%s' % qid, 'derivative', 'from', 'P144')]
+    version_targets = _qids(own, 'P629')
+    if version_targets:
+        try:
+            client.facts(version_targets[:6], True)
+        except client.short:
+            pass
+    for t in version_targets:
+        searches.append(('P629=%s' % t, 'sibling_version', 'to', 'P629'))
+        for v in _qids(kept.entity(t, True), 'P747'):
+            if v != qid:
+                rel.append((v, 'sibling_version', 'to', dict(property='P747')))
+    for s in sources:
+        searches.append(('P144=%s' % s[0], 'shares_source', 'to', 'P144'))
     partial = False
+    for term, k, direction, prop in searches:
+        try:
+            hits, _ = client.page('haswbstatement:' + term, 0, 40)
+        except client.short:
+            partial = True
+            break
+        for h in hits:
+            if h != qid:
+                rel.append((h, k, direction, dict(property=prop)))
+    targets = list(dict.fromkeys(t for t, _, _, _ in rel))[:40]
     try:
-        facts = client.facts(wanted, True)
-    except client.short:
-        facts, partial = {q: client.kept.entity(q, True) for q in wanted}, True
-    labels = {}
-    try:
-        labels = _labels(client, list(dict.fromkeys(originals + _country_ids([own] + list(facts.values())))))
+        client.facts(targets, True)
     except client.short:
         partial = True
-    out = []
-    for q in wanted:
-        f = facts.get(q)
-        tmdb = (_values(f, prop) or [None])[0] if isinstance(f, dict) else None
-        if not (isinstance(tmdb, str) and tmdb.isdigit() and f.get('l')) or any(v in PARTS for v in _values(f, 'P31')):
-            continue                      # not identified as a title of this kind: not listed
-        member = dict(title=f['l'], ref=dict(kind=kind, tmdb=int(tmdb)), wikidata=q)
-        if _year(f):
-            member['year'] = _year(f)
-        if q in originals:
-            member['original_work'] = True    # the work the others are based on
-        out.append(_described(member, f, labels))
-    out.sort(key=lambda m: (not m.get('original_work'), m.get('year') or 9999, m['title']))
-    basis = next((labels.get(q) for q in originals if labels.get(q)), None)
-    answer = dict(kind=kind, versions=out, own=_described(dict(title=own.get('l') or ''), own, labels))
-    if basis:
-        answer['basis'] = basis
-    if out:
-        answer['franchise'] = dict(ref=dict(kind='franchise', key=qid.lower()), title=basis or own.get('l') or 'Franchise')
+    try:
+        client.facts(list(dict.fromkeys(q for t in targets for q in _qids(kept.entity(t, True), 'P495')))[:LABEL_BATCH] +
+                     _qids(own, 'P495'), False)
+    except client.short:
+        partial = True
+    tprop = IDS['tmdb'][kind]
+    legacy, related, seen = [], [], set()
+    version_targets = set(version_targets)
+    for t, k, direction, ev in rel:
+        f = kept.entity(t, True)
+        label = (f or kept.entity(t, False) or {}).get('l') or t
+        if k == 'shares_source':
+            fk = _kind_of(kept, f) if f else None
+            if fk in ('version_of',):
+                k = 'sibling_version'
+        if (t, k) in seen:
+            continue
+        seen.add((t, k))
+        tmdb = None
+        if f and not f.get('m'):
+            for v in _vals(f, tprop):
+                if isinstance(v, str) and v.isdigit():
+                    tmdb = int(v)
+                    break
+        entry = dict(target=dict(source='wikidata', id=t), label=label,
+                     relation=dict(kind='version_of' if k == 'sibling_version' else k, direction=direction, evidence=[ev]))
+        if tmdb:
+            entry['title'], entry['ref'] = label, dict(kind=kind, tmdb=tmdb)
+        date = _date(f, 'series' if kind == 'tvshow' else 'film') if f else None
+        if date:
+            entry['year'] = int(date['value'][:4])
+        if f:
+            _described(kept, entry, f)
+            entry.pop('original', None)
+        related.append(entry)
+        if k in ('version_of', 'has_version', 'sibling_version') and tmdb:
+            row = dict(title=label, ref=dict(kind=kind, tmdb=tmdb), wikidata=t)
+            if entry.get('year'):
+                row['year'] = entry['year']
+            if entry.get('country'):
+                row['country'] = entry['country']
+            if t in version_targets:
+                row['original_work'] = True
+            if not any(r['wikidata'] == t for r in legacy):
+                legacy.append(row)
+    legacy.sort(key=lambda r: (not r.get('original_work'), r.get('year') or 9999, r['title']))
+    answer = dict(kind=kind, versions=legacy, related=related[:40], own=_described(kept, dict(title=own.get('l') or ''), own))
+    if legacy:
+        basis = next(((kept.entity(t, False) or {}).get('l') for t in version_targets if (kept.entity(t, False) or {}).get('l')), None) \
+            or (own.get('l') if _qids(own, 'P747') else None)
+        if basis:
+            answer['basis'] = basis
+    franchises = _qids(own, 'P8345')
+    if franchises:
+        try:
+            e = client.facts(franchises[:1], False).get(franchises[0]) or {}
+            answer['franchise'] = dict(ref=dict(kind='franchise', key=franchises[0].lower()), title=e.get('l') or 'Franchise')
+        except client.short:
+            partial = True
     if partial:
         answer['partial'] = True
     return answer
@@ -912,5 +1645,5 @@ def versions(query, host):
     ids = {k: str(v) for k, v in ids.items() if k in IDS and isinstance(v, (str, int))}
     if kind not in ('movie', 'tvshow') or not ids:
         return None
-    key = 'versions:%s:%s' % (kind, json.dumps(ids, sort_keys=True))
+    key = 'versions.3:%s:%s' % (kind, json.dumps(ids, sort_keys=True))
     return _answer(host, key, 'versions', lambda client: _versions_live(kind, ids, client))
