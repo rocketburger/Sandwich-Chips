@@ -1435,7 +1435,7 @@ export function presentTitle(title) {
       said.push(rs.retrying ? (rs.code === 'rate_limited' ? `Related works: the source asked Cinema to wait; trying again${when}.` : `Related works could not be read just now; trying again${when}.`)
         : 'Related works could not be read just now. Open this title again later to try again.');
     }
-    else if (rs.state === 'partial' && rs.interrupted) said.push(rs.retrying ? 'Some related works are still being read…' : 'Some related works could not be read just now.');
+    else if (rs.state === 'partial' && rs.interrupted) said.push(rs.retrying ? 'Some related works are still being read…' : 'Some related works could not be read just now. Open this title again to read more.');
     if (rs.unread) said.push(`Up to ${rs.unread} more related works are stated by the source but were not read here.`);
     if (said.length) sections.push({kind: 'note', text: said.join(' ')});
   }

@@ -16,7 +16,8 @@ On a title card it lists the related works by their stated kind ("Source work", 
 Since 0.16.1 each work sharing a source is named by its own shared work ("Also based on" that source, or "Other versions
 of" a shared parent edition, never a version of the title itself); a work of another kind says so ("Film" on a series
 card); and the card says what the related-works ask came to: looking, still being read, how many were found but not
-read, or that they could not be read just now (asked again, or when the title is opened again). An older Franchises
+read, or that they could not be read just now (asked again, or when the title is opened again). 0.16.2: an answer still
+cut short after its retries says to open the title again to read more. An older Franchises
 plugin's answer keeps its stated series shelves, "Linked through" and its count, never Editions or
 Spin-offs shelves derived from its legacy fields.
 

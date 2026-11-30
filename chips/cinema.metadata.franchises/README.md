@@ -73,6 +73,11 @@ Since 3.1.0 (2026-11-30 review):
   kind decides nothing; the older `versions` list holds only works of the asked title's kind.
 - **Shared works are kept.** Another edition of the same parent (both state P629 to it) is related through that parent
   (`via`), never called a version of this title. A work sharing a source names that source (`via`), one per source.
+- **Only works that can open are classified (3.1.1).** A related work stating no usable TMDB id in either namespace cannot
+  open, whatever its classes are, so its class chain is not climbed: it stays named with its relation and source, with
+  no ref and no role claimed. Works with an id are still classified in full. (Measured on Andor: its 40 related works,
+  many of them games, attractions and places with deep class graphs, needed 8 asks before; see the cinema-web delivery
+  record.) Answers kept by 3.1.0 mean the same and are kept.
 - **What was not read is said.** Each relation search reads one page of 40, a title's related works are at most 40;
   what the source states beyond that is counted (`coverage.unread`, the answer is partial). An answer cut short by its
   budget says so (`coverage.interrupted`): it is never kept, and asking again reads on from the facts already kept. Cut

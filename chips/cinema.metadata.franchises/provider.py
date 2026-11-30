@@ -1652,6 +1652,11 @@ def _read_classes(client, kept, roots):
     return not _closure(kept, roots)[1]
 
 
+def _candidate(f):
+    """A related work that could open: it states a usable TMDB id in either namespace (deprecated ids are never used)."""
+    return bool(f) and not f.get('m') and bool(_usable_id(f, 'movie') or _usable_id(f, 'tvshow'))
+
+
 def _classes_of(kept, items):
     return [c for f in (kept.entity(t, True) for t in items) if f and not f.get('m') for c in _qids(f, 'P31')]
 
@@ -1721,8 +1726,12 @@ def _versions_live(kind, ids, client):
         client.facts(targets, True)
     except client.short:
         interrupted = True
-    # their own classes' closure; still unread after the bound: interrupted (never a settled "not openable")
-    if not _read_classes(client, kept, _classes_of(kept, targets)):
+    # their own classes' closure; still unread after the bound: interrupted (never a settled "not openable"). 3.1.1
+    # (2026-11-30 review, the Andor shape: 40 targets needed 8 asks): only for the targets that CAN open, those stating a
+    # usable (non-deprecated) TMDB id in either namespace; their role decides which id opens them, if any (episode first,
+    # wrong namespace, unfinished classification). A target with no usable id cannot open whatever its classes are: its
+    # classes are not climbed; it stays named with its relation and source, with no ref and no role claimed.
+    if not _read_classes(client, kept, _classes_of(kept, [t for t in targets if _candidate(kept.entity(t, True))])):
         interrupted = True
     try:
         client.facts(sorted(set(q for t in targets for q in _qids(kept.entity(t, True), 'P495')), key=_qnum)[:LABEL_BATCH] +
