@@ -1034,11 +1034,15 @@ def _build(state, kept):
                     not_counted.append(label)
     # connections: one hop, out of scope
     in_scope = set(member_ids) | set(episode_ids) | set(state.groups)
+    omitted_connections = 0
     for q in member_ids:
         f = kept.entity(q, True)
         for prop, kind, direction in CONNECTION_PROPS:
             for t in _qids(f, prop):
-                if t in in_scope or len(connections) >= CONNECTIONS_MAX:
+                if t in in_scope:
+                    continue
+                if len(connections) >= CONNECTIONS_MAX:        # beyond the bound: counted (coverage.omitted), never silent
+                    omitted_connections += 1
                     continue
                 tf = kept.entity(t, True)
                 row = dict(target=_target(kept, t), label=(tf or kept.entity(t, False) or {}).get('l') or t,
@@ -1084,9 +1088,14 @@ def _build(state, kept):
         items.sort(key=lambda m: (_date_key(m['date']['value']) if m.get('date') else (9999, 13, 32), m['title']))
     pending = _pending(state, kept)
     complete = not pending and not state.stopped
-    admitted = len(member_ids) + len(parts) + len(unresolved) + len(unopenable)
+    # admitted: the DISTINCT works this scope admits, by source id, wherever they are listed (openable members, parts,
+    # unresolved, not openable). 2026-11-30 evidence review: a film or series without a usable id is a member id AND an
+    # unopenable row; counting the lists' lengths counted it twice (Star Trek: 72 for 66 works).
+    admitted_ids = {m['wikidata'] for items in sections.values() for m in items} | {r['wikidata'] for r in parts + unresolved} \
+        | {r['target']['id'] for r in unopenable}
     coverage = dict(candidates=state.candidates, read=sum(1 for q in state.queued if kept.entity(q, True) is not None),
-                    admitted=admitted, rejected=dict(rejected), connections=len(connections), pending=pending, complete=complete)
+                    admitted=len(admitted_ids), rejected=dict(rejected), connections=len(connections) + omitted_connections, pending=pending,
+                    complete=complete)
     if state.stopped:
         coverage['stopped'] = state.stopped
     if state.waiting:
@@ -1095,11 +1104,12 @@ def _build(state, kept):
     if state.restarted:
         coverage['restarted'] = True
     title = anchor.get('l') or state.anchor
+    # The lists whole (kept so; _bounded makes each answer's lists fit the contract's bounds and says what they leave)
     out = dict(kind='franchise', ref=dict(kind='franchise', key=state.key), title=title, sort='released', complete=False,
                scope=dict(anchor=_target(kept, state.anchor), scope=state.scope if state.scope != 'franchise' else 'franchise', rule=RULE),
-               sections=[dict(id=k, items=v[:200], page=1, pages=1, total=len(v) if complete else None) for k, v in sections.items() if v],
-               parts=parts[:200], unresolved=unresolved[:200], unopenable=unopenable[:50], connections=connections[:60],
-               subgroups=subgroups[:40], coverage=coverage, roots=[s['title'] for s in subgroups][:24])
+               sections=[dict(id=k, items=v, page=1, pages=1, total=len(v)) for k, v in sections.items() if v],
+               parts=parts, unresolved=unresolved, unopenable=unopenable, connections=connections,
+               subgroups=subgroups, coverage=coverage, roots=[s['title'] for s in subgroups][:24], _final=complete)
     if not_counted:
         out['not_counted'] = not_counted[:12]
     if complete:      # the legacy whole-franchise counts only once the whole franchise was read (coverage says the rest)
@@ -1107,6 +1117,59 @@ def _build(state, kept):
     else:
         out['partial'] = True
     return out
+
+
+# The contract's list bounds (cinema.metadata/1 group output; the page reads the same): a section's page, parts, unresolved,
+# not openable, connections, subgroups.
+BOUNDS = dict(section=200, parts=200, unresolved=200, unopenable=50, connections=60, subgroups=40)
+
+
+def _bounded(value, page=1, section=None):
+    """One answer of a franchise, within the contract's bounds (2026-11-30 evidence review: the lists were cut silently and
+    the answer still said complete). A section longer than a page is paged (page, pages, total: the page's "More" asks the
+    next page of that section, from the kept answer); pages are offered only once the franchise is read to its end. Every
+    other list's overflow is counted in coverage.omitted, and then coverage.complete is false and the answer partial (no
+    Read more is offered: nothing is pending)."""
+    value = dict(value)
+    final = value.pop('_final', None)
+    if final is None:
+        final = bool((value.get('coverage') or {}).get('complete'))
+    if not isinstance(value.get('sections'), list) or not isinstance(value.get('coverage'), dict):
+        return value
+    size = BOUNDS['section']
+    omitted = {}
+    if section in ('movie', 'tvshow') and page > 1:
+        s = next((x for x in value['sections'] if x['id'] == section), None)
+        items = (s or {}).get('items') or []
+        pages = max(1, -(-len(items) // size)) if final else 1
+        page = min(page, pages)
+        return dict(kind=value.get('kind'), ref=value.get('ref'), title=value.get('title'), sort=value.get('sort'),
+                    sections=[dict(id=section, items=items[(page - 1) * size:page * size], page=page, pages=pages, total=len(items))] if s else [])
+    sections = []
+    for s in value['sections']:
+        items = s.get('items') or []
+        if final:
+            sections.append(dict(s, items=items[:size], page=1, pages=max(1, -(-len(items) // size)), total=len(items)))
+        else:                   # still being read: the first page; what it leaves is counted (pages once it is read)
+            sections.append(dict(s, items=items[:size], page=1, pages=1, total=None))
+            if len(items) > size:
+                omitted[s['id']] = len(items) - size
+    value['sections'] = sections
+    for key in ('parts', 'unresolved', 'unopenable', 'connections', 'subgroups'):
+        rows = value.get(key) or []
+        if len(rows) > BOUNDS[key]:
+            omitted[key] = len(rows) - BOUNDS[key]
+            value[key] = rows[:BOUNDS[key]]
+    extra = (value['coverage'].get('connections') or 0) - len(value.get('connections') or [])
+    if extra > 0 and 'connections' not in omitted:
+        omitted['connections'] = extra
+    coverage = dict(value['coverage'])
+    if omitted:
+        coverage['omitted'] = omitted
+        coverage['complete'] = False
+        value['partial'] = True
+    value['coverage'] = coverage
+    return value
 
 
 def _legacy(state, kept, m, f, role, member_ids):
@@ -1448,6 +1511,9 @@ def group(request, host):
     host.gate.spacing(INTERVALS.get(host.settings.get('pace'), INTERVALS['standard']))
     cursor = request.get('cursor') if isinstance(request.get('cursor'), str) and CURSOR.fullmatch(request.get('cursor') or '') else None
     progressive = request.get('progressive') is True
+    # a section's next page (the page's "More": only offered once the franchise was read to its end; from its kept answer)
+    page = request.get('page') if type(request.get('page')) is int and 1 <= request.get('page') <= 500 else 1
+    section = request.get('section') if request.get('section') in ('movie', 'tvshow') else None
     limit, budget = CALLS['group']
     resolver = Client(host, limit, budget, kept)
 
@@ -1491,7 +1557,7 @@ def group(request, host):
         else:
             st.no_progress = 0
         value = _build(st, kept)
-        if value['coverage']['complete']:
+        if value['_final']:                                            # read to its end: kept whole (_bounded pages it)
             value.pop('partial', None)
             _keep(kept, answer_key, value)
             return value, FRESH['group']
@@ -1513,7 +1579,7 @@ def group(request, host):
     if result is None:
         return None
     value, seconds = result
-    return host.ok(_shown(value), cache_seconds=seconds)
+    return host.ok(_shown(_bounded(value, page, section)), cache_seconds=seconds)
 
 # ---- versions ------------------------------------------------------------------------------------------------------------
 def _find_item(client, kind, ids):

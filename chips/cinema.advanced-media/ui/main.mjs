@@ -1398,12 +1398,14 @@ export function presentTitle(title) {
     // 0.16.1 (2026-11-30 review): a work sharing a source names ITS shared work (`via`), each its own: two source works are
     // two shelves, never the first source's name for all. Another edition of the same parent (P629 / P747) is "Other
     // versions of" that parent, never a version of this title.
-    // (an answer without `via`: the shape before Franchises 3.1.0, kept as the frozen 0.16 expectation reads it, the title's
-    // first stated source; Franchises 3.1.0 always states `via`, so its works are each named by their own source)
-    const legacySource = works.find(w => w.kind === 'based_on')?.label;
+    // (an answer without `via`, the shape before Franchises 3.1.0: it does not say WHICH source a work shares when the
+    // title states more than one, so the source is named only when the title states exactly one; reviewer's decision,
+    // 2026-11-30: correctness over the frozen fixture's first-source label)
+    const sourceIds = [...new Set(works.filter(w => w.kind === 'based_on').map(w => w.target?.id || w.label))];
+    const onlySource = sourceIds.length === 1 ? works.find(w => w.kind === 'based_on').label : null;
     const shared = w => {
       const edition = (w.evidence || []).some(p => p === 'P629' || p === 'P747');
-      const name = w.via ? w.via.label : (edition ? null : legacySource);
+      const name = w.via ? w.via.label : (edition ? null : onlySource);
       return edition ? (name ? `Other versions of ${name}` : 'Other versions of the same work') : (name ? `Also based on ${name}` : 'Also based on the same source');
     };
     const shelves = new Map(), rows = [];
@@ -1419,15 +1421,8 @@ export function presentTitle(title) {
     for (const [heading, list] of shelves)
       sections.push({kind: 'shelf', heading, shape: 'poster', cards: list.map(w => ({ref: w.ref, title: w.label,
         note: [other(w), w.year ? String(w.year) : '', w.country || ''].filter(Boolean).join(' · ')}))});
-    // (0.16.1, the public Andor card: 34 such works; a layout holds 16 rows: the rest are named in one last row, never
-    // dropped silently)
-    if (rows.length > 16) {
-      const rest = rows.splice(15).map(r => r.label);
-      let shown = rest.length, value = rest.join(', ');
-      while (value.length > 280 && shown > 1) { shown -= 1; value = `${rest.slice(0, shown).join(', ')} and ${rest.length - shown} more`; }
-      rows.push({label: `${rest.length} more`, value});
-    }
-    if (rows.length) sections.push({kind: 'information', heading: 'Related works not openable here', rows});
+    // (0.16.1, the public Andor card: 34 such works; a layout holds 16 rows: the rest are named in one last row)
+    if (rows.length) sections.push({kind: 'information', heading: 'Related works not openable here', rows: boundRows(rows)});
   }
   // 0.16.1 (2026-11-30 review): what the related-works ask came to, never silently nothing: loading, cut short (asked again),
   // found but not read (a bound), or could not be read.
@@ -1509,6 +1504,23 @@ const CONNECTION_WORDS = {based_on: v => `source of ${v}`, derivative: v => `der
   followed_by: v => `follows ${v}`, conflict: v => `stated as the series of ${v}`};
 // Shelf bounds (the core's layout holds at most 48 sections): what is disclosed after them is never cut.
 const SERIES_SHELVES = 12, DERIVED_SHELVES = 6, EPISODE_SHELVES = 8;
+// 0.16.1 (2026-11-30 evidence review): a layout holds 16 information rows; past them, the last row names the rest
+// ("N more": names, then "and N more"), never dropped silently.
+const ROWS = 16;
+function boundRows(rows) {
+  if (rows.length <= ROWS) return rows;
+  const rest = rows.slice(ROWS - 1).map(r => r.label);
+  let shown = rest.length, value = rest.join(', ');
+  while (value.length > 280 && shown > 1) { shown -= 1; value = `${rest.slice(0, shown).join(', ')} and ${rest.length - shown} more`; }
+  return [...rows.slice(0, ROWS - 1), {label: `${rest.length} more`, value}];
+}
+// What the answer left beyond its lists' bounds (coverage.omitted), said.
+const OMITTED_WORDS = {movie: 'films', tvshow: 'series', parts: 'episodes and pilots', unresolved: 'works whose series is not stated',
+  unopenable: 'works not openable here', connections: 'connected works', subgroups: 'groups'};
+function omittedText(c) {
+  const o = Object.entries(c?.omitted || {}).filter(([k, n]) => OMITTED_WORDS[k] && Number.isInteger(n) && n > 0);
+  return o.length ? `Not listed here (more than one answer lists): ${o.map(([k, n]) => `${n} ${OMITTED_WORDS[k]}`).join(', ')}.` : '';
+}
 function effectiveKey(e) {
   const d = e.date?.value;
   if (typeof d === 'string') {
@@ -1532,6 +1544,7 @@ function composeFranchise(title, members) {
     else if (c.stopped === 'no_progress') sections.push({kind: 'note', text: `Reading stopped: no progress could be made just now; ${c.pending} more were found but not read.`});
     else if (c.waiting === 'throttled') sections.push({kind: 'note', text: 'The source asked Cinema to wait; reading continues shortly.'});
     else if (!g.continues && g.read_more && c.pending) sections.push({kind: 'note', text: `${c.pending} more not read yet.`});
+    if (omittedText(c)) sections.push({kind: 'note', text: omittedText(c)});
   }
   if ((f.alternatives || []).length) {
     sections.push({kind: 'note', text: `This saved link names several ${word}s: choose one.`});
@@ -1616,7 +1629,7 @@ function composeFranchise(title, members) {
   if (unresolved.length) sections.push({kind: 'shelf', heading: 'Series not stated by the source', shape: 'poster',
     cards: byRelease(unresolved).map(u => ({ref: u.ref, title: u.label, note: [whenText(u), ...(u.reasons || []).map(r => r.text), ...(u.notes || [])].filter(Boolean).join(' · ')}))});
   if ((f.unopenable || []).length) sections.push({kind: 'information', heading: 'Not openable here',
-    rows: f.unopenable.map(u => ({label: u.label, value: (u.reasons || []).map(r => r.text).join('; ') || 'No title to open is stated'}))});
+    rows: boundRows(f.unopenable.map(u => ({label: u.label, value: (u.reasons || []).map(r => r.text).join('; ') || 'No title to open is stated'})))});
   // Episodes and episode-type works the source names with no title to open (no usable TMDB id): said, one row per series
   // (never dropped silently), each named.
   const named = new Map();
@@ -1628,11 +1641,11 @@ function composeFranchise(title, members) {
   const noParent = (f.unresolved || []).filter(u => !u.ref).map(u => u.label);
   if (noParent.length) named.set('Series not stated by the source', noParent);
   if (named.size) sections.push({kind: 'information', heading: 'Episodes named, not openable here',
-    rows: [...named].slice(0, 16).map(([series, list]) => {
+    rows: boundRows([...named].map(([series, list]) => {
       let shown = list.length, value = list.join(', ');
       while (value.length > 280 && shown > 1) { shown -= 1; value = `${list.slice(0, shown).join(', ')} and ${list.length - shown} more`; }
       return {label: series, value};
-    })});
+    }))});
   if ((f.subgroups || []).length) sections.push({kind: 'shelf', heading: 'Groups in this franchise', shape: 'poster',
     cards: f.subgroups.map(s => ({ref: s.ref, title: s.label, note: [s.class_label, s.numbering === 'numeric' ? 'numbered by the source' : ''].filter(Boolean).join(' · ')}))});
   if (g.show_connections) {
@@ -1654,7 +1667,7 @@ function composeFranchise(title, members) {
     if (openable.length) sections.push({kind: 'shelf', heading: 'Connected works', shape: 'poster',
       cards: openable.map(({c, said}) => ({ref: c.ref, title: c.label, note: [said.join('; '), c.year ? String(c.year) : ''].filter(Boolean).join(' · ')}))});
     if (plainRows.length) sections.push({kind: 'information', heading: 'Connected works not openable here',
-      rows: plainRows.slice(0, 16).map(({c, said}) => ({label: c.label, value: said.join('; ')}))});
+      rows: boundRows(plainRows.map(({c, said}) => ({label: c.label, value: said.join('; ')})))});
   }
   return {sections, shown: members.length};
 }
@@ -1696,6 +1709,11 @@ export function presentGroup(title) {
     const composed = composeFranchise(title, ordered.filter(s => ['movie', 'tvshow'].includes(s.id)).flatMap(s => s.items).filter(e => !duplicate(e)));
     shown = composed.shown;
     sections.push(...composed.sections);
+    // 0.16.1 (2026-11-30 evidence review): a section longer than one answer's page is paged by its plugin: its next page
+    // is a card here (the core's "more:" reference), with how many are still to list; once read, they join the shelves.
+    for (const s of ordered.filter(s => ['movie', 'tvshow'].includes(s.id) && s.more))
+      sections.push({kind: 'shelf', heading: s.id === 'movie' ? 'More films' : 'More series', shape: 'poster',
+        cards: [{ref: s.more, title: 'More', note: Number.isInteger(s.total) ? `${s.total - s.items.length} more of ${s.total}` : ''}]});
     for (const s of ordered.filter(s => !['movie', 'tvshow'].includes(s.id))) {
       sections.push({kind: 'shelf', heading: s.heading, shape: 'poster', cards: s.items.map(e => ({ref: e.ref, title: e.label, note: e.facts}))});
     }
