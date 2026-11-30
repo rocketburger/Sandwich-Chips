@@ -737,7 +737,7 @@ def _connection_needs(state, kept):
     """The members' one-hop targets outside this scope (the connections), and their classes, not read yet: read so a
     connected work says truthfully whether it opens as a title (its class and TMDB id). At most CONNECTIONS_MAX targets."""
     need, seen = [], set()
-    for q in sorted(state.classified):
+    for q in sorted(state.classified, key=_qnum):
         f = kept.entity(q, True)
         if not f or f.get('m') or not _in_scope(state, f, q):
             continue
@@ -759,7 +759,7 @@ def _connection_needs(state, kept):
 def _label_needs(state, kept):
     """The names the card shows for its members' relation targets and countries, not read yet (labels only)."""
     need = []
-    for q in state.classified:
+    for q in sorted(state.classified, key=_qnum):
         f = kept.entity(q, True)
         if not f or f.get('m') or not _in_scope(state, f, q):
             continue
@@ -892,11 +892,15 @@ def _numbering(ordinals):
     return 'numeric' if len(values) == len(ordinals) else 'partial'
 
 
+def _qnum(q):
+    return int(q[1:]) if isinstance(q, str) and q[1:].isdigit() else 0
+
+
 def _build(state, kept):
     anchor = kept.entity(state.anchor, True) or {}
     members, parts, unresolved, unopenable, rejected = {}, [], [], [], collections.Counter(state.rejected)
     roles = {}
-    for q in state.queued:
+    for q in sorted(state.queued, key=_qnum):      # (sorted: the same answer whatever the process's hash order)
         f = kept.entity(q, True)
         if f is None or f.get('m') or q == state.anchor:
             continue

@@ -1468,9 +1468,10 @@ function readDate(seconds) {
 // lookup added; a group's numbering only when asked and valid; a curated viewing order is never invented.
 const REJECTED_WORDS = {season: 'seasons', conflict: 'conflicting series statements', not_a_screen_work: 'works that are not films or series',
   outside_scope: 'outside this franchise'};
-const RELATION_WORDS = {based_on: 'based on', derivative: 'derived from it', version_of: 'a version of', has_version: 'has a version',
-  spin_off: 'spin-off', spin_off_of: 'a spin-off of', has_spin_off: 'has a spin-off', remake_of: 'a remake of', cut_of: 'a cut of',
-  adaptation_of: 'an adaptation of', shares_source: 'shares a source with', follows: 'follows', followed_by: 'followed by', conflict: 'states as its series'};
+// A connection as the source states it, from the connected work's side, naming the member it connects through.
+const CONNECTION_WORDS = {based_on: v => `source of ${v}`, derivative: v => `derived from ${v}`, spin_off: v => `spin-off of ${v}`,
+  version_of: v => `${v} is a version of it`, has_version: v => `a version of ${v}`, follows: v => `precedes ${v}`,
+  followed_by: v => `follows ${v}`, conflict: v => `stated as the series of ${v}`};
 // Shelf bounds (the core's layout holds at most 48 sections): what is disclosed after them is never cut.
 const SERIES_SHELVES = 12, DERIVED_SHELVES = 6, EPISODE_SHELVES = 8;
 function effectiveKey(e) {
@@ -1581,15 +1582,44 @@ function composeFranchise(title, members) {
     cards: byRelease(unresolved).map(u => ({ref: u.ref, title: u.label, note: [whenText(u), ...(u.reasons || []).map(r => r.text), ...(u.notes || [])].filter(Boolean).join(' · ')}))});
   if ((f.unopenable || []).length) sections.push({kind: 'information', heading: 'Not openable here',
     rows: f.unopenable.map(u => ({label: u.label, value: (u.reasons || []).map(r => r.text).join('; ') || 'No title to open is stated'}))});
+  // Episodes and episode-type works the source names with no title to open (no usable TMDB id): said, one row per series
+  // (never dropped silently), each named.
+  const named = new Map();
+  for (const p of (f.parts || []).filter(p => !p.ref)) {
+    const key = p.parent?.label || 'its series';
+    if (!named.has(key)) named.set(key, []);
+    named.get(key).push(p.label);
+  }
+  const noParent = (f.unresolved || []).filter(u => !u.ref).map(u => u.label);
+  if (noParent.length) named.set('Series not stated by the source', noParent);
+  if (named.size) sections.push({kind: 'information', heading: 'Episodes named, not openable here',
+    rows: [...named].slice(0, 16).map(([series, list]) => {
+      let shown = list.length, value = list.join(', ');
+      while (value.length > 280 && shown > 1) { shown -= 1; value = `${list.slice(0, shown).join(', ')} and ${list.length - shown} more`; }
+      return {label: series, value};
+    })});
   if ((f.subgroups || []).length) sections.push({kind: 'shelf', heading: 'Groups in this franchise', shape: 'poster',
     cards: f.subgroups.map(s => ({ref: s.ref, title: s.label, note: [s.class_label, s.numbering === 'numeric' ? 'numbered by the source' : ''].filter(Boolean).join(' · ')}))});
   if (g.show_connections) {
-    const conn = f.connections || [];
-    const openable = conn.filter(c => c.ref), plainRows = conn.filter(c => !c.ref);
+    // One card (or row) per connected work, each relation said with the member it connects through (by its stated id).
+    const names = new Map();
+    for (const e of members) if (e.ids?.wikidata) names.set(e.ids.wikidata, e.label);
+    for (const p of [...(f.parts || []), ...(f.unresolved || [])]) if (p.wikidata) names.set(p.wikidata, p.label);
+    const byWork = new Map();
+    for (const c of f.connections || []) {
+      const key = c.target?.id || c.ref || c.label;
+      if (!byWork.has(key)) byWork.set(key, {c, said: []});
+      const via = names.get(c.via?.id) || 'a work in this franchise';
+      const said = CONNECTION_WORDS[c.relation?.kind] ? CONNECTION_WORDS[c.relation.kind](via) : `connected to ${via}`;
+      if (!byWork.get(key).said.includes(said)) byWork.get(key).said.push(said);
+      if (c.ref && !byWork.get(key).c.ref) byWork.get(key).c = c;
+    }
+    const works = [...byWork.values()];
+    const openable = works.filter(w => w.c.ref), plainRows = works.filter(w => !w.c.ref);
     if (openable.length) sections.push({kind: 'shelf', heading: 'Connected works', shape: 'poster',
-      cards: openable.map(c => ({ref: c.ref, title: c.label, note: [RELATION_WORDS[c.relation?.kind] || '', c.year ? String(c.year) : ''].filter(Boolean).join(' · ')}))});
+      cards: openable.map(({c, said}) => ({ref: c.ref, title: c.label, note: [said.join('; '), c.year ? String(c.year) : ''].filter(Boolean).join(' · ')}))});
     if (plainRows.length) sections.push({kind: 'information', heading: 'Connected works not openable here',
-      rows: plainRows.map(c => ({label: c.label, value: RELATION_WORDS[c.relation?.kind] || 'connected'}))});
+      rows: plainRows.slice(0, 16).map(({c, said}) => ({label: c.label, value: said.join('; ')}))});
   }
   return {sections, shown: members.length};
 }
@@ -1601,7 +1631,9 @@ export function presentGroup(title) {
   // them (a group read one request at a time takes seconds the first time and is kept afterwards).
   if (g.state === 'loading') sections.push({kind: 'note', text: g.message || 'Loading…'});
   if (g.state === 'failed') sections.push({kind: 'note', text: g.message || 'This group could not be read just now.'});
-  if (g.partial) sections.push({kind: 'note', text: 'Part of this group could not be read just now.'});
+  // (0.16.0: an answer with coverage says why it is incomplete itself, paused, waiting or stopped; "could not be read" only
+  // without it)
+  if (g.partial && !g.coverage) sections.push({kind: 'note', text: 'Part of this group could not be read just now.'});
   // 0.15.3 (#4, 2026-11-30): a first part, shown while the rest is read; or its rest could not be read (the members
   // shown stay).
   const word = g.kind === 'franchise' ? 'franchise' : 'group';

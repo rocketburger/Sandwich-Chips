@@ -8,10 +8,13 @@ a Library with Find sources and Link, and trailers inside a title's thumbnail th
 from what the answer states and nothing else: one shelf per series in release order (numbered order when the page asks
 and the series' numbering is valid); shelves of spin-offs, remakes, cuts, adaptations and versions only from typed
 relations; then films, other films and series; "Episodes of" each series; "Series not stated by the source"; "Not
-openable here" as information rows; the franchise's groups; connected works only when the viewer shows them; and the
-answer's coverage note. On a title card it lists the related works by their stated kind ("Source work", "Spin-off of",
-"Also based on ..."). A franchise answer of an older Franchises plugin (no scope or coverage) is drawn exactly as 0.15.3
-drew it.
+openable here" as information rows; episodes the source names with no title to open, one row per series; the
+franchise's groups; connected works only when the viewer shows them, one per work, each relation naming the member it
+connects through; and the answer's coverage note (a paused card says what is not read yet, never that it could not be
+read). Shelves are bounded (12 series, 6 derived, 8 episode shelves; the rest named) so these disclosures always fit.
+On a title card it lists the related works by their stated kind ("Source work", "Spin-off of", "Also based on ...").
+An older Franchises plugin's answer keeps its stated series shelves, "Linked through" and its count, never Editions or
+Spin-offs shelves derived from its legacy fields.
 
 ## Conformance
 
