@@ -1441,7 +1441,9 @@ function readDate(seconds) {
 export function presentGroup(title) {
   const g = title.group || {}, sections = [];
   const source = g.source || 'the metadata source';
-  if (g.state === 'loading') sections.push({kind: 'note', text: 'Loading…'});
+  // 2026-11-30 (user report #4: the card stayed "Loading…"): what is happening, from the core's own words when it has
+  // them (a group read one request at a time takes seconds the first time and is kept afterwards).
+  if (g.state === 'loading') sections.push({kind: 'note', text: g.message || 'Loading…'});
   if (g.state === 'failed') sections.push({kind: 'note', text: g.message || 'This group could not be read just now.'});
   if (g.partial) sections.push({kind: 'note', text: 'Part of this group could not be read just now.'});
   if (Number.isInteger(g.as_of) && g.as_of > 0)    // a last good answer, shown while its source is read again

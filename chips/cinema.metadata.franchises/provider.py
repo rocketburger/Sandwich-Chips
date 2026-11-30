@@ -96,7 +96,10 @@ DOWN = ('P144', 'P179', 'P8345', 'P361')
 # origin and the original title (what tells same-named editions of one format apart).
 IDS = {'tmdb': {'movie': 'P4947', 'tvshow': 'P4983'}, 'imdb': {'movie': 'P345', 'tvshow': 'P345'}, 'tvdb': {'tvshow': 'P4835'}}
 DESCRIBE = ('P495', 'P1476', 'P345', 'P4835')
-KEPT = tuple(sorted(set(UP + WORK + DOWN + DESCRIBE + ('P31', 'P4947', 'P4983'))))   # the only claims this plugin keeps
+# 2.1.0: TMDB collection id (P11805): a series' own statement of which TMDB film collection it is, so a franchise can say
+# it INCLUDES that collection (cinema.metadata/1 minor 1 `includes`) by exact id, never by name.
+COLLECTION = 'P11805'
+KEPT = tuple(sorted(set(UP + WORK + DOWN + DESCRIBE + ('P31', 'P4947', 'P4983', COLLECTION))))   # the only claims this plugin keeps
 SERIES_CLASSES = ('Q24856', 'Q7725310', 'Q1667921', 'Q196600', 'Q20937557')   # film series, series of works, novel series, media franchise
 # A small ontology vocabulary (classes of works), never titles: what kind of adaptation a member is.
 # Items that are parts of a title, never titles themselves (a season's item may carry a TMDB id): never members.
@@ -109,7 +112,7 @@ RETRIES = 2                                          # a JSON maxlag / ratelimit
 FRESH = {'entity': 7 * 86400, 'query': 3600, 'groups': 86400, 'group': 21600, 'versions': 21600}   # searches: an hour
 KEEP = 30 * 86400                                    # the oldest last-good answer still shown (said as such)
 LIMITS = {'entities': 4000, 'queries': 600, 'answers': 300}
-SCHEMA = 2                                           # 1.2.0: items keep more claims; older kept facts are read again
+SCHEMA = 3                                           # 2.1.0: items keep the TMDB collection id too; older kept facts are read again
 STALE_SECONDS = 120                                  # how long Cinema keeps a last-good answer before asking again
 _mono, _wall = time.monotonic, time.time             # tests substitute clocks
 STATS = dict(requests=0, withdrawn=0, throttled=0, answer_hits=0, entity_hits=0, query_hits=0, coalesced=0, stale=0, refreshed=0, errors={})
@@ -557,7 +560,15 @@ def _groups_live(text, client):
     for members, roots in offered:
         title = _title(seed_facts, members, labels)
         if title:
-            out.append(dict(ref=dict(kind='franchise', key='.'.join(q.lower() for q in members[:5])), title=title))
+            candidate = dict(ref=dict(kind='franchise', key='.'.join(q.lower() for q in members[:5])), title=title)
+            # 2.1.0: the TMDB film collections this franchise's own seeds and admitted series state they ARE (P11805): by
+            # exact id, from facts already read (no request). Search then shows one umbrella with them inside it.
+            known = {q: seed_facts.get(q) or client.kept.entity(q, True) for q in roots}
+            ids = list(dict.fromkeys(int(v) for f in known.values() for v in _values(f, COLLECTION)
+                                     if isinstance(v, str) and v.isdigit() and 0 < int(v) < 10 ** 10))[:8]
+            if ids:
+                candidate['includes'] = [dict(kind='collection', tmdb=v) for v in ids]
+            out.append(candidate)
     return dict(groups=out) if out else dict(groups=[], absent=True)
 
 
