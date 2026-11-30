@@ -126,7 +126,19 @@ The full acceptance suite is in Cinema's `tests/test_source_execution.py`. It co
 - [x] **The same file or nothing.** A refresh, a reacquisition or an attached save must name the selected path and size; otherwise the answer is `content_changed`.
 - [x] **No secrets kept.** Saves store no address, header value, cookie or credential.
 
-## 0.6.0 (2026-11-29; source, unpublished; requires host 1.9.0)
+## 0.7.0 (2026-11-29; SOURCE for review, unpublished; requires host 1.10.0)
+
+Saves on a node the user paired (`nodes.py`, over Cinema's `cinema.paired-nodes/1`; Cinema's docs/sdk/PAIRED-NODES.md):
+
+- **Off by default:** the preference "Saves on a paired node" (`node_saves`) is Off. Off, or without a node choice, every save is local exactly as in 0.6.0, and no node is contacted.
+- **Per job, the user's choice:** only a save request whose `core.node` the HOST set (the node, one of its folders, and a single-use ticket made after the user confirmed sending this job's link there) goes to that node.
+- **Checked once, pinned:** the link is probed once on this PC, with no reacquisition; a size and a strong ETag are required. Then one grant is submitted.
+- **The same operations:** status, list, pause, resume and cancel mirror the node's job. The record keeps no address, header value or ticket.
+- **No fallback, no automatic retry:** a refused or unreachable node job is shown as such, never saved here instead, and a local save never moves to a node. After a restart, an unfinished node job shows cancelled (Cinema tells the node to stop it).
+- **Not built:** streams from a node (refused unsupported); the host's pairing and confirmation pages.
+- **Tests:** Cinema's `tests/test_paired_node_tls.py` (Routing) runs this production module against a disposable TLS node on loopback.
+
+## 0.6.0 (2026-11-29; published serial 13, active under alpha de; requires host 1.9.0)
 
 - **Frame readers (Step 4):** the engine's frame reader of a stream this chip keeps, which serves chapter and timeline pictures, reads the SAME buffer through Cinema's connector (`read{purpose: "frame"}`).
   - **What decides the bytes:** the engine's own demuxer and decoder. The container index places each seek, and the decoded frame's own PTS picks the picture.

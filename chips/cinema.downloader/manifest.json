@@ -2,9 +2,9 @@
   "id": "cinema.downloader",
   "type": "extension",
   "api": 2,
-  "version": "0.6.0",
+  "version": "0.7.0",
   "name": "Downloader",
-  "description": "Keeps the data other chips declare fresh, for them: when a chip that needs a dataset (AniBridge's anime mappings, for example) asks, it refreshes that chip's own copy at most as often as the chip asks, retries failures with growing pauses, and honours a service's request to slow down; Cinema downloads only from the addresses that chip declares and publishes the copy only after that chip checks it. Since 0.2.0 it also opens the sources you choose: before Play it checks the link and, if the source refuses it, asks the same provider once for the same file again, then, since 0.3.0, when Cinema's player can own it, keeps a memory buffer filled ahead of the player, reconnecting and refreshing an expired link (only for the same file) so a slow or dropped connection does not stop playback, in memory, with an optional disk reserve since 0.5.0 that is off unless you turn it on (otherwise it hands the link to Cinema's player, as before); and it saves a source's file into the one folder you allow (Videos, Cinema saves), with a queue, pause, resume and cancel, shown on its own Saves page; Save appears on each source while it is on. Off by default. Since 0.6.0 the engine's frame reader of a stream it keeps (chapter and timeline pictures) reads the same buffer as a side reader that never moves playback, within its own small budget.",
+  "description": "Keeps the data other chips declare fresh, for them: when a chip that needs a dataset (AniBridge's anime mappings, for example) asks, it refreshes that chip's own copy at most as often as the chip asks, retries failures with growing pauses, and honours a service's request to slow down; Cinema downloads only from the addresses that chip declares and publishes the copy only after that chip checks it. Since 0.2.0 it also opens the sources you choose: before Play it checks the link and, if the source refuses it, asks the same provider once for the same file again, then, since 0.3.0, when Cinema's player can own it, keeps a memory buffer filled ahead of the player, reconnecting and refreshing an expired link (only for the same file) so a slow or dropped connection does not stop playback, in memory, with an optional disk reserve since 0.5.0 that is off unless you turn it on (otherwise it hands the link to Cinema's player, as before); and it saves a source's file into the one folder you allow (Videos, Cinema saves), with a queue, pause, resume and cancel, shown on its own Saves page; Save appears on each source while it is on. Off by default. Since 0.6.0 the engine's frame reader of a stream it keeps (chapter and timeline pictures) reads the same buffer as a side reader that never moves playback, within its own small budget. Since 0.7.0 a save can run on a node you paired yourself (for example a NAS), only when you turn node saves on and choose that node for that one save; its link is then sent to that node (off by default; no node, no contact).",
   "ui": "ui/main.mjs",
   "styles": [],
   "backend": "backend.py",
@@ -16,7 +16,8 @@
     "backend.reads",
     "ui.surfaces",
     "sources.actions",
-    "player-resource"
+    "player-resource",
+    "paired-nodes"
   ],
   "provides": [
     {
@@ -47,6 +48,11 @@
       "optional": true
     },
     {
+      "contract": "cinema.paired-nodes",
+      "major": 1,
+      "optional": true
+    },
+    {
       "contract": "cinema.source-handlers",
       "major": 1,
       "optional": true
@@ -68,7 +74,7 @@
     "publisher": "rocketburger",
     "category": "network",
     "requires": {
-      "host": ">=1.9.0 <2",
+      "host": ">=1.10.0 <2",
       "apis": {
         "extension": [
           2
@@ -132,6 +138,22 @@
         "2048": "2 GiB",
         "8192": "8 GiB (default)",
         "32768": "32 GiB"
+      }
+    },
+    {
+      "key": "node_saves",
+      "kind": "choice",
+      "label": "Saves on a paired node",
+      "unit": "",
+      "help": "Off by default: every save runs on this PC. When on, you may choose, for one save at a time, a node you paired yourself (for example a NAS); that save's link is then sent to that node, which saves the file into a folder its owner allowed. Nothing ever falls back between the node and this PC.",
+      "choices": [
+        0,
+        1
+      ],
+      "default": 0,
+      "labels": {
+        "0": "Off (default)",
+        "1": "On"
       }
     }
   ]

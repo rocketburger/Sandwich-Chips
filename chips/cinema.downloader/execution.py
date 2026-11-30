@@ -245,7 +245,20 @@ class Executor(object):
         self.opening = set()            # 0.4.0: keys of cached sessions being opened right now
         self.detached = []              # 0.4.0: sessions whose playback ended while a save still uses them
         self.disk_lock = threading.Lock()   # 0.5.0: every read-modify-write of the disk ledger
+        self.nodes = self._nodes_module().NodeSaves(self, dict(ok=ok, refused=refused, none=none, failed=failed,
+                                                               pinned_frames=pinned_frames))   # 0.7.0 (off by default)
         self._load()
+
+    @staticmethod
+    def _nodes_module():
+        """nodes.py, loaded by path beside this file (as streaming.py): never put in sys.modules."""
+        import importlib.util
+        import os
+        path = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'nodes.py')
+        spec = importlib.util.spec_from_file_location('cinema_downloader_nodes_%x' % id(path), path)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        return module
 
     # ---- storage (no address, header value or secret is ever kept) ---------------------------------------------------
     def _load(self):
@@ -255,7 +268,9 @@ class Executor(object):
             kept = []
         for record in kept if isinstance(kept, list) else []:
             if isinstance(record, dict) and isinstance(record.get('job'), str) and isinstance(record.get('request'), dict):
-                if record.get('state') in ('running', 'verifying'):
+                if record.get('where') == 'node':
+                    self.nodes.restarted(record)        # 0.7.0: never continued locally, never revived on the node
+                elif record.get('state') in ('running', 'verifying'):
                     record['state'] = 'queued'          # it was stopped mid-way: continued (or waiting) as below
                 self.jobs[record['job']] = record
 
@@ -344,6 +359,8 @@ class Executor(object):
         handler, missing = self._need(request)
         if handler is None:
             return none('unsupported', missing)
+        if request['core'].get('node') is not None:
+            return self.nodes.open(request, handler)        # 0.7.0: the user's per-job node choice (never a fallback)
         if request['core']['intent'] == 'stream':
             return self._open_stream(request, handler)
         return self._open_save(request)
@@ -723,8 +740,9 @@ class Executor(object):
             return refused('needs_destination')
         with self.lock:
             for job, record in self.jobs.items():
-                if record['state'] in ('done', 'cancelled', 'failed') or not self._same_selection(record, request):
-                    continue
+                if record['state'] in ('done', 'cancelled', 'failed') or record.get('where') == 'node' \
+                        or not self._same_selection(record, request):
+                    continue                                 # a node job is never attached to by a local save
                 self.live[job] = request                 # the same selection again: it attaches (fresh address)
                 if record['state'] == 'waiting':
                     record.update(state='queued', note='', retry_at=0)
@@ -757,6 +775,8 @@ class Executor(object):
         job, record = self._job(args)
         if record is None:
             return refused('invalid_job')
+        if record.get('where') == 'node':
+            self.nodes.refresh(record, force=True)
         return ok(self._public(record))
 
     @staticmethod
@@ -770,12 +790,18 @@ class Executor(object):
 
     def list(self, args):
         with self.lock:
+            remote = [r for r in self.jobs.values() if r.get('where') == 'node']
+        for record in remote:
+            self.nodes.refresh(record)                     # at most every 2 s per node job
+        with self.lock:
             return ok({'jobs': [self._public(r) for r in self.jobs.values()]})
 
     def pause(self, args):
         job, record = self._job(args)
         if record is None:
             return refused('invalid_job')
+        if record.get('where') == 'node':
+            return self.nodes.pause(record)
         with self.lock:
             if record['state'] == 'running':
                 self.flags[job] = 'pause'
@@ -789,6 +815,8 @@ class Executor(object):
         job, record = self._job(args)
         if record is None:
             return refused('invalid_job')
+        if record.get('where') == 'node':
+            return self.nodes.resume(record)
         with self.lock:
             if record['state'] in ('paused', 'failed'):
                 record.update(state='queued', failures=0, retry_at=0, note='')
@@ -800,6 +828,8 @@ class Executor(object):
         job, record = self._job(args)
         if record is None:
             return refused('invalid_job')
+        if record.get('where') == 'node':
+            return self.nodes.cancel(record)
         with self.lock:
             if record['state'] == 'done':
                 return ok({'state': 'done'})          # a finished file is the viewer's: nothing to cancel
@@ -873,7 +903,7 @@ class Executor(object):
         now = _wall()
         with self.lock:
             for job, record in self.jobs.items():
-                if record['state'] == 'queued' and record.get('retry_at', 0) <= now:
+                if record['state'] == 'queued' and record.get('retry_at', 0) <= now and record.get('where') != 'node':
                     record['state'] = 'running'
                     return job
         return None
