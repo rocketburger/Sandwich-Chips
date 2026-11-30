@@ -576,6 +576,23 @@ class StreamSlots(object):
                 self.spare += 1
 
 
+# 0.7.0: a range source's terminal answers (a node stream's end, a changed or refused representation on a LATER piece).
+TERMINAL_CODES = ('expired', 'not_paired', 'invalid_stream', 'withdrawn', 'wrong_lease', 'pin_mismatch', 'pin_expired',
+                  'revoke_pending', 'content_changed', 'link_refused')
+
+
+def _terminal(piece):
+    """The code a read answer ENDS the session with, or None (ok, or a retryable fault)."""
+    if not isinstance(piece, dict):
+        return None
+    if piece.get('state') == 'ok':
+        outcome = (piece.get('value') or {}).get('outcome')
+        if outcome in ('validator_changed', 'size_changed'):
+            return 'content_changed'
+        return 'link_refused' if outcome == 'link_refused' else None
+    return piece.get('code') if piece.get('code') in TERMINAL_CODES else None
+
+
 class CachedSession(object):
     def __init__(self, session, request, media, size, validators, reacquire, memory_max=None, sleep=time.sleep, log=lambda t: None,
                  clock=time.monotonic, slots=None, backing=None, lineage=None, disk=None, ranges=None):
@@ -1333,6 +1350,14 @@ class CachedSession(object):
                         self._cancel(claim)
                         return 'superseded'
                 piece = self.ranges.range_read({'fetch': fetch, 'max': READ_PIECE})
+                terminal = _terminal(piece)
+                if terminal is not None:                # 0.7.0: how a later piece's source ended, never a retryable network fault
+                    with self.cond:
+                        if self.state != 'ready':
+                            return 'ended'
+                        if claim['cancelled']:
+                            return 'superseded'
+                    return self._fail(terminal)
                 got = piece.get('value') if isinstance(piece, dict) and piece.get('state') == 'ok' else None
                 with self.cond:
                     if self.state != 'ready':

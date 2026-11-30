@@ -23,6 +23,8 @@ NODES = ('cinema.paired-nodes', 1, 'cinema')
 NODE_PREFERENCE, NODE_CHOICES, NODE_DEFAULT = 'node_saves', (0, 1), 0
 STREAM_PREFERENCE = 'node_streams'          # 0.7.0: streams through a paired node, OFF by default
 READ_PIECE = 256 * 1024                      # one node range read (= Cinema's range IO piece and core's node read bound)
+# How a node stream ENDED (core's codes): passed on as such, so the session ends with it instead of retrying.
+ENDS = ('expired', 'not_paired', 'invalid_stream', 'withdrawn', 'wrong_lease', 'pin_mismatch', 'pin_expired', 'revoke_pending')
 REFRESH_S = 2.0
 LIVE = ('submitting', 'queued', 'running', 'paused', 'verifying', 'cancelling')
 MESSAGES = {
@@ -262,6 +264,8 @@ class NodeRanges(object):
             return {'state': 'ok', 'value': out}
         fetch = 'n-' + secrets.token_hex(12)
         with self.lock:
+            if self.ended:                              # ended while its first piece was read: never kept, never handed out
+                return {'state': 'refused', 'code': 'invalid_stream'}
             while len(self.fetches) >= self.MAX_OPEN:
                 self.fetches.pop(next(iter(self.fetches)))
             self.fetches[fetch] = dict(position=start, end=end, first=value)
@@ -272,16 +276,25 @@ class NodeRanges(object):
             held = self.fetches.get(args.get('fetch'))
             first = held.pop('first', None) if held is not None else None
         if held is None:
-            return {'state': 'refused', 'code': 'invalid_fetch'}
+            return {'state': 'refused', 'code': 'invalid_stream' if self.ended else 'invalid_fetch'}
         if first is None:
             want = min(args.get('max') or READ_PIECE, READ_PIECE, held['end'] - held['position'] + 1)
             if want <= 0:
                 return {'state': 'ok', 'value': {'outcome': 'ok', 'data': b'', 'done': True}}
-            first = _value(self._read(held['position'], want))
-        if first is None or first.get('outcome') != 'ok' or not first.get('data'):
-            return {'state': 'ok', 'value': {'outcome': 'network', 'data': b'', 'done': False}}
+            answer = self._read(held['position'], want)
+            first = _value(answer)
+            if first is None:
+                code = answer.get('code') if isinstance(answer, dict) else None
+                if code in ENDS:
+                    return {'state': 'refused', 'code': code}   # how it ended, never disguised as a retryable network fault
+                return {'state': 'ok', 'value': {'outcome': 'network', 'data': b'', 'done': False}}
+        if first.get('outcome') != 'ok' or not first.get('data'):
+            outcome = first.get('outcome') if first.get('outcome') in ('validator_changed', 'size_changed', 'link_refused') else 'network'
+            return {'state': 'ok', 'value': {'outcome': outcome, 'data': b'', 'done': False}}
         data = first['data']
         with self.lock:
+            if self.ended or self.fetches.get(args.get('fetch')) is not held:
+                return {'state': 'refused', 'code': 'invalid_stream' if self.ended else 'invalid_fetch'}   # a late piece: dropped
             held['position'] += len(data)
             done = held['position'] > held['end']
         return {'state': 'ok', 'value': {'outcome': 'ok', 'data': data, 'done': done}}
