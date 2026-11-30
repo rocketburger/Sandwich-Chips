@@ -1635,21 +1635,25 @@ def _target_open(kept, f):
     return role, (dict(kind=ekind, tmdb=tmdb) if tmdb else None)
 
 
-def _read_classes(client, kept, targets):
-    """Reads the related works' unread classes (their superclass closure), CLASS_ROUNDS at most. False: cut short."""
+def _read_classes(client, kept, roots):
+    """Reads these classes' unread superclass closure, CLASS_ROUNDS at most. True only when the closure is fully read;
+    False when a read was cut short OR the bound left classes unread (2026-11-30 review: a fourth unread level used to
+    pass as read, and its work was answered as not openable in an answer called complete). Another ask reads on from the
+    kept facts."""
+    roots = list(dict.fromkeys(roots))
     for _ in range(CLASS_ROUNDS):
-        need = []
-        for t in targets:
-            f = kept.entity(t, True)
-            if f and not f.get('m'):
-                need.extend(c for c in _role(kept, f)[3] if c not in need)
+        need = _closure(kept, roots)[1]
         if not need:
             return True
         try:
-            client.facts(sorted(need, key=_qnum)[:BATCH * 4], True)
+            client.facts(sorted(set(need), key=_qnum)[:BATCH * 4], True)
         except client.short:
             return False
-    return True
+    return not _closure(kept, roots)[1]
+
+
+def _classes_of(kept, items):
+    return [c for f in (kept.entity(t, True) for t in items) if f and not f.get('m') for c in _qids(f, 'P31')]
 
 
 def _versions_live(kind, ids, client):
@@ -1665,6 +1669,11 @@ def _versions_live(kind, ids, client):
         raise ServiceError('another-item')
     rel = []                               # (target, kind, direction, evidence, via or None)
     sources = [s for s in _stmts(own, 'P144') if isinstance(s[0], str) and QID.fullmatch(s[0])][:6]
+    interrupted, unread = False, 0
+    # Its OWN classes (and its P144 statements' role qualifiers) read through their closure BEFORE a typed relation is
+    # chosen (2026-11-30 review: a remake / adaptation subclass not yet kept made it a plain "based on").
+    if not _read_classes(client, kept, _qids(own, 'P31') + [c for s in sources for c in _qual(s, 'P3831') + _qual(s, 'P1552')]):
+        interrupted = True
     own_kind = _kind_of(kept, own)
     for s in sources:
         k = _kind_of(kept, own, s) or own_kind
@@ -1682,7 +1691,6 @@ def _versions_live(kind, ids, client):
     searches = [('P629=%s' % qid, 'has_version', 'from', 'P629', None), ('P2512=%s' % qid, 'spin_off_of', 'to', 'P2512', None),
                 ('P144=%s' % qid, 'derivative', 'from', 'P144', None)]
     version_targets = _qids(own, 'P629')[:6]
-    interrupted, unread = False, 0
     if version_targets:
         try:
             client.facts(version_targets, True)
@@ -1713,7 +1721,8 @@ def _versions_live(kind, ids, client):
         client.facts(targets, True)
     except client.short:
         interrupted = True
-    if not interrupted and not _read_classes(client, kept, targets):
+    # their own classes' closure; still unread after the bound: interrupted (never a settled "not openable")
+    if not _read_classes(client, kept, _classes_of(kept, targets)):
         interrupted = True
     try:
         client.facts(sorted(set(q for t in targets for q in _qids(kept.entity(t, True), 'P495')), key=_qnum)[:LABEL_BATCH] +
