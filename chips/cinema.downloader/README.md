@@ -135,7 +135,8 @@ Saves on a node the user paired (`nodes.py`, over Cinema's `cinema.paired-nodes/
 - **Checked once, pinned:** the link is probed once on this PC, with no reacquisition; a size and a strong ETag are required. Then one grant is submitted.
 - **The same operations:** status, list, pause, resume and cancel mirror the node's job. The record keeps no address, header value or ticket.
 - **No fallback, no automatic retry:** a refused or unreachable node job is shown as such, never saved here instead, and a local save never moves to a node. After a restart, an unfinished node job shows cancelled (Cinema tells the node to stop it).
-- **Not built:** streams from a node (refused unsupported); the host's pairing and confirmation pages.
+- **Pending, honestly:** a cancel the node has not confirmed shows **Stopping** (Cinema keeps asking) until the node ends the job or its grant expires; after a restart too. A job whose node was unpaired before Cinema learned its end shows failed with that reason, never running or saved. The idle runner asks about unfinished node jobs every 2 s, whether or not a page is open.
+- **Not built:** streams from a node (refused unsupported).
 - **Tests:** Cinema's `tests/test_paired_node_tls.py` (Routing) runs this production module against a disposable TLS node on loopback.
 
 ## 0.6.0 (2026-11-29; published serial 13, active under alpha de; requires host 1.9.0)

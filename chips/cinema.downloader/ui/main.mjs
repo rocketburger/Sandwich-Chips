@@ -4,7 +4,7 @@
 // confirmation (destination). No element, markup or stylesheet of its own reaches the page.
 
 const STATES = {queued: 'Waiting', running: 'Saving', paused: 'Paused', waiting: 'Needs the source again', verifying: 'Checking',
-  done: 'Saved', failed: 'Failed', cancelled: 'Cancelled'};
+  done: 'Saved', failed: 'Failed', cancelled: 'Cancelled', cancelling: 'Stopping'};   // 0.7.0: a node's cancel not yet confirmed
 const ACTIONS = {queued: ['pause', 'cancel'], running: ['pause', 'cancel'], paused: ['resume', 'cancel'], failed: ['resume', 'cancel'], waiting: ['cancel']};
 const LABELS = {pause: 'Pause', resume: 'Resume', cancel: 'Cancel'};
 const POLL_MS = 1000;

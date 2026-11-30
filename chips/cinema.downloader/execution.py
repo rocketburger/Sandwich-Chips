@@ -885,6 +885,7 @@ class Executor(object):
         while not self.ctx.stopping.is_set():
             job = self._next()
             if job is None:
+                self.nodes.refresh_all()               # 0.7.0: node jobs' states, also while no page is open
                 self.wake.wait(1.0)
                 self.wake.clear()
                 continue
