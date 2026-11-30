@@ -1514,6 +1514,54 @@ function boundRows(rows) {
   while (value.length > 280 && shown > 1) { shown -= 1; value = `${rest.slice(0, shown).join(', ')} and ${rest.length - shown} more`; }
   return [...rows.slice(0, ROWS - 1), {label: `${rest.length} more`, value}];
 }
+// The core's layout bounds (web/title-card.mjs MAX: 400 cards a shelf, 48 sections, headings 80 characters). A shelf with
+// more cards (members accumulated over "More" pages) is split into consecutive shelves, each named by its range, so
+// every member stays shown and reachable; never cut by the layout (2026-11-30 review).
+const CARDS = 400, SECTIONS = 48, HEADING = 80;
+const isMoreCard = c => String(c.ref).startsWith('more:');
+const hasMore = s => s.more === true || (s.cards || []).some(isMoreCard);
+function chunked(shelf) {
+  if (shelf.kind !== 'shelf' || shelf.cards.length <= CARDS) return [shelf];
+  const cards = shelf.cards.filter(c => !isMoreCard(c)), more = shelf.cards.filter(isMoreCard), out = [];
+  for (let i = 0; i < cards.length; i += CARDS) {
+    const range = ` (${i + 1}–${Math.min(i + CARDS, cards.length)})`;
+    out.push({...shelf, heading: shelf.heading.slice(0, HEADING - range.length) + range, cards: cards.slice(i, i + CARDS), part: i > 0});
+  }
+  // its More card last, in the last range if it has room, else on its own
+  if (more.length) out.at(-1).cards.length + more.length <= CARDS ? out.at(-1).cards.push(...more)
+    : out.push({...shelf, heading: shelf.heading.slice(0, HEADING - 7) + ' (more)', cards: more, part: true});
+  return out;
+}
+// Within the layout's 48 sections: if a composition would need more, the continuation shelves (a split shelf's later
+// ranges) go first, from the last, and with them every "More" card (a next page could no longer be shown); what is left
+// out is named in one note. Nothing is dropped without being said.
+function fitSections(sections) {
+  if (sections.length <= SECTIONS) return sections.map(({part, ...s}) => s);
+  const out = [...sections], dropped = [];
+  const take = test => { for (let i = out.length - 1; i >= 0 && out.length > SECTIONS - 1; i--) if (test(out[i])) dropped.unshift(...out.splice(i, 1)); };
+  take(s => s.part);
+  if (dropped.length) for (let i = out.length - 1; i >= 0; i--) if (out[i].more) dropped.push(...out.splice(i, 1));
+  take(s => s.kind === 'shelf');
+  const more = dropped.some(hasMore);
+  out.push({kind: 'note', text: `Not shown on this card (more than one card holds): ${droppedText(dropped.filter(s => !s.more))}.`
+    + (more ? ' “More” is not offered: what it would add could not be shown here.' : '')});
+  return out.map(({part, ...s}) => s);
+}
+// One phrase per shelf left out, its split ranges joined ("4800 of Other films (15201–20000)"), within a note's length.
+function droppedText(dropped) {
+  const by = new Map();
+  for (const s of dropped) {
+    const m = /^(.*) \((\d+)–(\d+)\)$/.exec(s.heading), base = m ? m[1] : s.heading;
+    const e = by.get(base) || {n: 0, from: null, to: null};
+    e.n += s.cards.filter(c => !String(c.ref).startsWith('more:')).length;
+    if (m) { e.from = Math.min(e.from ?? +m[2], +m[2]); e.to = Math.max(e.to ?? +m[3], +m[3]); }
+    by.set(base, e);
+  }
+  const list = [...by].filter(([, e]) => e.n > 0).map(([b, e]) => `${e.n} of ${b}${e.from ? ` (${e.from}–${e.to})` : ''}`);
+  let shown = list.length, value = list.join('; ');
+  while (value.length > 180 && shown > 1) { shown -= 1; value = `${list.slice(0, shown).join('; ')} and ${list.length - shown} more shelves`; }
+  return value;
+}
 // What the answer left beyond its lists' bounds (coverage.omitted), said.
 const OMITTED_WORDS = {movie: 'films', tvshow: 'series', parts: 'episodes and pilots', unresolved: 'works whose series is not stated',
   unopenable: 'works not openable here', connections: 'connected works', subgroups: 'groups'};
@@ -1669,7 +1717,7 @@ function composeFranchise(title, members) {
     if (plainRows.length) sections.push({kind: 'information', heading: 'Connected works not openable here',
       rows: boundRows(plainRows.map(({c, said}) => ({label: c.label, value: said.join('; ')})))});
   }
-  return {sections, shown: members.length};
+  return {sections: sections.flatMap(chunked), shown: members.length};
 }
 
 export function presentGroup(title) {
@@ -1712,7 +1760,7 @@ export function presentGroup(title) {
     // 0.16.1 (2026-11-30 evidence review): a section longer than one answer's page is paged by its plugin: its next page
     // is a card here (the core's "more:" reference), with how many are still to list; once read, they join the shelves.
     for (const s of ordered.filter(s => ['movie', 'tvshow'].includes(s.id) && s.more))
-      sections.push({kind: 'shelf', heading: s.id === 'movie' ? 'More films' : 'More series', shape: 'poster',
+      sections.push({kind: 'shelf', heading: s.id === 'movie' ? 'More films' : 'More series', shape: 'poster', more: true,
         cards: [{ref: s.more, title: 'More', note: Number.isInteger(s.total) ? `${s.total - s.items.length} more of ${s.total}` : ''}]});
     for (const s of ordered.filter(s => !['movie', 'tvshow'].includes(s.id))) {
       sections.push({kind: 'shelf', heading: s.heading, shape: 'poster', cards: s.items.map(e => ({ref: e.ref, title: e.label, note: e.facts}))});
@@ -1731,13 +1779,13 @@ export function presentGroup(title) {
       (Object.keys(c.rejected || {}).length ? ` (not counted: ${Object.entries(c.rejected).map(([k, n]) => `${n} ${REJECTED_WORDS[k] || k.replace(/_/g, ' ')}`).join(', ')})` : '') + '.'});
     const inline = title.actions.filter(a => a.group === 'inline').map(a => a.ref);
     const more = title.actions.filter(a => a.group === 'more').map(a => a.ref);
-    return {line: GROUP_LINE[g.kind] || '', facts: '', primary: null, inline, more, sections};
+    return {line: GROUP_LINE[g.kind] || '', facts: '', primary: null, inline, more, sections: fitSections(sections)};
   }
   for (const s of ordered) {
     const cards = s.items.filter(e => !duplicate(e)).map(e => ({ref: e.ref, title: e.label, note: e.facts}));
     if (s.more) cards.push({ref: s.more, title: 'More', note: s.total ? `${s.total} listed` : ''});
-    sections.push({kind: 'shelf', heading: s.heading, shape: 'poster', cards,
-      empty: s.state === 'loading' ? 'Loading…' : s.state === 'failed' ? 'This part could not be read just now.' : 'Nothing is listed.'});
+    sections.push(...chunked({kind: 'shelf', heading: s.heading, shape: 'poster', cards,      // (its More card stays last)
+      empty: s.state === 'loading' ? 'Loading…' : s.state === 'failed' ? 'This part could not be read just now.' : 'Nothing is listed.'}));
   }
   const rows = [];
   if (g.kind === 'company' && g.country) rows.push({label: 'Country', value: COUNTRY_NAMES[g.country] || g.country});
@@ -1755,7 +1803,7 @@ export function presentGroup(title) {
   const sorted = g.sort === 'released' ? 'Sorted by release date: a sorting, not a viewing order.' : '';
   sections.push({kind: 'note', text: [basis, sorted].filter(Boolean).join(' ')});
   const inline = title.actions.filter(a => a.group === 'inline').map(a => a.ref);
-  return {line: GROUP_LINE[g.kind] || '', facts: '', primary: null, inline, more: [], sections};
+  return {line: GROUP_LINE[g.kind] || '', facts: '', primary: null, inline, more: [], sections: fitSections(sections)};
 }
 
 // The EPISODE presentation (approved, 2026-11-17): the same visual system, an episode's own card. At the top (drawn by the
