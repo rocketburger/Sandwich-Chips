@@ -130,7 +130,9 @@ The data is in Cinema's own folder for this plugin (`metadata-data/cinema.metada
   again in the background.
 
 **Never kept:** a throttled, failed, partial or first-round read is never kept as an answer, and "no franchise" is kept
-only when Wikidata's data says so. Answers kept by 2.x are never shown (3.0.0 keys its answers anew).
+only when Wikidata's data says so. Answers kept by 2.x are never shown (3.0.0 keys its answers anew). 3.1.0 keys them anew
+again (answer model 4: related works by their own kind, a franchise kept whole and paged per answer, distinct counts):
+an answer kept by 3.0.0 is never shown, fresh or stale; the facts it was built from are reused.
 
 ## Checklist
 

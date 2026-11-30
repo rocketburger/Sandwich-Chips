@@ -138,6 +138,11 @@ FRESH = {'entity': 7 * 86400, 'query': 3600, 'groups': 86400, 'group': 21600, 'v
 KEEP = 30 * 86400
 LIMITS = {'entities': 6000, 'queries': 1200, 'answers': 300}
 SCHEMA = 4                    # 3.0.0: statements keep rank, qualifiers and precision; older kept facts are read again
+# The derived answers' model (their keys: group.<n>: / versions.<n>:). 4 (3.1.0, 2026-11-30 code review): related works
+# by their own kind with via and coverage; a group kept WHOLE (bounded per answer), admitted counted once. An answer kept
+# under an older key (truncated lists, double counts, refs of the asked title's kind) is never read, fresh or stale: it
+# ages out of the store. The raw facts (entities, searches; SCHEMA) are unchanged and reused.
+ANSWER_MODEL = 4
 STALE_SECONDS = 120
 _mono, _wall = time.monotonic, time.time
 STATS = dict(requests=0, withdrawn=0, throttled=0, answer_hits=0, entity_hits=0, query_hits=0, coalesced=0, stale=0, refreshed=0, errors={})
@@ -1528,8 +1533,10 @@ def group(request, host):
                 alts.append(dict(ref=dict(kind='franchise', key=_key_of(a, scope)), title=e.get('l') or a))
             return dict(kind='franchise', title='Several franchises', sections=[], alternatives=alts), 0
         key, anchor, scope = resolved
-        answer_key = 'group.3:' + key
+        answer_key = 'group.%d:%s' % (ANSWER_MODEL, key)
         held = kept.answer(answer_key)
+        if held is not None and not (isinstance(held[0], dict) and held[0].get('_final') is True):
+            held = None                    # only a whole result read to its end is kept and paged (_bounded); anything else is read anew
         if held is not None and not cursor:
             if held[1] < FRESH['group']:
                 STATS['answer_hits'] += 1
@@ -1775,5 +1782,5 @@ def versions(query, host):
     ids = {k: str(v) for k, v in ids.items() if k in IDS and isinstance(v, (str, int))}
     if kind not in ('movie', 'tvshow') or not ids:
         return None
-    key = 'versions.3:%s:%s' % (kind, json.dumps(ids, sort_keys=True))
+    key = 'versions.%d:%s:%s' % (ANSWER_MODEL, kind, json.dumps(ids, sort_keys=True))
     return _answer(host, key, 'versions', lambda client: _versions_live(kind, ids, client))
