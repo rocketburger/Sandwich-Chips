@@ -281,7 +281,11 @@ class Watchlists(object):
         branches or is unknown, or later parts were not read); unavailable (the provider could not be read)."""
         remote = dict(progress=entry.get('progress') if type(entry.get('progress')) is int and entry['progress'] >= 0 else 0,
                       total=entry.get('total'), status=entry.get('status'))
-        base = dict(label=entry.get('title'), remote=remote, local=entry.get('local'), service_label=service_label, source='account')
+        # entry_ids (0.14.0, 2026-11-30): the ids of the LIST ENTRY this row was decided for, on every row: a row's own ids
+        # name the episode's installment (for a next part, the NEXT part), and caught up / uncertain rows name none, so the
+        # page could not attach those rows to their own entry (found rendering the reported Continue watching cases).
+        base = dict(label=entry.get('title'), remote=remote, local=entry.get('local'), service_label=service_label, source='account',
+                    entry_ids=dict(((entry.get('media') or {}).get('ids') or {})))
         if answer is None:
             stated = self._from_list(entry, base, remote)
             if stated is not None:

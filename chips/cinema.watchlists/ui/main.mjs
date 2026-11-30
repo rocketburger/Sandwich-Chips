@@ -219,7 +219,9 @@ export class ListsScreen {
         const placed = new Set();
         for (const e of (page?.state === 'ok' ? page.entries : [])) {
           const mine = pairsOf(e.media);
-          const account = accountRows.find(r => shares(pairsOf(r), mine)), local = localRows.find(r => shares(pairsOf(r), mine));
+          // 0.14.0: an account row is matched to the entry it was decided FOR (entry_ids), never by the installment it points
+          // to (a next part's ids would land it on that part's own entry; caught up / uncertain rows name no installment).
+          const account = accountRows.find(r => shares(r.entry_ids ? pairsOf({ids: r.entry_ids}) : pairsOf(r), mine)), local = localRows.find(r => shares(pairsOf(r), mine));
           if (local) placed.add(local);
           items.push(continueTile(e, furthest(account, local), service.label, !!local));
         }

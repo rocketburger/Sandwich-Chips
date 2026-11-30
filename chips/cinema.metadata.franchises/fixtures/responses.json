@@ -195,6 +195,9 @@
             }
           },
           "claims": {
+            "P11805": [
+              {"mainsnak": {"snaktype": "value", "datavalue": {"value": "9910", "type": "string"}}}
+            ],
             "P31": [
               {
                 "mainsnak": {
@@ -830,24 +833,6 @@
     "status": 429,
     "headers": {
       "Retry-After": "3600"
-    }
-  },
-  "https://www.wikidata.org/w/api.php?action=query&list=search&srsearch=haswbstatement%3AP179%3DQ910&srlimit=1&srnamespace=0&srinfo=totalhits&format=json": {
-    "status": 200,
-    "body": {
-      "batchcomplete": "",
-      "query": {
-        "search": [
-          {
-            "ns": 0,
-            "title": "Q902",
-            "pageid": 902
-          }
-        ],
-        "searchinfo": {
-          "totalhits": 2
-        }
-      }
     }
   }
 }

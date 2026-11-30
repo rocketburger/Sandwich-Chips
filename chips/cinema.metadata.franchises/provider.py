@@ -83,7 +83,6 @@ HEADERS = {'User-Agent': USER_AGENT}
 QID = re.compile(r'Q[1-9]\d{0,10}')
 KEY = re.compile(r'q[1-9]\d{0,10}(\.q[1-9]\d{0,10}){0,4}')
 SEEDS, MAX_ROOTS, MAX_MEMBERS, BATCH = 5, 32, 40, 5
-SMALL_SERIES = 15        # 2.1.0: a series stating no franchise or source counts only up to this many works (else a catalogue)
 UP = ('P8345', 'P179', 'P144', 'P155', 'P156')      # a seed's own relations: its roots ('part of', P361, drifts: not used)
 # A seed counts only when it is a WORK: it states a publication date or a start time (a television series states when it
 # began airing, not a publication date: 1.2.0, 2026-11-22), an author or a director, or it is an identified film or series.
@@ -419,15 +418,16 @@ def _anchors(f):
 
 
 def _series_verdicts(client, seed_facts, seeds):
-    """(2.1.0, 2026-11-30; user report: a franchise card listed a studio's unrelated films) Which "part of the series"
-    (P179) targets of the seeds are a franchise's series, and which are a CATALOGUE that merely groups works (a studio's
-    films, a list). Measured, never named:
-    - a series that states a franchise or source (P8345, P144) belongs when it shares the seed's own, or the seed states
-      none;
-    - a series that states neither is a catalogue unless it is small: at most SMALL_SERIES works state they are part of it
-      (one counting search). A film trilogy with no franchise item counts; a studio's forty films do not.
-    {target: (admitted, label, works or None)}. A target whose facts or count cannot be read is not admitted (said as
-    partial): a franchise is never widened on missing data."""
+    """(2.1.0, 2026-11-30; user report: a franchise card listed a studio's unrelated films; review R1: by stated relations
+    only, never by size) Which "part of the series" (P179) targets of the seeds are counted as this franchise's series.
+    A series is counted only on an explicit relation the data states:
+    - it states a franchise or source (P8345, P144) shared with the seed's own (or the seed states none): its story;
+    - it states none, but it is an identified film collection (its own TMDB collection id, P11805).
+    Not counted, said with what the data said (an unresolved relation, never a confident claim about the series): it
+    states ANOTHER franchise or source than the seed (a conflict); it states none of these (e.g. a series that collects a
+    studio's works, or a real series whose data is incomplete: either way the franchise is not widened on it); its facts
+    could not be read (partial). Size is never used: a large series with a shared franchise counts; a small one with no
+    stated relation does not. {target: (counted, label, why or None)}, partial."""
     targets = list(dict.fromkeys(v for q in seeds for v in _values(seed_facts.get(q), 'P179') if isinstance(v, str) and QID.fullmatch(v)))
     if not targets:
         return {}, False
@@ -441,20 +441,21 @@ def _series_verdicts(client, seed_facts, seeds):
         f = held.get(t)
         label = (f or {}).get('l')
         if not isinstance(f, dict) or f.get('m'):
-            out[t] = (False, label, None)
+            out[t] = (False, label, 'could not be read')
+            partial = partial or not isinstance(f, dict)
             continue
         mine = _anchors(f)
+        theirs = set()
+        for q in seeds:
+            if t in _values(seed_facts.get(q), 'P179'):
+                theirs |= _anchors(seed_facts.get(q))
         if mine:
-            seeds_of = [q for q in seeds if t in _values(seed_facts.get(q), 'P179')]
-            ok = any(not _anchors(seed_facts.get(q)) or (_anchors(seed_facts.get(q)) & mine) for q in seeds_of)
-            out[t] = (ok, label, None)
-            continue
-        try:
-            _, works = client.search('haswbstatement:P179=%s' % t, 1, total=True)
-        except client.short:
-            out[t], partial = (False, label, None), True
-            continue
-        out[t] = (type(works) is int and 0 < works <= SMALL_SERIES, label, works if type(works) is int else None)
+            # It states its story: the seed's own (or the seed states none): counted. Another one: a conflict, not counted.
+            out[t] = (True, label, None) if not theirs or mine & theirs else (False, label, 'states another franchise or source')
+        elif _values(f, COLLECTION):
+            out[t] = (True, label, None)            # an identified film collection (its own TMDB collection id)
+        else:
+            out[t] = (False, label, 'states no franchise, source or film collection')   # unresolved: not widened
     return out, partial
 
 
@@ -469,12 +470,9 @@ def _seed_roots(f, q, verdicts=None):
 
 
 def _not_counted(verdicts):
-    """The series a seed is part of that were NOT counted (catalogues), said with their size when it was measured."""
-    out = []
-    for admitted, label, works in verdicts.values():
-        if not admitted and label:
-            out.append('%s (%d works, no shared franchise or source)' % (label, works) if works else '%s (no shared franchise or source)' % label)
-    return out[:12]
+    """The series a seed is part of that were NOT counted, each with what the data said (or did not say) about it: an
+    unresolved relation, not a claim about what the series is."""
+    return ['%s (%s)' % (label, why) for admitted, label, why in verdicts.values() if not admitted and label and why][:12]
 
 
 def _roots(client, seeds):
@@ -675,9 +673,8 @@ def _coalesce(kept, key, compute, deadline, expired):
         slot['event'].set()
 
 
-# requests and seconds; priority: the contract's. 2.1.0: +2 for groups and group (the seeds' series facts and at most one
-# counting search per unanchored series).
-CALLS = {'groups': (10, 20.0), 'group': (20, 40.0), 'versions': (14, 30.0)}
+# requests and seconds; priority: the contract's. 2.1.0: +1 for groups and group (the seeds' series facts).
+CALLS = {'groups': (9, 20.0), 'group': (19, 40.0), 'versions': (14, 30.0)}
 
 
 def _keep(kept, key, value):
