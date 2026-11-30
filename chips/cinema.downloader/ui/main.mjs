@@ -71,7 +71,7 @@ async function act(mine, {id, item}) {
 }
 
 export function mount(cinema) {
-  const mine = {cinema, jobs: [], selected: null, folder: null, status: null, open: false, timer: null, save: false, view: null, actions: null};
+  const mine = {cinema, jobs: [], selected: null, folder: null, status: null, open: false, timer: null, save: false, nodeStream: false, view: null, actions: null};
   current = mine;
   mine.view = cinema.surfaces.view({label: 'Saves', placement: 'page'}, describe(mine), {
     onAction: payload => { act(mine, payload).catch(() => {}); },
@@ -82,13 +82,19 @@ export function mount(cinema) {
     },
     onClose: () => { mine.open = false; if (mine.timer !== null) cinema.timers.clear(mine.timer); mine.timer = null; },
   });
-  // Save, on each source row, only while this Downloader can save (Cinema's media IO is there).
-  mine.actions = cinema.sources.actions(() => (mine.save ? [{id: 'save', label: 'Save'}] : []), {
-    onAction: ({id, execute}) => { if (id === 'save') execute('save').then(() => { if (mine.open) refresh(mine).catch(() => {}); }).catch(() => {}); },
+  // Save, on each source row, only while this Downloader can save (Cinema's media IO is there). 0.7.0: "Play through a
+  // node" only while node streams are on and a node is paired; Cinema asks which node and confirms that stream's link.
+  mine.actions = cinema.sources.actions(() => [...(mine.save ? [{id: 'save', label: 'Save'}] : []),
+    ...(mine.nodeStream ? [{id: 'node-play', label: 'Play through a node'}] : [])], {
+    onAction: ({id, execute}) => {
+      if (id === 'save') execute('save').then(() => { if (mine.open) refresh(mine).catch(() => {}); }).catch(() => {});
+      if (id === 'node-play') execute('stream').catch(() => {});
+    },
   });
   cinema.backend.read('state', {}).then(answer => {
     if (current !== mine) return;
     mine.save = Boolean(answer.ok && answer.value.save);
+    mine.nodeStream = Boolean(answer.ok && answer.value.node_stream);
     mine.actions.changed();
   }).catch(() => {});
 }

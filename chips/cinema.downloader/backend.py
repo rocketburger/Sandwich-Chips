@@ -303,7 +303,14 @@ def _read_streams(args):
 
 def _read_state(args):
     described = (_executor.describe({}).get('value') or {}) if _executor is not None else {}
-    return {'save': bool(((described.get('intents') or {}).get('save') or {}).get('supported'))}
+    # 0.7.0: node_stream: whether "Play through a node" may be offered now (node streams on, a session-capturing player,
+    # a paired node). The host still asks the user which node and confirms the link for each stream.
+    node_stream = False
+    try:
+        node_stream = bool(_executor is not None and _executor.nodes.stream_ready())
+    except Exception:
+        node_stream = False
+    return {'save': bool(((described.get('intents') or {}).get('save') or {}).get('supported')), 'node_stream': node_stream}
 
 
 def _read_jobs(args):

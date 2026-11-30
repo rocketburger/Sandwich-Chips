@@ -360,6 +360,8 @@ class Executor(object):
         if handler is None:
             return none('unsupported', missing)
         if request['core'].get('node') is not None:
+            if request['core']['intent'] == 'stream':
+                return self.nodes.open_stream(request, handler)   # 0.7.0: the user's per-stream node choice (never a fallback)
             return self.nodes.open(request, handler)        # 0.7.0: the user's per-job node choice (never a fallback)
         if request['core']['intent'] == 'stream':
             return self._open_stream(request, handler)
@@ -522,9 +524,10 @@ class Executor(object):
         return streaming.DiskReserve(self.media, space, min(self._daily(), 1 << 40), log=self.ctx.log,
                                      grant=lambda want: self.disk_grant(day, want), released=lambda unused: self.disk_refund(day, unused))
 
-    def _open_cached(self, session, request, facts):
+    def _open_cached(self, session, request, facts, ranges=None, reacquire=None):
         """A cached session's answer, or None to delegate as before (no session capture, no ranges, no known size, a
-        source with headers or context, or Cinema refused the resource)."""
+        source with headers or context, or Cinema refused the resource). ranges / reacquire (0.7.0): a paired node's range
+        source and its (absent) reacquisition, for the SAME session machinery; such a session shares no bytes with saves."""
         if not facts.get('range') or not isinstance(facts.get('size'), int) or facts['size'] < 1:
             return None
         if request['stated'].get('headers') or request['stated'].get('secret_refs') or not self._capture():
@@ -532,7 +535,7 @@ class Executor(object):
         player = self._player()
         streaming = self._streaming_module()
         validators = facts.get('validator') or {}
-        def reacquire(current):
+        def local_reacquire(current):
             fresh = self._reacquire(current)
             return fresh
         if self._slots is None:
@@ -542,11 +545,13 @@ class Executor(object):
         with self.lock:
             self.opening.add(key)                 # 0.4.0: a save handed over now waits for this session (bounded)
         try:
-            backing = self._backing_for(key, lineage)   # 0.4.0, before any fetch
-            live = streaming.CachedSession(session, request, self.media, facts['size'], validators, reacquire, log=self.ctx.log,
+            backing = self._backing_for(key, lineage) if ranges is None else None   # 0.4.0, before any fetch
+            live = streaming.CachedSession(session, request, self.media, facts['size'], validators,
+                                           reacquire if reacquire is not None else local_reacquire, log=self.ctx.log,
                                            memory_max=self.memory_budget(),   # snapshot: this session keeps it
-                                           slots=self._slots, backing=backing, lineage=source_lineage,
-                                           disk=self._disk_reserve(streaming))   # 0.5.0: None unless the user turned it on
+                                           slots=self._slots, backing=backing, lineage=source_lineage if ranges is None else None,
+                                           disk=self._disk_reserve(streaming),   # 0.5.0: None unless the user turned it on
+                                           ranges=ranges)
             published = _value(player.publish({'session': session, 'size': facts['size'],
                                                'mime': (facts.get('mime') or request['stated'].get('mime') or 'application/octet-stream')[:60],
                                                'frame_readers': pinned_frames(validators)}))   # 0.6.0 (review F1)

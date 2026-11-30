@@ -578,12 +578,15 @@ class StreamSlots(object):
 
 class CachedSession(object):
     def __init__(self, session, request, media, size, validators, reacquire, memory_max=None, sleep=time.sleep, log=lambda t: None,
-                 clock=time.monotonic, slots=None, backing=None, lineage=None, disk=None):
+                 clock=time.monotonic, slots=None, backing=None, lineage=None, disk=None, ranges=None):
         """media: the executor's cinema.media-transfer/1 handle; reacquire(request) -> a fresh request for the same selection
         or None (the executor's bounded reacquisition; raises when the provider now offers another file). slots: the
         executor's StreamSlots (a private one when absent). disk: 0.5.0, this session's DiskReserve, or None (OFF: the
-        default; then nothing is ever written)."""
+        default; then nothing is ever written). ranges: 0.7.0, where this session's range bytes come from: Cinema's
+        cinema.media-transfer/1 range IO by default, or a paired node's (nodes.NodeRanges, the same three calls); the
+        scheduler, cache, budgets and readers here are the same either way."""
         self.session, self.request, self.media, self.size = session, request, media, size
+        self.ranges = ranges if ranges is not None else media
         self.validators = {k: v for k, v in (validators or {}).items() if v}
         self.reacquire, self.sleep, self.log, self.clock = reacquire, sleep, log, clock
         self.slots = slots or StreamSlots(1)
@@ -1124,7 +1127,7 @@ class CachedSession(object):
         try:
             for fetch in handles:
                 try:
-                    self.media.range_close({'fetch': fetch})
+                    self.ranges.range_close({'fetch': fetch})
                 except Exception:
                     pass
         finally:
@@ -1290,7 +1293,7 @@ class CachedSession(object):
 
     def _fetch(self, index, claim):
         """'done', 'superseded', 'retry' (a newer link exists), 'busy', 'ended', 'failed', or seconds to wait."""
-        answer = self.media.range_open({'request': claim['request'], 'start': claim['start'], 'end': claim['end'],
+        answer = self.ranges.range_open({'request': claim['request'], 'start': claim['start'], 'end': claim['end'],
                                         'expect_size': self.size, 'validators': self.validators})
         value = answer.get('value') if isinstance(answer, dict) and answer.get('state') == 'ok' else None
         if value is None:
@@ -1329,7 +1332,7 @@ class CachedSession(object):
                     if claim['cancelled'] or (claim['generation'] != self.generation and not self._wanted(position)):
                         self._cancel(claim)
                         return 'superseded'
-                piece = self.media.range_read({'fetch': fetch, 'max': READ_PIECE})
+                piece = self.ranges.range_read({'fetch': fetch, 'max': READ_PIECE})
                 got = piece.get('value') if isinstance(piece, dict) and piece.get('state') == 'ok' else None
                 with self.cond:
                     if self.state != 'ready':
@@ -1366,7 +1369,7 @@ class CachedSession(object):
             with self.cond:
                 claim['fetch'] = None
             try:
-                self.media.range_close({'fetch': fetch})
+                self.ranges.range_close({'fetch': fetch})
             except Exception:
                 pass
 
@@ -1420,7 +1423,17 @@ class CachedSession(object):
         with self.cond:
             self._fail_locked(code)
             self._close_pending()
+        self._end_ranges()
         return 'ended'
+
+    def _end_ranges(self):
+        """0.7.0: a node-backed session's stream ends with the session (no read of it is asked after)."""
+        end = getattr(self.ranges, 'end', None)
+        if end is not None:
+            try:
+                end()
+            except Exception:
+                pass
 
     def release(self):
         """Ends the session: every fetch is closed (a blocked read ends), every reservation released, nothing more scheduled."""
@@ -1435,6 +1448,7 @@ class CachedSession(object):
             self._disk_end()
             self.cond.notify_all()
             self._close_pending()
+        self._end_ranges()
 
     def counters(self):
         """0.6.0: counters for diagnostics (no address): its generation, the player's byte position, how many readers were
