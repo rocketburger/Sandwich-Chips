@@ -13,6 +13,13 @@ projection over Cinema's platform listing service; slice 2 moved that projection
 The chip declares `consumes cinema.addon-listings/1`. That declaration is the permission: a module that does not
 declare it is refused the service, and the plan shows it before the chip is installed or turned on.
 
+**On/off is Kodi add-on access in Cinema (1.0.1; core 2026-11-30).** Cinema opens its Kodi add-ons ONLY while a chip that
+declares this consumption is on. While this chip is off, Cinema refuses every add-on operation at its host boundary:
+search, browsing add-ons and Home shelves of add-on folders, add-on settings, running and playing from add-ons, saved or
+queued add-on items and any action that was loaded before. Nothing in Kodi is changed: add-on files, their settings,
+sign-ins and history stay as they are, so turning this chip on again brings them back without reinstalling or signing in.
+Cinema's own playback of chip sources is not an add-on and keeps working.
+
 A profile that had the built-in bridge is offered an explicit choice in Chips (core `cinema_bridge_migration`):
 - **Resume:** where it was on.
 - **Keep off:** where it was off.

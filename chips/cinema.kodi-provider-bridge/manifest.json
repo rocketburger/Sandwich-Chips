@@ -2,9 +2,9 @@
   "id": "cinema.kodi-provider-bridge",
   "type": "extension",
   "api": 2,
-  "version": "1.0.0",
+  "version": "1.0.1",
   "name": "Kodi Provider Bridge",
-  "description": "Search and browse results from the Kodi add-ons installed in Cinema, offered through the same media-provider contract any source chip uses, so Cinema's Search can ask them. It reads add-on listings through Cinema's platform listing service (declared below), one add-on call at a time, from the add-ons you allow under Use in search; it changes nothing in Kodi or in any add-on, handles no account or password, and plays nothing itself (Play stays Cinema's). Without it, Cinema's Search has no source and says so; browsing your add-ons and playing from them still work. Off by default.",
+  "description": "Search and browse results from the Kodi add-ons installed in Cinema, offered through the same media-provider contract any source chip uses, so Cinema's Search can ask them. It reads add-on listings through Cinema's platform listing service (declared below), one add-on call at a time, from the add-ons you allow under Use in search; it changes nothing in Kodi or in any add-on, handles no account or password, and plays nothing itself (Play stays Cinema's). Turning it on or off turns Kodi add-ons on or off throughout Cinema (search, browsing, add-on settings and playing from add-ons); while it is off, nothing reaches an add-on, and the add-ons, their settings and sign-ins are kept for when it is on again. Off by default.",
   "backend": "backend.py",
   "capabilities": [
     "services"

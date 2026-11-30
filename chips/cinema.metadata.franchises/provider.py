@@ -83,6 +83,7 @@ HEADERS = {'User-Agent': USER_AGENT}
 QID = re.compile(r'Q[1-9]\d{0,10}')
 KEY = re.compile(r'q[1-9]\d{0,10}(\.q[1-9]\d{0,10}){0,4}')
 SEEDS, MAX_ROOTS, MAX_MEMBERS, BATCH = 5, 32, 40, 5
+SMALL_SERIES = 15        # 2.1.0: a series stating no franchise or source counts only up to this many works (else a catalogue)
 UP = ('P8345', 'P179', 'P144', 'P155', 'P156')      # a seed's own relations: its roots ('part of', P361, drifts: not used)
 # A seed counts only when it is a WORK: it states a publication date or a start time (a television series states when it
 # began airing, not a publication date: 1.2.0, 2026-11-22), an author or a director, or it is an identified film or series.
@@ -409,31 +410,91 @@ def _relates(roots, props=DOWN):
     return 'haswbstatement:' + '|'.join('%s=%s' % (p, q) for q in roots for p in props)
 
 
-def _seed_roots(f, q):
-    """One seed's roots: itself and what it states it belongs to, is based on or follows; [] when it is not a work."""
+def _anchors(f):
+    """What a work or series states it belongs to as a story: its media franchise (P8345) and its source (P144)."""
+    return {v for p in ('P8345', 'P144') for v in _values(f, p) if isinstance(v, str) and QID.fullmatch(v)}
+
+
+def _series_verdicts(client, seed_facts, seeds):
+    """(2.1.0, 2026-11-30; user report: a franchise card listed a studio's unrelated films) Which "part of the series"
+    (P179) targets of the seeds are a franchise's series, and which are a CATALOGUE that merely groups works (a studio's
+    films, a list). Measured, never named:
+    - a series that states a franchise or source (P8345, P144) belongs when it shares the seed's own, or the seed states
+      none;
+    - a series that states neither is a catalogue unless it is small: at most SMALL_SERIES works state they are part of it
+      (one counting search). A film trilogy with no franchise item counts; a studio's forty films do not.
+    {target: (admitted, label, works or None)}. A target whose facts or count cannot be read is not admitted (said as
+    partial): a franchise is never widened on missing data."""
+    targets = list(dict.fromkeys(v for q in seeds for v in _values(seed_facts.get(q), 'P179') if isinstance(v, str) and QID.fullmatch(v)))
+    if not targets:
+        return {}, False
+    partial = False
+    try:
+        held = client.facts(targets, True)
+    except client.short:
+        held, partial = {t: client.kept.entity(t, True) for t in targets}, True
+    out = {}
+    for t in targets:
+        f = held.get(t)
+        label = (f or {}).get('l')
+        if not isinstance(f, dict) or f.get('m'):
+            out[t] = (False, label, None)
+            continue
+        mine = _anchors(f)
+        if mine:
+            seeds_of = [q for q in seeds if t in _values(seed_facts.get(q), 'P179')]
+            ok = any(not _anchors(seed_facts.get(q)) or (_anchors(seed_facts.get(q)) & mine) for q in seeds_of)
+            out[t] = (ok, label, None)
+            continue
+        try:
+            _, works = client.search('haswbstatement:P179=%s' % t, 1, total=True)
+        except client.short:
+            out[t], partial = (False, label, None), True
+            continue
+        out[t] = (type(works) is int and 0 < works <= SMALL_SERIES, label, works if type(works) is int else None)
+    return out, partial
+
+
+def _seed_roots(f, q, verdicts=None):
+    """One seed's roots: itself and what it states it belongs to, is based on or follows; [] when it is not a work. A
+    "part of the series" target counts only when _series_verdicts admitted it (verdicts None: not judged, none counts)."""
     if not isinstance(f, dict) or f.get('m') or not (_is_work(f) or _is_series(f)):
         return []          # a character, a place, a concept: never a root (its own relations would drift)
-    return list(dict.fromkeys([q] + [v for p in UP for v in _values(f, p) if isinstance(v, str) and QID.fullmatch(v)]))
+    verdicts = verdicts or {}
+    return list(dict.fromkeys([q] + [v for p in UP for v in _values(f, p) if isinstance(v, str) and QID.fullmatch(v)
+                                     and (p != 'P179' or (verdicts.get(v) or (False,))[0])]))
+
+
+def _not_counted(verdicts):
+    """The series a seed is part of that were NOT counted (catalogues), said with their size when it was measured."""
+    out = []
+    for admitted, label, works in verdicts.values():
+        if not admitted and label:
+            out.append('%s (%d works, no shared franchise or source)' % (label, works) if works else '%s (no shared franchise or source)' % label)
+    return out[:12]
 
 
 def _roots(client, seeds):
-    """The seeds' facts and their roots (each seed and what it states it belongs to, is based on or follows)."""
+    """The seeds' facts and their roots (each seed and what it states it belongs to, is based on or follows), with the
+    series verdicts and whether a verdict could not be read."""
     facts = client.facts(seeds, True)
+    verdicts, partial = _series_verdicts(client, facts, seeds)
     roots = []
     for q in seeds:
-        for r in _seed_roots(facts.get(q), q):
+        for r in _seed_roots(facts.get(q), q, verdicts):
             if r not in roots:
                 roots.append(r)
-    return facts, roots[:MAX_ROOTS]
+    return facts, roots[:MAX_ROOTS], verdicts, partial
 
 
-def _clusters(facts, seeds):
+def _clusters(facts, seeds, verdicts=None):
     """The seeds that belong together (1.2.0, 2026-11-22): seeds whose roots meet are one franchise; a seed that shares
     nothing with the others is its own candidate (a search's words may also name an unrelated work, whose adaptations
-    are another franchise). [(seeds, roots)] in the order of each cluster's first seed."""
+    are another franchise). [(seeds, roots)] in the order of each cluster's first seed. A catalogue (2.1.0) is never a
+    root, so it never joins two unrelated seeds."""
     groups = []
     for q in seeds:
-        mine = _seed_roots(facts.get(q), q)
+        mine = _seed_roots(facts.get(q), q, verdicts)
         if not mine:
             continue
         joined = [g for g in groups if set(g[1]) & set(mine)]
@@ -474,8 +535,9 @@ def _groups_live(text, client):
     if not seeds:
         return dict(groups=[], absent=True)
     seed_facts = client.facts(seeds, True)
+    verdicts, _ = _series_verdicts(client, seed_facts, seeds)
     found = []
-    for members, roots in _clusters(seed_facts, seeds)[:4]:
+    for members, roots in _clusters(seed_facts, seeds, verdicts)[:4]:
         hits, total = client.search(_relates(roots) + ' haswbstatement:P4947|P4983', MAX_MEMBERS, total=True)
         if total:
             found.append((members, roots, set(hits)))
@@ -501,8 +563,7 @@ def _groups_live(text, client):
 
 def _group_live(ref, client):
     seeds = [q.upper() for q in ref['key'].split('.')]
-    partial = False
-    seed_facts, roots = _roots(client, seeds)
+    seed_facts, roots, verdicts, partial = _roots(client, seeds)
     if not roots:
         return None
     # Series and franchise items linked to a root join the roots (e.g. a film series based on a source work).
@@ -567,6 +628,9 @@ def _group_live(ref, client):
                sections=[dict(id=k, items=v, page=1, pages=1, total=len(v)) for k, v in sections.items() if v],
                linked=linked if type(linked) is int else None, unidentified=unidentified,
                roots=list(dict.fromkeys(labels[q] for q in roots if labels.get(q)))[:24])
+    excluded = _not_counted(verdicts)
+    if excluded:
+        out['not_counted'] = excluded
     if partial:
         out['partial'] = True
     return out
@@ -600,7 +664,9 @@ def _coalesce(kept, key, compute, deadline, expired):
         slot['event'].set()
 
 
-CALLS = {'groups': (8, 20.0), 'group': (18, 40.0), 'versions': (14, 30.0)}   # requests and seconds; priority: the contract's
+# requests and seconds; priority: the contract's. 2.1.0: +2 for groups and group (the seeds' series facts and at most one
+# counting search per unanchored series).
+CALLS = {'groups': (10, 20.0), 'group': (20, 40.0), 'versions': (14, 30.0)}
 
 
 def _keep(kept, key, value):
@@ -675,7 +741,7 @@ def groups(query, host):
     if not isinstance(text, str) or not 1 <= len(text.strip()) <= 100:
         return None
     text = ' '.join(text.split())
-    key = 'groups:' + text.casefold()
+    key = 'groups.2:' + text.casefold()          # 2.1.0: answers of the earlier membership rule are never shown again
     _state['latest_search'] = key            # a newer, different search makes this one stop waiting
     host.superseded = lambda: _state['latest_search'] != key
     try:
@@ -688,7 +754,7 @@ def group(request, host):
     ref = request.get('ref') if isinstance(request, dict) else None
     if not (isinstance(ref, dict) and ref.get('kind') == 'franchise' and KEY.fullmatch(str(ref.get('key')))):
         return None
-    return _answer(host, 'group:' + ref['key'], 'group', lambda client: _group_live(ref, client))
+    return _answer(host, 'group.2:' + ref['key'], 'group', lambda client: _group_live(ref, client))   # 2.1.0 rule
 
 
 # Versions (1.2.0, 2026-11-22): the other editions of ONE title, found by its exact id. A format made in many countries,

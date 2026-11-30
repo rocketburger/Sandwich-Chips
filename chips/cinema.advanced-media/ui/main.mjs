@@ -1510,6 +1510,8 @@ export function presentGroup(title) {
   if (g.parent) rows.push({label: 'Parent company', value: g.parent});
   if (g.sort) rows.push({label: 'Sorted by', value: g.sort === 'released' ? 'Release date' : 'Popularity'});
   if (g.kind === 'franchise' && g.roots?.length) rows.push({label: 'Linked through', value: g.roots.join(', ')});
+  // 2026-11-30: groupings the source links that its plugin did NOT count (e.g. a studio's catalogue), with why: never silent.
+  if (g.not_counted?.length) rows.push({label: 'Not counted', value: g.not_counted.join('; ')});
   if (rows.length) sections.push({kind: 'information', heading: 'Information', rows});
   const basis = {
     franchise: `Films and series ${source} links to this franchise's source works and series: different adaptations, editions and continuities, listed together, with no shared story order.`,
