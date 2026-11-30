@@ -13,7 +13,11 @@ franchise's groups; connected works only when the viewer shows them, one per wor
 connects through; and the answer's coverage note (a paused card says what is not read yet, never that it could not be
 read). Shelves are bounded (12 series, 6 derived, 8 episode shelves; the rest named) so these disclosures always fit.
 On a title card it lists the related works by their stated kind ("Source work", "Spin-off of", "Also based on ...").
-An older Franchises plugin's answer keeps its stated series shelves, "Linked through" and its count, never Editions or
+Since 0.16.1 each work sharing a source is named by its own shared work ("Also based on" that source, or "Other versions
+of" a shared parent edition, never a version of the title itself); a work of another kind says so ("Film" on a series
+card); and the card says what the related-works ask came to: looking, still being read, how many were found but not
+read, or that they could not be read just now (asked again, or when the title is opened again). An older Franchises
+plugin's answer keeps its stated series shelves, "Linked through" and its count, never Editions or
 Spin-offs shelves derived from its legacy fields.
 
 ## Conformance

@@ -66,6 +66,18 @@ qualifier), versions (P629, P747) and spin-offs. Each is listed with its year, c
 `versions` list carries only stated versions (P629, P747): two works based on one novel are not called versions of each
 other. A title that states none of these has no related works.
 
+Since 3.1.0 (2026-11-30 review):
+- **Each work opens as what it is.** Its role comes from its own classes (their superclasses read as a franchise's
+  are), episode evidence first, and it opens only by a usable TMDB id of its own kind: a film by its movie id, a series
+  by its TV id, an episode also classed as a film by its movie id only. Deprecated ids are never used. The asked title's
+  kind decides nothing; the older `versions` list holds only works of the asked title's kind.
+- **Shared works are kept.** Another edition of the same parent (both state P629 to it) is related through that parent
+  (`via`), never called a version of this title. A work sharing a source names that source (`via`), one per source.
+- **What was not read is said.** Each relation search reads one page of 40, a title's related works are at most 40;
+  what the source states beyond that is counted (`coverage.unread`, the answer is partial). An answer cut short by its
+  budget says so (`coverage.interrupted`): it is never kept, and asking again reads on from the facts already kept. Cut
+  short before the title is even found, the call fails (timed out), never an empty list.
+
 **Coverage is what Wikidata's editors stated.** A film or series that states no such relation is missing. That is a gap
 in the data; it is fixed in Wikidata, never with a rule here.
 
@@ -82,10 +94,12 @@ in the data; it is fixed in Wikidata, never with a rule here.
 - **Order.** A card you opened goes first, then a search, then a refresh. A search you replaced by another one stops
   waiting.
 - **Limits per call.** A search makes at most 12 requests. A franchise card's first round at most 3, each later round at
-  most 8, a plain ask at most 19, a whole franchise at most 300; a title's related works at most 20. Facts are read
+  most 8, a plain ask at most 19, a whole franchise at most 300; a title's related works at most 40 (3.1.0: their
+  classes are read too; 20 before). Facts are read
   five items at a time, labels fifty at a time.
-- **Throttling.** After an HTTP 429 or 503, or Wikidata's JSON `maxlag` or `ratelimited`, nothing is asked until the
-  cooldown ends. This holds for every caller and across a restart.
+- **Throttling.** After an HTTP 429 or 503, or Wikidata's JSON `maxlag`, `ratelimited` or (3.1.0)
+  `cirrussearch-too-busy-error` (its search backend overloaded; measured on 2026-11-30, when it was a hard failure and a
+  title card showed no related works for it), nothing is asked until the cooldown ends. This holds for every caller and across a restart.
   - A stated Retry-After, in seconds or as a date, is kept in full.
   - Without one, the cooldown is 5 s, doubled each time, at most 300 s.
   - A call that can wait within its own time limit waits and asks again, at most twice. Otherwise the card or Search

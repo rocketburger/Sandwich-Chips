@@ -1393,21 +1393,56 @@ export function presentTitle(title) {
   for (const ref of ['siblings', 'trailer', 'cast', 'known-for', 'collection', 'versions', 'more-like-this'])
     if (has(ref) && !(ref === 'versions' && typedVersions)) sections.push(block(ref));
   if (works.length) {
-    const source = works.find(w => w.kind === 'based_on')?.label;
     const HEAD = {version_of: 'Versions and editions', has_version: 'Versions and editions', remake_of: 'Remake of', cut_of: 'Cut of',
-      adaptation_of: 'Adaptation of', spin_off_of: 'Spin-off of', has_spin_off: 'Spin-offs', based_on: 'Source work', derivative: 'Derived works',
-      shares_source: source ? `Also based on ${source}` : 'Also based on the same source'};
+      adaptation_of: 'Adaptation of', spin_off_of: 'Spin-off of', has_spin_off: 'Spin-offs', based_on: 'Source work', derivative: 'Derived works'};
+    // 0.16.1 (2026-11-30 review): a work sharing a source names ITS shared work (`via`), each its own: two source works are
+    // two shelves, never the first source's name for all. Another edition of the same parent (P629 / P747) is "Other
+    // versions of" that parent, never a version of this title.
+    // (an answer without `via`: the shape before Franchises 3.1.0, kept as the frozen 0.16 expectation reads it, the title's
+    // first stated source; Franchises 3.1.0 always states `via`, so its works are each named by their own source)
+    const legacySource = works.find(w => w.kind === 'based_on')?.label;
+    const shared = w => {
+      const edition = (w.evidence || []).some(p => p === 'P629' || p === 'P747');
+      const name = w.via ? w.via.label : (edition ? null : legacySource);
+      return edition ? (name ? `Other versions of ${name}` : 'Other versions of the same work') : (name ? `Also based on ${name}` : 'Also based on the same source');
+    };
     const shelves = new Map(), rows = [];
     for (const w of works) {
-      const heading = HEAD[w.kind];
+      const heading = w.kind === 'shares_source' ? shared(w) : HEAD[w.kind];
       if (!heading) continue;
       if (!w.ref) { rows.push({label: w.label, value: heading}); continue; }
       if (!shelves.has(heading)) shelves.set(heading, []);
       if (!shelves.get(heading).some(x => x.ref === w.ref)) shelves.get(heading).push(w);
     }
+    // (its own kind said when it is not this title's: a film related to a series opens as a film)
+    const other = w => w.media_type && w.media_type !== title.kind ? {movie: 'Film', tvshow: 'Series'}[w.media_type] : '';
     for (const [heading, list] of shelves)
-      sections.push({kind: 'shelf', heading, shape: 'poster', cards: list.map(w => ({ref: w.ref, title: w.label, note: [w.year ? String(w.year) : '', w.country || ''].filter(Boolean).join(' · ')}))});
+      sections.push({kind: 'shelf', heading, shape: 'poster', cards: list.map(w => ({ref: w.ref, title: w.label,
+        note: [other(w), w.year ? String(w.year) : '', w.country || ''].filter(Boolean).join(' · ')}))});
+    // (0.16.1, the public Andor card: 34 such works; a layout holds 16 rows: the rest are named in one last row, never
+    // dropped silently)
+    if (rows.length > 16) {
+      const rest = rows.splice(15).map(r => r.label);
+      let shown = rest.length, value = rest.join(', ');
+      while (value.length > 280 && shown > 1) { shown -= 1; value = `${rest.slice(0, shown).join(', ')} and ${rest.length - shown} more`; }
+      rows.push({label: `${rest.length} more`, value});
+    }
     if (rows.length) sections.push({kind: 'information', heading: 'Related works not openable here', rows});
+  }
+  // 0.16.1 (2026-11-30 review): what the related-works ask came to, never silently nothing: loading, cut short (asked again),
+  // found but not read (a bound), or could not be read.
+  const rs = title.related_state;
+  if (rs) {
+    const said = [];
+    if (rs.state === 'loading') said.push('Looking for related works…');
+    else if (rs.state === 'failed') {
+      const when = rs.retry_after ? ` in ${rs.retry_after} s` : '';
+      said.push(rs.retrying ? (rs.code === 'rate_limited' ? `Related works: the source asked Cinema to wait; trying again${when}.` : `Related works could not be read just now; trying again${when}.`)
+        : 'Related works could not be read just now. Open this title again later to try again.');
+    }
+    else if (rs.state === 'partial' && rs.interrupted) said.push(rs.retrying ? 'Some related works are still being read…' : 'Some related works could not be read just now.');
+    if (rs.unread) said.push(`Up to ${rs.unread} more related works are stated by the source but were not read here.`);
+    if (said.length) sections.push({kind: 'note', text: said.join(' ')});
   }
   // Other titles of the same series (specials, films, other versions), apart, as "More like this" cards are drawn.
   if (title.related.length) sections.push({kind: 'shelf', heading: 'Related', shape: 'poster',

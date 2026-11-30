@@ -122,10 +122,18 @@ FIRST_REQUESTS, ROUND_REQUESTS, LEGACY_REQUESTS = 3, 8, 19
 CEILING_REQUESTS, CEILING_ITEMS = 300, 2000
 CURSORS_MAX, CURSOR_IDLE = 8, 600.0
 NO_PROGRESS_ROUNDS = 3
-CALLS = {'groups': (12, 20.0), 'group': (19, 40.0), 'versions': (20, 30.0)}
+# versions 40 (3.1.0, 2026-11-30 review): its related works' own classes are read too (5 entities a request: 40 targets
+# are 8 requests, their classes a few more); still within its 30 s, at the declared pace.
+CALLS = {'groups': (12, 20.0), 'group': (19, 40.0), 'versions': (40, 30.0)}
 
 INTERVALS = {'standard': 0.4, 'gentle': 1.0}
 RETRIES = 2
+# Wikidata's JSON errors that ask a client to slow down: backed off through the shared gate (every caller waits), asked
+# again within the call's budget, else answered rate_limited with its wait. 3.1.0 (2026-11-30 code review, measured on
+# public Wikidata: research/franchise-model-impl-2026-11-30/review-1): the search backend answers
+# "cirrussearch-too-busy-error" when it is overloaded; it was a hard failure (provider_failed), and a title card showed no
+# related works for it.
+TRANSIENT_CODES = ('maxlag', 'ratelimited', 'cirrussearch-too-busy-error')
 FRESH = {'entity': 7 * 86400, 'query': 3600, 'groups': 86400, 'group': 21600, 'versions': 21600}
 KEEP = 30 * 86400
 LIMITS = {'entities': 6000, 'queries': 1200, 'answers': 300}
@@ -394,7 +402,7 @@ class Client(object):
                 return data
             code = re.sub(r'[^a-z0-9_-]', '', str(error.get('code')).lower())[:60] or 'unknown'
             STATS['errors'][code] = STATS['errors'].get(code, 0) + 1
-            if code not in ('maxlag', 'ratelimited'):
+            if code not in TRANSIENT_CODES:
                 raise ServiceError(code)
             if not self.host.alive:
                 raise self.host.Withdrawn()
@@ -1282,6 +1290,13 @@ def _answer(host, key, kind, live):
         raise host.Withdrawn()
     if value is None:
         return None
+    if kind == 'versions' and (value.get('coverage') or {}).get('interrupted'):
+        # cut short by this call's budget: never kept, never cached by the host (an ask again reads on from kept facts)
+        return host.ok(_shown(value), cache_seconds=0)
+    if kind == 'versions' and value.get('partial'):
+        kept.put_answer(key, value)            # bounded, not interrupted: the same answer each time (its unread count said)
+        kept.flush()
+        return host.ok(_shown(value), cache_seconds=FRESH[kind])
     _keep(kept, key, value)
     kept.flush()
     return host.ok(_shown(value), cache_seconds=60 if value.get('partial') else FRESH[kind])
@@ -1527,95 +1542,138 @@ def _kind_of(kept, f, s=None):
     return None
 
 
+VERSIONS_SEARCH = 40          # one page of each relation search (its total is read too: what it leaves unread is said)
+VERSIONS_TARGETS = 40         # related works read and answered (the contract's bound); the rest is counted, never dropped silently
+CLASS_ROUNDS = 3              # class-closure reads for related works' own classes (their roles), as the group model reads them
+
+
+def _target_open(kept, f):
+    """(role, ref or None) of a RELATED work from its OWN classes and ids (2026-11-30 review: never from the opened
+    title's kind). The group model's rules: role from all non-deprecated classes, part evidence first (an episode is never
+    a series; it opens only by a TMDB movie id, as the group's parts do); a series opens by its TMDB TV id, a film by its
+    TMDB movie id; deprecated ids are never used. Anything else, or a class still unread, has no ref."""
+    if not f or f.get('m'):
+        return None, None
+    role, _, _, unread = _role(kept, f)
+    if unread:
+        return 'unresolved_class', None
+    ekind = {'episode': 'movie', 'film': 'movie', 'series': 'tvshow'}.get(role)
+    tmdb = _usable_id(f, ekind) if ekind else None
+    return role, (dict(kind=ekind, tmdb=tmdb) if tmdb else None)
+
+
+def _read_classes(client, kept, targets):
+    """Reads the related works' unread classes (their superclass closure), CLASS_ROUNDS at most. False: cut short."""
+    for _ in range(CLASS_ROUNDS):
+        need = []
+        for t in targets:
+            f = kept.entity(t, True)
+            if f and not f.get('m'):
+                need.extend(c for c in _role(kept, f)[3] if c not in need)
+        if not need:
+            return True
+        try:
+            client.facts(sorted(need, key=_qnum)[:BATCH * 4], True)
+        except client.short:
+            return False
+    return True
+
+
 def _versions_live(kind, ids, client):
+    """A title's related works, each by the relation the source states and opened by ITS OWN class and id. What was found
+    but not read is counted (coverage.unread: a bound) or said (coverage.interrupted: this call's budget ran out, another
+    ask may read more); never an apparently complete answer."""
     kept = client.kept
-    qid, prop_used, value = _find_item(client, kind, ids)
+    qid, prop_used, value = _find_item(client, kind, ids)       # cut short here: nothing learned, raised (the page says so)
     if not qid:
         return dict(versions=[], absent=True)
     own = client.facts([qid], True).get(qid) or {}
     if value not in [str(v) for v in _vals(own, prop_used)]:
         raise ServiceError('another-item')
-    rel = []                               # (target, kind, direction, evidence)
+    rel = []                               # (target, kind, direction, evidence, via or None)
     sources = [s for s in _stmts(own, 'P144') if isinstance(s[0], str) and QID.fullmatch(s[0])][:6]
     own_kind = _kind_of(kept, own)
     for s in sources:
         k = _kind_of(kept, own, s) or own_kind
-        rel.append((s[0], k or 'based_on', 'to', dict(property='P144', **({'class': k} if k else {}))))
+        rel.append((s[0], k or 'based_on', 'to', dict(property='P144', **({'class': k} if k else {})), None))
     for t in _qids(own, 'P629'):
-        rel.append((t, 'version_of', 'to', dict(property='P629')))
+        rel.append((t, 'version_of', 'to', dict(property='P629'), None))
     for t in _qids(own, 'P747'):
-        rel.append((t, 'has_version', 'from', dict(property='P747')))
+        rel.append((t, 'has_version', 'from', dict(property='P747'), None))
     for t in _qids(own, 'P4969'):
-        rel.append((t, 'derivative', 'from', dict(property='P4969')))
+        rel.append((t, 'derivative', 'from', dict(property='P4969'), None))
     for t in _qids(own, 'P2512'):
-        rel.append((t, 'has_spin_off', 'from', dict(property='P2512')))
-    searches = [('P629=%s' % qid, 'has_version', 'from', 'P629'), ('P2512=%s' % qid, 'spin_off_of', 'to', 'P2512'),
-                ('P144=%s' % qid, 'derivative', 'from', 'P144')]
-    version_targets = _qids(own, 'P629')
+        rel.append((t, 'has_spin_off', 'from', dict(property='P2512'), None))
+    # (term, kind, direction, property, via): via is the SHARED work a sibling or a co-derived work is related through.
+    # A sibling edition (both state P629 to one parent) is never a version OF the other: it shares that parent (review 4).
+    searches = [('P629=%s' % qid, 'has_version', 'from', 'P629', None), ('P2512=%s' % qid, 'spin_off_of', 'to', 'P2512', None),
+                ('P144=%s' % qid, 'derivative', 'from', 'P144', None)]
+    version_targets = _qids(own, 'P629')[:6]
+    interrupted, unread = False, 0
     if version_targets:
         try:
-            client.facts(version_targets[:6], True)
+            client.facts(version_targets, True)
         except client.short:
-            pass
+            interrupted = True
     for t in version_targets:
-        searches.append(('P629=%s' % t, 'sibling_version', 'to', 'P629'))
+        searches.append(('P629=%s' % t, 'shares_source', 'to', 'P629', t))
         for v in _qids(kept.entity(t, True), 'P747'):
             if v != qid:
-                rel.append((v, 'sibling_version', 'to', dict(property='P747')))
+                rel.append((v, 'shares_source', 'to', dict(property='P747'), t))
     for s in sources:
-        searches.append(('P144=%s' % s[0], 'shares_source', 'to', 'P144'))
-    partial = False
-    for term, k, direction, prop in searches:
+        searches.append(('P144=%s' % s[0], 'shares_source', 'to', 'P144', s[0]))
+    for n, (term, k, direction, prop, via) in enumerate(searches):
         try:
-            hits, _ = client.page('haswbstatement:' + term, 0, 40)
+            hits, total = client.page('haswbstatement:' + term, 0, VERSIONS_SEARCH)
         except client.short:
-            partial = True
+            interrupted = True
             break
+        # the source states more than one page: those are found but not read here (a bound, counted; review 3)
+        unread += max(0, total - len(hits))
         for h in hits:
             if h != qid:
-                rel.append((h, k, direction, dict(property=prop)))
-    targets = list(dict.fromkeys(t for t, _, _, _ in rel))[:40]
+                rel.append((h, k, direction, dict(property=prop), via))
+    targets = list(dict.fromkeys(t for t, _, _, _, _ in rel))
+    unread += max(0, len(targets) - VERSIONS_TARGETS)
+    targets = targets[:VERSIONS_TARGETS]
     try:
         client.facts(targets, True)
     except client.short:
-        partial = True
+        interrupted = True
+    if not interrupted and not _read_classes(client, kept, targets):
+        interrupted = True
     try:
-        client.facts(list(dict.fromkeys(q for t in targets for q in _qids(kept.entity(t, True), 'P495')))[:LABEL_BATCH] +
-                     _qids(own, 'P495'), False)
+        client.facts(sorted(set(q for t in targets for q in _qids(kept.entity(t, True), 'P495')), key=_qnum)[:LABEL_BATCH] +
+                     _qids(own, 'P495') + [v for _, _, _, _, v in rel if v][:6], False)
     except client.short:
-        partial = True
-    tprop = IDS['tmdb'][kind]
+        interrupted = True
     legacy, related, seen = [], [], set()
-    version_targets = set(version_targets)
-    for t, k, direction, ev in rel:
+    for t, k, direction, ev, via in rel:
+        if t not in targets:
+            continue
+        if (t, k, via) in seen:
+            continue
+        seen.add((t, k, via))
         f = kept.entity(t, True)
         label = (f or kept.entity(t, False) or {}).get('l') or t
-        if k == 'shares_source':
-            fk = _kind_of(kept, f) if f else None
-            if fk in ('version_of',):
-                k = 'sibling_version'
-        if (t, k) in seen:
-            continue
-        seen.add((t, k))
-        tmdb = None
-        if f and not f.get('m'):
-            for v in _vals(f, tprop):
-                if isinstance(v, str) and v.isdigit():
-                    tmdb = int(v)
-                    break
-        entry = dict(target=dict(source='wikidata', id=t), label=label,
-                     relation=dict(kind='version_of' if k == 'sibling_version' else k, direction=direction, evidence=[ev]))
-        if tmdb:
-            entry['title'], entry['ref'] = label, dict(kind=kind, tmdb=tmdb)
-        date = _date(f, 'series' if kind == 'tvshow' else 'film') if f else None
+        role, ref = _target_open(kept, f)
+        entry = dict(target=dict(source='wikidata', id=t), label=label, relation=dict(kind=k, direction=direction, evidence=[ev]))
+        if via:
+            entry['via'] = _target(kept, via)
+        if ref:
+            entry['title'], entry['ref'] = label, ref
+        date = _date(f, 'series' if role == 'series' else 'film') if f and not f.get('m') else None
         if date:
             entry['year'] = int(date['value'][:4])
-        if f:
+        if f and not f.get('m'):
             _described(kept, entry, f)
             entry.pop('original', None)
         related.append(entry)
-        if k in ('version_of', 'has_version', 'sibling_version') and tmdb:
-            row = dict(title=label, ref=dict(kind=kind, tmdb=tmdb), wikidata=t)
+        # The legacy "other editions" list (old readers): stated versions (P629 / P747, either direction, and editions of
+        # the same parent) of the SAME kind as this title, by their own class and id; never a work of another kind.
+        version = k in ('version_of', 'has_version') or (k == 'shares_source' and ev['property'] in ('P629', 'P747'))
+        if version and ref and ref['kind'] == kind:
+            row = dict(title=label, ref=ref, wikidata=t)
             if entry.get('year'):
                 row['year'] = entry['year']
             if entry.get('country'):
@@ -1624,8 +1682,9 @@ def _versions_live(kind, ids, client):
                 row['original_work'] = True
             if not any(r['wikidata'] == t for r in legacy):
                 legacy.append(row)
+    unread += max(0, len(related) - VERSIONS_TARGETS)
     legacy.sort(key=lambda r: (not r.get('original_work'), r.get('year') or 9999, r['title']))
-    answer = dict(kind=kind, versions=legacy, related=related[:40], own=_described(kept, dict(title=own.get('l') or ''), own))
+    answer = dict(kind=kind, versions=legacy, related=related[:VERSIONS_TARGETS], own=_described(kept, dict(title=own.get('l') or ''), own))
     if legacy:
         basis = next(((kept.entity(t, False) or {}).get('l') for t in version_targets if (kept.entity(t, False) or {}).get('l')), None) \
             or (own.get('l') if _qids(own, 'P747') else None)
@@ -1637,8 +1696,9 @@ def _versions_live(kind, ids, client):
             e = client.facts(franchises[:1], False).get(franchises[0]) or {}
             answer['franchise'] = dict(ref=dict(kind='franchise', key=franchises[0].lower()), title=e.get('l') or 'Franchise')
         except client.short:
-            partial = True
-    if partial:
+            interrupted = True
+    answer['coverage'] = dict(read=len(answer['related']), unread=unread, complete=not (unread or interrupted), interrupted=interrupted)
+    if unread or interrupted:
         answer['partial'] = True
     return answer
 
