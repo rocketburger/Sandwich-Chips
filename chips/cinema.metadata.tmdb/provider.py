@@ -445,7 +445,12 @@ def episode(client, identity, ids, region):
     series = client.get('/tv/%d' % show, append_to_response='content_ratings') or {}
     credits = data.get('credits') or {}
     crew = data.get('crew') or credits.get('crew')
+    # 2.x (2026-11-30, user report: an episode card showed no episode name and a blank show tile): the episode's own name
+    # (TMDB's "Episode 8" placeholder is no name: none is said) and its series' cover, for the card's way to its show.
+    name = _text(data.get('name'), 200)
+    name = None if name and PLACEHOLDER.fullmatch(name.strip()) else name
     return _clean(dict(
+        title=name, poster=_image(series.get('poster_path'), 'w342'),
         overview=data.get('overview'), backdrop=_image(data.get('still_path'), 'w780'),
         cast=_cast(list(credits.get('cast') or []) + list(data.get('guest_stars') or credits.get('guest_stars') or [])),
         director=_directors(crew), crew=_crew(crew), studio=_names(series.get('production_companies')),

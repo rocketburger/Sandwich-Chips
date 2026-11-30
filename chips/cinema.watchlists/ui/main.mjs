@@ -80,14 +80,22 @@ export function furthest(account, local) {
   return l[0] > a[0] || (l[0] === a[0] && l[1] > a[1]) ? local : account;
 }
 // A Continue watching tile: the list entry (title, cover, the service's count) and what comes next for it.
+// 0.14.0 (2026-11-30, user report: "Mixed between shows to continue and next episodes. It should all be the next
+// episode in the series"): EVERY tile is about the series' next episode: which one and whether it can be watched, or,
+// when that is not known, that it is not known and why. No tile is a bare show. Nothing is computed here beyond what
+// Watchlists placed (progress + 1 of an aired part, the order rules of account_next): an unaired episode is never
+// offered as watchable and an unknown one is never guessed. Only an aired next episode opens that episode; the others
+// open the title, where its episodes are.
 export function continueTile(entry, row, serviceLabel, followed = false) {
   const base = {title: entry.title || 'Untitled', meta: [entry.format, entry.year].filter(Boolean).join(' · ') || null, art: entry.poster || null,
     ids: entry.media?.ids || null};
   const count = listCaption(entry, serviceLabel) + (followed && entry.local == null ? ' · also followed on this device' : '');
-  if (row?.state === 'next_aired') return {...base, badge: `Episode ${row.episode}`, subtitle: `Next to watch${row.returning ? ' (next part)' : ''} · ${count}`, row, open: 'next'};
-  if (row?.state === 'upcoming') return {...base, badge: 'Upcoming', subtitle: `Episode ${row.episode} ${row.at ? 'airs ' + day(row.at) : 'not aired yet'} · ${count}`};
-  if (row?.state === 'caught_up') return {...base, badge: 'Caught up', subtitle: count};
-  return {...base, subtitle: count};
+  const state = row?.state;
+  if (state === 'next_aired') return {...base, badge: `Episode ${row.episode}`, subtitle: `Next to watch${row.returning ? ' (next part)' : ''} · ${count}`, row, open: 'next'};
+  if (state === 'upcoming') return {...base, badge: `Episode ${row.episode}`, subtitle: `${row.at ? 'Airs ' + day(row.at) : 'Not aired yet'} · ${count}`};
+  if (state === 'caught_up') return {...base, badge: 'Caught up', subtitle: `No next episode yet · ${count}`};
+  const why = state === 'uncertain' && row.reason ? row.reason.replace(/\.$/, '') : 'What comes next was not read just now';
+  return {...base, badge: 'Next episode unknown', subtitle: `${why} · ${count}`};
 }
 // A series followed on this device that is not on the account's list: its next aired episode.
 export const followedTile = row => ({title: row.label || 'Untitled', badge: `Episode ${row.episode}`,

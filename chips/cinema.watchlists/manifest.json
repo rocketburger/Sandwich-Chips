@@ -2,7 +2,7 @@
   "id": "cinema.watchlists",
   "type": "extension",
   "api": 2,
-  "version": "0.13.2",
+  "version": "0.14.0",
   "name": "Watchlists",
   "description": "Watchlists: browse your lists from services connected in Accounts & Services (AniList today, read-only) on Cinema's Lists page (Continue watching, where each title says its next episode; Upcoming, the new episodes of what you are watching and the new seasons of what you completed; Plan to watch, Completed, On hold, Dropped, Rewatching), open a title from a list in any video extension that can find it, follow a series, and see which list service suits what you are watching. It reads only: it never adds, removes or changes anything on a service, and it sends no watch progress anywhere. Connecting a service does not turn tracking on. You choose a destination per title (or None), or set a rule yourself; until then nothing is tracked. In this version a chosen destination is only shown: what would be sent is kept here, held, because writing is not enabled. For series you follow, it remembers on this device which episodes you finished in Cinema, to show what is next and what is upcoming; turn that off below. When an episode of a series you follow starts, it reads that series from the video extension you followed it with and tells the rest of Cinema which episode comes next (Advanced Playlist offers it as Up Next). Trakt is listed so it can be refused clearly: Cinema has no Trakt connection. Off by default.",
   "backend": "backend.py",
