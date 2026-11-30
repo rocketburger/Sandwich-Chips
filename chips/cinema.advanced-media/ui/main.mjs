@@ -1446,6 +1446,11 @@ export function presentGroup(title) {
   if (g.state === 'loading') sections.push({kind: 'note', text: g.message || 'Loading…'});
   if (g.state === 'failed') sections.push({kind: 'note', text: g.message || 'This group could not be read just now.'});
   if (g.partial) sections.push({kind: 'note', text: 'Part of this group could not be read just now.'});
+  // 0.15.3 (#4, 2026-11-30): a first part, shown while the rest is read; or its rest could not be read (the members
+  // shown stay).
+  const word = g.kind === 'franchise' ? 'franchise' : 'group';
+  if (g.continues) sections.push({kind: 'note', text: `Reading more of this ${word}…`});
+  if (g.rest_unread) sections.push({kind: 'note', text: `The rest of this ${word} could not be read just now.`});
   if (Number.isInteger(g.as_of) && g.as_of > 0)    // a last good answer, shown while its source is read again
     sections.push({kind: 'note', text: `As read on ${readDate(g.as_of)}; it is being read again.`});
   if (g.openable === false) sections.push({kind: 'note', text: 'Its films and series are named, but no information plugin that opens titles (such as TMDB) is on.'});

@@ -24,6 +24,13 @@ No franchise, title, alias or member is written anywhere in this plugin. The sam
    franchise, or part of (P361: a spin-off) with any root, and any root that is itself an identified film or series (the
    original format the others are based on). Seasons and episodes are never members. The TMDB plugin opens them.
 
+**Opening a card sooner (2.2.0).** When Cinema can show a card in two parts (it asks progressively, cinema.metadata/1
+minor 2), the card lists its first members after one more read, reusing what Search already read (the seeds, the roots
+and the member search). It says it is still being read, and then the whole card follows, exactly as it would be
+without this, with no request made twice. Nothing is dropped, cut or reordered to be fast: the first part is the whole
+card's first members, as the whole card lists them. A first part is never kept as the card's answer. If the rest cannot
+be read just now, the members already shown stay and the card says so.
+
 **Seeds that belong together.** Seeds whose roots meet, or whose identified titles meet, are one card. A seed that shares
 nothing with the others is its own card: your words may also name an unrelated work, and its adaptations are another
 franchise.

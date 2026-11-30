@@ -15,6 +15,14 @@ whatever Wikidata's relations connect, found from the viewer's own words and tra
                     franchise (P8345) with any root. Each member says how it is linked (its series, else what it is based
                     on) and its form; the number of ALL linked works (books, games, ...) is reported.
 
+  group({"ref", "progressive": true})
+                    (2.2.0, 2026-11-30, #4 cold-open latency; cinema.metadata/1 minor 2) The card's FIRST PART: the same
+                    seeds, roots and member search (after a Search: that Search's own kept reads), then ONE facts read
+                    for the first members in the card's member order; said as `continues`, never kept, never cached. The
+                    follow-up plain ask answers the whole card exactly as before, reusing every fact read for the first
+                    part, so no request is made twice. Nothing is dropped, cut or reordered to be fast: the first part is
+                    the whole card's first members, listed as the whole card lists them.
+
   versions({media_type, ids})
                     (1.2.0) One title's other editions, found by its exact id: works of the same kind based on (P144) the
                     same original, and the original itself, each with its year, country of origin and original title.
@@ -334,6 +342,10 @@ class Client(object):
     def search(self, query, limit, total=False):
         key = json.dumps(['search', query, limit, total])
         held = self.kept.query(key)
+        if held is None and not total:
+            # 2.2.0 (#4): the same search already asked WITH its total (Search's counting search is the card's member
+            # search) answers it: the same hits, the same limit. Never the other way (a count is not invented).
+            held = self.kept.query(json.dumps(['search', query, limit, True]))
         if held is not None:
             STATS['query_hits'] += 1
             return held[0], held[1]
@@ -570,6 +582,40 @@ def _groups_live(text, client):
     return dict(groups=out) if out else dict(groups=[], absent=True)
 
 
+def _group_first(ref, client):
+    """(2.2.0, 2026-11-30, #4 cold-open latency) A franchise card's FIRST PART, for a caller that asked progressively
+    (cinema.metadata/1 minor 2): the same seeds, roots and member search as the whole card (after a Search, all of them
+    are that Search's own kept reads), then ONE facts read for the first members in the card's own member order, at most
+    BATCH. Those members are listed exactly as the whole card lists them (the same builder, the labels already kept);
+    nothing about the whole franchise is stated yet (no linked count, no unidentified count, no section total), and the
+    answer says it `continues`. It is never kept as an answer: the follow-up plain ask reads the rest (the series that
+    join the roots, the remaining members, the counts), reusing every fact read here, so no request is made twice."""
+    seeds = [q.upper() for q in ref['key'].split('.')]
+    seed_facts, roots, verdicts, partial = _roots(client, seeds)
+    if not roots:
+        return None
+    labels = _labels(client, roots)
+    found, _ = client.search(_relates(roots) + ' haswbstatement:P4947|P4983', MAX_MEMBERS)
+    known = {q: seed_facts.get(q) or client.kept.entity(q, True) for q in roots}
+    order = list(dict.fromkeys([q for q in roots if _values(known.get(q), 'P4947') or _values(known.get(q), 'P4983')] + found))
+    # The one read: a whole batch of the members the whole card reads first (not a root, not kept yet). The whole card
+    # then reads the roots and the remaining members in its own batches, so the two parts never make more requests in
+    # all than the whole card alone. (The first after-run read the first BATCH of the order instead, some kept or
+    # roots: the whole card's batches came out one item short and Shrek made 8 requests where the plain card makes 7.)
+    fresh = [q for q in order if q not in roots and client.kept.entity(q, True) is None][:BATCH]
+    try:
+        client.facts(fresh, True)                         # one request at most (BATCH items), none when all are kept
+    except client.short:
+        partial = True
+    first = [q for q in order if client.kept.entity(q, True) is not None][:BATCH]     # the first members now known
+    facts = {q: client.kept.entity(q, True) for q in first}
+    countries = {q: (client.kept.entity(q, False) or {}).get('l') for q in _country_ids(facts.values())}
+    labels.update({q: v for q, v in countries.items() if v and q not in labels})   # only names already kept: no request
+    out = _card(ref, seeds, seed_facts, roots, labels, first, facts, verdicts, partial, None, first=True)
+    out['continues'] = True
+    return out
+
+
 def _group_live(ref, client):
     seeds = [q.upper() for q in ref['key'].split('.')]
     seed_facts, roots, verdicts, partial = _roots(client, seeds)
@@ -594,6 +640,16 @@ def _group_live(ref, client):
         facts = client.facts(members, True)
     except client.short:
         facts, partial = {q: client.kept.entity(q, True) for q in members}, True      # what is already kept, said as partial
+    try:
+        labels.update(_labels(client, [q for q in _country_ids(facts.values()) if q not in labels]))
+    except client.short:
+        partial = True
+    return _card(ref, seeds, seed_facts, roots, labels, members, facts, verdicts, partial, linked)
+
+
+def _card(ref, seeds, seed_facts, roots, labels, members, facts, verdicts, partial, linked, first=False):
+    """The card, from what was read: the whole card, or (first) its first part, where a member not read yet is simply
+    not listed yet (neither unidentified nor partial) and nothing about the whole franchise is counted."""
     sections, unidentified, claimed = {'movie': [], 'tvshow': []}, 0, {}
     based = {v for f in facts.values() for v in _values(f, 'P144')}        # the works members are based on
     for qid in members:      # which items claim each TMDB id (a season's item may carry its show's id)
@@ -601,14 +657,10 @@ def _group_live(ref, client):
         for prop in ('P4947', 'P4983'):
             for v in _values(f, prop)[:1]:
                 claimed.setdefault((prop, v), []).append(qid)
-    try:
-        labels.update(_labels(client, [q for q in _country_ids(facts.values()) if q not in labels]))
-    except client.short:
-        partial = True
     for qid in members:
         f = facts.get(qid)
         if not isinstance(f, dict):
-            partial = True
+            partial = partial or not first
             continue
         movie, show = (_values(f, 'P4947') or [None])[0], (_values(f, 'P4983') or [None])[0]
         tmdb, title = movie or show, f.get('l')
@@ -633,10 +685,12 @@ def _group_live(ref, client):
         sections[kind].append(_described(member, f, labels))
     for items in sections.values():
         items.sort(key=lambda m: (m.get('year') or 9999, m['title']))
-    out = dict(kind='franchise', ref=dict(ref), title=_title(seed_facts, seeds, labels) or 'Franchise', sort='released', complete=False,
-               sections=[dict(id=k, items=v, page=1, pages=1, total=len(v)) for k, v in sections.items() if v],
-               linked=linked if type(linked) is int else None, unidentified=unidentified,
+    out = dict(kind='franchise', ref=dict(ref), title=_title(seed_facts, seeds, labels) or 'Franchise',
+               sort='released', complete=False,
+               sections=[dict(id=k, items=v, page=1, pages=1, total=None if first else len(v)) for k, v in sections.items() if v],
                roots=list(dict.fromkeys(labels[q] for q in roots if labels.get(q)))[:24])
+    if not first:
+        out.update(linked=linked if type(linked) is int else None, unidentified=unidentified)
     excluded = _not_counted(verdicts)
     if excluded:
         out['not_counted'] = excluded
@@ -673,7 +727,8 @@ def _coalesce(kept, key, compute, deadline, expired):
         slot['event'].set()
 
 
-# requests and seconds; priority: the contract's. 2.1.0: +1 for groups and group (the seeds' series facts).
+# requests and seconds; priority: the contract's. 2.1.0: +1 for groups and group (the seeds' series facts). 2.2.0: a
+# progressive first part has group's bound; the card's member search after a Search is that Search's (no request).
 CALLS = {'groups': (9, 20.0), 'group': (19, 40.0), 'versions': (14, 30.0)}
 
 
@@ -762,7 +817,31 @@ def group(request, host):
     ref = request.get('ref') if isinstance(request, dict) else None
     if not (isinstance(ref, dict) and ref.get('kind') == 'franchise' and KEY.fullmatch(str(ref.get('key')))):
         return None
-    return _answer(host, 'group.2:' + ref['key'], 'group', lambda client: _group_live(ref, client))   # 2.1.0 rule
+    key = 'group.2:' + ref['key']                                                                    # 2.1.0 rule
+    if request.get('progressive') is True:
+        return _first_answer(host, key, ref)
+    return _answer(host, key, 'group', lambda client: _group_live(ref, client))
+
+
+def _first_answer(host, key, ref):
+    """(2.2.0, #4) A progressive ask: a kept card (fresh, or last good while it is read again) is answered whole, as to
+    any ask; else the card's first part (_group_first), said as continuing, never kept and never cached (cache_seconds
+    0: the follow-up ask must reach this plugin). Identical progressive asks of one activation share one read."""
+    kept = _facts(host)
+    if kept.answer(key) is not None:
+        return _answer(host, key, 'group', lambda client: _group_live(ref, client))
+    host.gate.spacing(INTERVALS.get(host.settings.get('pace'), INTERVALS['standard']))
+    limit, budget = CALLS['group']
+    client = Client(host, limit, budget, kept)
+    try:
+        value = _coalesce(kept, key + '#first', lambda: _group_first(ref, client), client.deadline, host.BudgetExceeded)
+    finally:
+        kept.flush()
+    if not (kept.alive and host.alive):
+        raise host.Withdrawn()
+    if value is None:
+        return None
+    return host.ok(_shown(value), cache_seconds=0)
 
 
 # Versions (1.2.0, 2026-11-22): the other editions of ONE title, found by its exact id. A format made in many countries,
