@@ -1227,9 +1227,10 @@ def _described(kept, member, f):
 
 
 # ---- anchors and identity ------------------------------------------------------------------------------------------------
-def _anchors(client, kept, q):
+def _anchors(client, kept, q, unsettled=None):
     """The anchors a seed (or an old key's id) resolves to: itself when it is a group; else its franchises (P8345); else
-    the groups it is part of (P179 / P361). [(id, scope)]; [] when none (no card)."""
+    the groups it is part of (P179 / P361). [(id, scope)]; [] when none (no card). 3.1.2: an item whose role is still
+    undecided after its class rounds is added to `unsettled` (when given): [] then means "not known", never "none"."""
     f = kept.entity(q, True) or client.facts([q], True).get(q)
     if not f or f.get('m'):
         return []
@@ -1245,7 +1246,9 @@ def _anchors(client, kept, q):
         client.facts(unread[:BATCH], True)
     role, kind, _, unread = _role(kept, f)
     if unread and not franchises:
-        return []       # its role not read within the bound, and it states no franchise: it leads nowhere stated
+        if unsettled is not None:
+            unsettled.add(q)
+        return []       # its role not read within the bound, and it states no franchise: not admitted (and not known)
     if not unread and role == 'group':
         return [(q, 'franchise')]
     if not unread and role == 'setting':
@@ -1273,6 +1276,8 @@ def _anchors(client, kept, q):
                 client.facts(unread[:BATCH], True)
             if r == 'group':
                 out.append((t, 'franchise'))
+            elif unread and unsettled is not None:
+                unsettled.add(t)
     return out
 
 
@@ -1380,17 +1385,20 @@ def _answer(host, key, kind, live):
 def _groups_live(text, client):
     kept = client.kept
     seeds = client.seeds(text)
-    if not seeds:
-        return dict(groups=[], absent=True)
-    client.facts(seeds, True)
+    if seeds:          # 3.1.2: no entity hit is no early "no franchise": the groups-only search below is still made
+        client.facts(seeds, True)
     # Within the Search's own request limit, seed by seed in the order the source ranks them: a seed's anchors are
     # resolved and offered (each probed once for a screen work) before the next seed is read, so the first seed's
     # candidate comes first. What the limit (or a throttle) leaves unread is not offered, and the answer says it is
     # partial (never kept, never "no franchise"); with nothing offered it fails.
-    out, by_seed, probed, short = [], {}, set(), None
+    # 3.1.2 (its source review): what is NOT KNOWN is never a proved empty answer. `unsettled`: seeds or group hits whose role
+    # their class rounds left undecided (not admitted, as before); `overflow`: the groups-only search states more matching
+    # groups than its capped page. Either makes an answer with candidates partial, and one without them fail: never kept,
+    # never "no franchise". A later ask reads on from the kept facts (one more class round each), within the same bounds.
+    out, by_seed, probed, short, unsettled, overflow = [], {}, set(), None, set(), False
 
     def offer(q):
-        found = _anchors(client, kept, q)
+        found = _anchors(client, kept, q, unsettled)
         by_seed[q] = found
         for a, scope in found:
             if (a, scope) in probed or len(probed) >= 6:
@@ -1416,10 +1424,13 @@ def _groups_live(text, client):
         # among items whose own class is a group of works (GROUPISH), as a phrase, at most FALLBACK_HITS, in the source's
         # order; each is resolved exactly as a seed (a group is its own anchor; offered only with a screen work; never
         # merged), within FALLBACK_REQUESTS of its own. What that leaves unread is said partial; nothing found: no franchise.
+        # Also with no entity hit at all; and a stated total beyond the capped page is known truncation (overflow).
         client.limit = client.requests + FALLBACK_REQUESTS
         try:
             words = ' '.join(re.sub(r'["\\]', ' ', text).split())
-            hits = [q for q in client.page('"%s"' % words + GROUPISH, 0, FALLBACK_HITS)[0] if q not in by_seed][:FALLBACK_HITS] if words else []
+            page, total = client.page('"%s"' % words + GROUPISH, 0, FALLBACK_HITS) if words else ([], 0)
+            overflow = total > len(page)
+            hits = [q for q in page if q not in by_seed][:FALLBACK_HITS]
             client.facts(hits, True)
             for q in hits:
                 offer(q)
@@ -1449,6 +1460,10 @@ def _groups_live(text, client):
     if short is not None:
         if not out:
             raise short
+        return dict(groups=out, partial=True)
+    if unsettled or overflow:
+        if not out:
+            raise client.host.BudgetExceeded()     # not known within this ask's bounds: the established failure, not "none"
         return dict(groups=out, partial=True)
     return dict(groups=out) if out else dict(groups=[], absent=True)
 

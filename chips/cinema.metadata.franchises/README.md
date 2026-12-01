@@ -26,7 +26,11 @@ relate; everything else is read from the data. The same steps run for any search
    once more, among groups of works only (items whose own class is a film series, series of works, franchise, canon or
    cycle), at most three, in Wikidata's order, within five more requests. Each is resolved exactly as a seed: a group is
    its own anchor, offered only with a screen work, never merged with another. It is not made when the seeds already
-   offered a card, or could not all be read.
+   offered a card, or could not all be read. It is also made when Wikidata's entity search finds nothing at all.
+   **Not known is never "none".** An item whose classes are not read far enough to decide its role is not offered, but
+   the answer then says it is partial (the cards found stay), or fails when it found none; so does a groups search that
+   states more matching groups than the three it reads. Only a Search that read everything it found answers "no
+   franchise", and only a complete answer is kept. Asking again reads on from what was kept, one more class round each.
 3. **Roles.** Every item's role comes from ALL its stated classes together, read up their class tree: an episode first
    (even when it is also called a film), then a season, a series, a film, a group, a setting. A class tree that cannot
    be read is said as unresolved, never guessed.

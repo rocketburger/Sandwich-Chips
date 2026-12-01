@@ -779,5 +779,17 @@
   "headers": {
    "Retry-After": "3600"
   }
+ },
+ "https://www.wikidata.org/w/api.php?action=query&list=search&srsearch=%22Nothing+Like+This%22+haswbstatement%3AP31%3DQ24856%7CP31%3DQ7725310%7CP31%3DQ13593818%7CP31%3DQ130371093%7CP31%3DQ53815%7CP31%3DQ196600%7CP31%3DQ867335&srlimit=3&srnamespace=0&srinfo=totalhits&format=json": {
+  "status": 200,
+  "body": {
+   "batchcomplete": "",
+   "query": {
+    "searchinfo": {
+     "totalhits": 0
+    },
+    "search": []
+   }
+  }
  }
 }
