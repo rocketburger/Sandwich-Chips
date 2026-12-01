@@ -2,7 +2,7 @@
   "id": "cinema.metadata.franchises",
   "type": "metadata",
   "api": 2,
-  "version": "3.1.1",
+  "version": "3.1.2",
   "name": "Franchises (Wikidata)",
   "description": "Cross-media franchises and a title's related works: the films and series Wikidata states as part of a franchise or series, episodes under their series and connected works kept apart, each opened as its own title. Data from Wikidata (CC0); requests paced and identified, facts kept on this computer.",
   "module": "provider.py",

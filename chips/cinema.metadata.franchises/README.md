@@ -21,6 +21,12 @@ relate; everything else is read from the data. The same steps run for any search
    Search reads the seeds one by one within its request limit, offering each seed's anchor (once it has a screen work)
    before reading the next; a seed's class tree is climbed only as far as deciding where it leads needs. What the limit
    leaves unread is not offered, and the answer says it is partial.
+   **When every seed was read and none leads anywhere (3.1.2).** Wikidata may rank the franchise itself past its first
+   five items ("Predator": a game, the animal, spyware, a term and a person come first). Search then looks for your words
+   once more, among groups of works only (items whose own class is a film series, series of works, franchise, canon or
+   cycle), at most three, in Wikidata's order, within five more requests. Each is resolved exactly as a seed: a group is
+   its own anchor, offered only with a screen work, never merged with another. It is not made when the seeds already
+   offered a card, or could not all be read.
 3. **Roles.** Every item's role comes from ALL its stated classes together, read up their class tree: an episode first
    (even when it is also called a film), then a season, a series, a film, a group, a setting. A class tree that cannot
    be read is said as unresolved, never guessed.

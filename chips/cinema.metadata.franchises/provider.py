@@ -10,6 +10,8 @@ history).
                     it is a group (a franchise, a film series, a series of works, a canon), else the franchises it states
                     (P8345), else the groups it is part of (P179 / P361). One candidate per anchor; candidates are NEVER
                     merged (a crossover's seed states two franchises: two candidates, each saying it is `connected`).
+                    3.1.2: when every seed is read and none leads to a candidate, the words once more among GROUPS of
+                    works only (FALLBACK_HITS, within FALLBACK_REQUESTS of its own), each resolved as a seed.
   group({"ref", "progressive"?, "cursor"?})
                     One anchor's card. Identity is the anchor ({kind: franchise, key: q<anchor>}; a setting's own scope
                     q<id>-setting), never the words. Admission: a group node (class closure, never a television series
@@ -125,6 +127,11 @@ NO_PROGRESS_ROUNDS = 3
 # versions 40 (3.1.0, 2026-11-30 review): its related works' own classes are read too (5 entities a request: 40 targets
 # are 8 requests, their classes a few more); still within its 30 s, at the declared pace.
 CALLS = {'groups': (12, 20.0), 'group': (19, 40.0), 'versions': (40, 30.0)}
+# 3.1.2 (2026-11-30, measured: core research/franchise-search-reach-2026-11-30): when a Search's seeds are read in full and
+# lead to no franchise, the words are looked for among GROUPS of works only (one search with the group-class prefilter,
+# at most FALLBACK_HITS hits), within this many requests of its own (the search, the hits' facts, a probe each). It is
+# not spent when the seeds offer a candidate, or when they could not all be read.
+FALLBACK_HITS, FALLBACK_REQUESTS = 3, 5
 
 INTERVALS = {'standard': 0.4, 'gentle': 1.0}
 RETRIES = 2
@@ -1381,25 +1388,43 @@ def _groups_live(text, client):
     # candidate comes first. What the limit (or a throttle) leaves unread is not offered, and the answer says it is
     # partial (never kept, never "no franchise"); with nothing offered it fails.
     out, by_seed, probed, short = [], {}, set(), None
+
+    def offer(q):
+        found = _anchors(client, kept, q)
+        by_seed[q] = found
+        for a, scope in found:
+            if (a, scope) in probed or len(probed) >= 6:
+                continue
+            probed.add((a, scope))
+            probe = ('haswbstatement:P1434=%s' % a) if scope == 'setting' else 'haswbstatement:P8345=%s|P179=%s|P361=%s' % (a, a, a)
+            hits, total = client.page(probe + SCREEN, 0)
+            if not total:
+                continue
+            if kept.entity(a, False) is None:
+                client.facts([a], False)
+            e = kept.entity(a, False) or {}
+            out.append(dict(ref=dict(kind='franchise', key=_key_of(a, scope)), title=e.get('l') or a, _anchor=(a, scope)))
     for q in seeds:
         try:
-            found = _anchors(client, kept, q)
-            by_seed[q] = found
-            for a, scope in found:
-                if (a, scope) in probed or len(probed) >= 6:
-                    continue
-                probed.add((a, scope))
-                probe = ('haswbstatement:P1434=%s' % a) if scope == 'setting' else 'haswbstatement:P8345=%s|P179=%s|P361=%s' % (a, a, a)
-                hits, total = client.page(probe + SCREEN, 0)
-                if not total:
-                    continue
-                if kept.entity(a, False) is None:
-                    client.facts([a], False)
-                e = kept.entity(a, False) or {}
-                out.append(dict(ref=dict(kind='franchise', key=_key_of(a, scope)), title=e.get('l') or a, _anchor=(a, scope)))
+            offer(q)
         except client.short as e:
             short = e
             break
+    if not out and short is None:
+        # (3.1.2) Every seed read, none leads to a franchise: the source may rank the group itself past the seeds
+        # ("Predator": a game, an organism, spyware, a term, a person first; the franchise 6th). The words are looked for
+        # among items whose own class is a group of works (GROUPISH), as a phrase, at most FALLBACK_HITS, in the source's
+        # order; each is resolved exactly as a seed (a group is its own anchor; offered only with a screen work; never
+        # merged), within FALLBACK_REQUESTS of its own. What that leaves unread is said partial; nothing found: no franchise.
+        client.limit = client.requests + FALLBACK_REQUESTS
+        try:
+            words = ' '.join(re.sub(r'["\\]', ' ', text).split())
+            hits = [q for q in client.page('"%s"' % words + GROUPISH, 0, FALLBACK_HITS)[0] if q not in by_seed][:FALLBACK_HITS] if words else []
+            client.facts(hits, True)
+            for q in hits:
+                offer(q)
+        except client.short as e:
+            short = e
     try:
         # the seeds' own series (one batch): a series that states its anchor (P8345) and an identified film collection says
         # the candidate includes that collection (the page then offers one card, not the franchise and its collection twice)
@@ -1433,7 +1458,7 @@ def groups(query, host):
     if not isinstance(text, str) or not 1 <= len(text.strip()) <= 100:
         return None
     text = ' '.join(text.split())
-    key = 'groups.3:' + text.casefold()
+    key = 'groups.4:' + text.casefold()      # 3.1.2: a "no franchise" kept by an earlier rule is never served
     _state['latest_search'] = key
     host.superseded = lambda: _state['latest_search'] != key
     try:
