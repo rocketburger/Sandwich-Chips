@@ -150,6 +150,11 @@ SCHEMA = 4                    # 3.0.0: statements keep rank, qualifiers and prec
 # under an older key (truncated lists, double counts, refs of the asked title's kind) is never read, fresh or stale: it
 # ages out of the store. The raw facts (entities, searches; SCHEMA) are unchanged and reused.
 ANSWER_MODEL = 4
+# The Search answers' own key (groups.<n>:), versioned apart from the group and related-works answers. 4 (3.1.2): a "no
+# franchise" from before the reach fix is never served. 5 (3.1.3): the probe cap is said (partial or failed); a complete
+# answer or a "no franchise" kept by 3.1.2 for words whose anchors the cap left unprobed is never served, fresh or stale.
+# Older Search answers age out of the store; no other answer and no raw fact changes.
+SEARCH_MODEL = 5
 STALE_SECONDS = 120
 _mono, _wall = time.monotonic, time.time
 STATS = dict(requests=0, withdrawn=0, throttled=0, answer_hits=0, entity_hits=0, query_hits=0, coalesced=0, stale=0, refreshed=0, errors={})
@@ -1486,7 +1491,7 @@ def groups(query, host):
     if not isinstance(text, str) or not 1 <= len(text.strip()) <= 100:
         return None
     text = ' '.join(text.split())
-    key = 'groups.4:' + text.casefold()      # 3.1.2: a "no franchise" kept by an earlier rule is never served
+    key = 'groups.%d:%s' % (SEARCH_MODEL, text.casefold())   # an answer kept by an earlier Search rule is never served
     _state['latest_search'] = key
     host.superseded = lambda: _state['latest_search'] != key
     try:
