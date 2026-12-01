@@ -88,6 +88,9 @@ Since 3.1.0 (2026-11-30 review):
   no ref and no role claimed. Works with an id are still classified in full. (Measured on Andor: its 40 related works,
   many of them games, attractions and places with deep class graphs, needed 8 asks before; see the cinema-web delivery
   record.) Answers kept by 3.1.0 mean the same and are kept.
+  **A franchise card's connections too (3.1.3):** each one-hop work outside the franchise is read (its name and ids), but
+  its class chain is climbed only when it states a usable id; the rows are the same. (Measured on a cold Star Wars card:
+  48 class reads were for 5 such works, none with an id.) Kept answers mean the same and are kept.
 - **What was not read is said.** Each relation search reads one page of 40, a title's related works are at most 40;
   what the source states beyond that is counted (`coverage.unread`, the answer is partial). An answer cut short by its
   budget says so (`coverage.interrupted`): it is never kept, and asking again reads on from the facts already kept. Cut

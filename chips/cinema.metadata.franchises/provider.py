@@ -755,7 +755,10 @@ CONNECTIONS_MAX = 60
 
 def _connection_needs(state, kept):
     """The members' one-hop targets outside this scope (the connections), and their classes, not read yet: read so a
-    connected work says truthfully whether it opens as a title (its class and TMDB id). At most CONNECTIONS_MAX targets."""
+    connected work says truthfully whether it opens as a title (its class and TMDB id). At most CONNECTIONS_MAX targets.
+    3.1.3 (measured: core research/cold-read-2026-11-30): a target's own facts are always read (its label and ids), its
+    class tree only when it states a usable TMDB id (`_candidate`, as for related works): a target without one never
+    opens, whatever its classes, so they decide nothing in its row. A class a usable-id target needs is still read."""
     need, seen = [], set()
     for q in sorted(state.classified, key=_qnum):
         f = kept.entity(q, True)
@@ -771,7 +774,7 @@ def _connection_needs(state, kept):
                 tf = kept.entity(t, True)
                 if tf is None:
                     need.append(t)
-                elif not tf.get('m'):
+                elif _candidate(tf):
                     need.extend(c for c in _role(kept, tf)[3] if c not in need)
     return need
 
