@@ -1343,7 +1343,7 @@ def _refresh(host, kept, key, kind, live):
 
 
 def _shown(value):
-    return {k: v for k, v in value.items() if k != 'absent'}
+    return {k: v for k, v in value.items() if k not in ('absent', 'reading')}
 
 
 def _answer(host, key, kind, live):
@@ -1370,6 +1370,9 @@ def _answer(host, key, kind, live):
         raise host.Withdrawn()
     if value is None:
         return None
+    if kind == 'groups' and value.get('reading'):
+        # a Search left partial only by class work (3.1.2): never kept, never cached by the host; asked again, it reads on
+        return host.ok(_shown(value), cache_seconds=0)
     if kind == 'versions' and (value.get('coverage') or {}).get('interrupted'):
         # cut short by this call's budget: never kept, never cached by the host (an ask again reads on from kept facts)
         return host.ok(_shown(value), cache_seconds=0)
@@ -1464,7 +1467,9 @@ def _groups_live(text, client):
     if unsettled or overflow:
         if not out:
             raise client.host.BudgetExceeded()     # not known within this ask's bounds: the established failure, not "none"
-        return dict(groups=out, partial=True)
+        # `reading` (never shown): class work the next ask advances from kept facts, so the answer is not held by the host
+        # (cache 0: the next explicit Search reads on). A capped page alone (overflow) cannot change: held as any partial.
+        return dict(groups=out, partial=True, reading=True) if unsettled else dict(groups=out, partial=True)
     return dict(groups=out) if out else dict(groups=[], absent=True)
 
 
