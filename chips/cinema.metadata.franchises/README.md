@@ -31,6 +31,8 @@ relate; everything else is read from the data. The same steps run for any search
    the answer then says it is partial (the cards found stay), or fails when it found none; so does a groups search that
    states more matching groups than the three it reads. Only a Search that read everything it found answers "no
    franchise", and only a complete answer is kept. Asking again reads on from what was kept, one more class round each.
+   **The same for the probe bound (3.1.3):** Search checks at most six recognized franchises for a screen work; when it
+   recognized more, the cards it checked stay and the answer says it is partial (or fails when none of them had one).
 3. **Roles.** Every item's role comes from ALL its stated classes together, read up their class tree: an episode first
    (even when it is also called a film), then a season, a series, a film, a group, a setting. A class tree that cannot
    be read is said as unresolved, never guessed.

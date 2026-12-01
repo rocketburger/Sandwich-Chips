@@ -1401,13 +1401,17 @@ def _groups_live(text, client):
     # their class rounds left undecided (not admitted, as before); `overflow`: the groups-only search states more matching
     # groups than its capped page. Either makes an answer with candidates partial, and one without them fail: never kept,
     # never "no franchise". A later ask reads on from the kept facts (one more class round each), within the same bounds.
-    out, by_seed, probed, short, unsettled, overflow = [], {}, set(), None, set(), False
+    # 3.1.3: `capped`: recognized anchors left unprobed by the cap of 6 probes (kept): known, not read, so the same.
+    out, by_seed, probed, short, unsettled, overflow, capped = [], {}, set(), None, set(), False, set()
 
     def offer(q):
         found = _anchors(client, kept, q, unsettled)
         by_seed[q] = found
         for a, scope in found:
-            if (a, scope) in probed or len(probed) >= 6:
+            if (a, scope) in probed:
+                continue
+            if len(probed) >= 6:
+                capped.add((a, scope))
                 continue
             probed.add((a, scope))
             probe = ('haswbstatement:P1434=%s' % a) if scope == 'setting' else 'haswbstatement:P8345=%s|P179=%s|P361=%s' % (a, a, a)
@@ -1424,7 +1428,7 @@ def _groups_live(text, client):
         except client.short as e:
             short = e
             break
-    if not out and short is None:
+    if not out and short is None and not capped:      # (3.1.3: anchors were recognized, only the cap left them unprobed)
         # (3.1.2) Every seed read, none leads to a franchise: the source may rank the group itself past the seeds
         # ("Predator": a game, an organism, spyware, a term, a person first; the franchise 6th). The words are looked for
         # among items whose own class is a group of works (GROUPISH), as a phrase, at most FALLBACK_HITS, in the source's
@@ -1467,11 +1471,12 @@ def _groups_live(text, client):
         if not out:
             raise short
         return dict(groups=out, partial=True)
-    if unsettled or overflow:
+    if unsettled or overflow or capped:
         if not out:
             raise client.host.BudgetExceeded()     # not known within this ask's bounds: the established failure, not "none"
         # `reading` (never shown): class work the next ask advances from kept facts, so the answer is not held by the host
-        # (cache 0: the next explicit Search reads on). A capped page alone (overflow) cannot change: held as any partial.
+        # (cache 0: the next explicit Search reads on). A capped page (overflow) or the probe cap cannot change by asking
+        # again: held as any partial.
         return dict(groups=out, partial=True, reading=True) if unsettled else dict(groups=out, partial=True)
     return dict(groups=out) if out else dict(groups=[], absent=True)
 
