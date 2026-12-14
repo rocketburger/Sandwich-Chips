@@ -43,8 +43,9 @@ A contract provider has one id namespace, so one connection is registered under 
 - No scrobble, history, ratings, watchlist change or calendar. Nothing in this chip can write.
 - A refresh answered after the extension was turned off cannot be saved, and Trakt's refresh tokens work once: you
   would then have to sign in again.
-- **Trakt's terms** forbid using its data in apps that promote copyright infringement. Whether Cinema, which can also
-  run third-party add-ons, may register an app is for the owner to settle with Trakt first.
+- **No app of Cinema's own.** Trakt's [API use policy](https://developer.trakt.tv/docs/api-use-policy) asks no individual
+  approval for permitted uses, such as a media player. Registering and approving the code need the account holder; the
+  steps are in `docs/movie-tv-trakt-parity.md`. Trakt deletes an app that is not used for 30 days.
 
 ## Checklist
 
