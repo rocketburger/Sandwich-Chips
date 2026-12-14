@@ -1,4 +1,4 @@
-# Trakt (cinema.trakt 0.1.0)
+# Trakt (cinema.trakt 0.2.0)
 
 A separate provider for Accounts & Services: your Trakt lists, read-only, for Lists (Watchlists). Off by default.
 
@@ -7,7 +7,7 @@ A separate provider for Accounts & Services: your Trakt lists, read-only, for Li
 - **This chip** owns the Trakt connection: sign-in, the sealed tokens, their refresh, and turning Trakt's answers into
   the contract's pages. Its Settings part connects and disconnects it.
 - **Accounts & Services** owns who may ask: it checks every request and answer. No consumer sees a token.
-- **Lists** reads it like any other list provider. Neither needed a change.
+- **Lists** reads it like any other list provider. The exact next episode needs Lists 0.15.0 and host 1.12.0.
 - Add-ons (POV and others) keep their own Trakt sign-in. This chip never reads or changes it.
 
 ## Turning it on
@@ -29,9 +29,10 @@ A contract provider has one id namespace, so one connection is registered under 
 
 - The ids are the TMDB ids Trakt states, the same ones `cinema.movie-tv` looks up. An entry without one is left out.
 - Trakt has no "paused" list, nor film equivalents of dropped and repeating; those read as empty.
-- **A show's progress is a count over the whole show.** Cinema numbers episodes per season, so no total, aired count or
-  next episode is stated, and Next up says it cannot tell rather than naming a wrong episode. See
-  `docs/movie-tv-trakt-parity.md` for the contract change this needs.
+- **The next episode is Trakt's own answer**: season, number and the episode's TMDB id, passed on unchanged. Next up then
+  opens that season's entry, also when it is the first episode of a new season. If Trakt states none, or Movies & TV has
+  no such season, nothing is guessed.
+- **A show's progress is a count over the whole show**, so it is never read as an episode number.
 - No pictures: Trakt requires its images to be cached and not linked to directly.
 
 ## What is not done

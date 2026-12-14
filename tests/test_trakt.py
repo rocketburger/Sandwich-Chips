@@ -277,12 +277,49 @@ class Together(unittest.TestCase):
             found = client.lookup('movie-tv', page['entries'][0]['media']['ids'])
             self.assertEqual([(i['locator']['browse'], i['title']) for i in found['items']], [(opened, title)])
 
-    def test_next_up_never_turns_a_whole_show_count_into_an_episode(self):
+    def current(self):
         lists, client = self.lists(), mp.Client(self.registry.view('test'))
         entry = lists.lists('trakt', 'tv', 'current', 1)['entries'][0]
-        self.assertEqual(entry['progress'], 2)
-        answer = client.detail('movie-tv', 'tv:9900101')
-        self.assertEqual(lists.account_next(entry, answer, 'Trakt')['state'], 'uncertain')
+        opened = client.lookup('movie-tv', entry['media']['ids'])['items'][0]['locator']['browse']
+        return lists, client, entry, client.detail('movie-tv', opened)
+
+    def test_the_next_episode_trakt_states_is_found_across_the_season(self):
+        lists, client, entry, answer = self.current()
+        self.assertEqual((entry['progress'], entry['next_episode']), (2, dict(season=2, number=1, ids={'tmdb_episode': '9900123'})))
+        self.assertEqual(lists.account_next(entry, None, 'Trakt')['state'], 'unavailable', 'the show is read first')
+        row = lists.account_next(entry, answer, 'Trakt')
+        self.assertEqual((row['state'], row['installment'], row['episode'], row.get('returning')), ('next_aired', 'se:9900101:2', 1, True), row)
+        # The episode Movies & TV lists at that place is the very one Trakt named, and it can be asked for sources.
+        listed = next(e for e in client.episodes('movie-tv', row['installment'])['items'] if e['number'] == row['episode'])
+        self.assertEqual(listed['media']['ids']['tmdb_episode'], row['episode_ids']['tmdb_episode'])
+        self.assertEqual(listed['media']['installment']['ids'], row['ids'])
+        self.assertTrue(client.sources('movie-tv', listed['locator']['browse'])['sources'])
+
+    def test_cinemas_own_next_up_route_gives_the_same_row(self):
+        import cinema_video
+        browser = cinema_video.VideoBrowser(self.registry, lambda kind, **payload: dict(id='a1', kind=kind))
+        items = browser.request('accountnext', dict(service='trakt', call='callid0001'))['items']
+        self.assertEqual([(i['state'], i['installment'], i['episode'], i.get('provider')) for i in items], [('next_aired', 'se:9900101:2', 1, 'movie-tv')])
+
+    def test_a_stated_next_episode_is_never_stretched(self):
+        lists, client, entry, answer = self.current()
+        row = lambda answer=answer, **at: lists.account_next(dict(entry, next_episode=dict(dict(season=2, number=1), **at)), answer, 'Trakt')
+        self.assertEqual(row(season=1, number=2)['installment'], 'se:9900101:1')
+        self.assertEqual(row(number=3)['state'], 'upcoming', 'announced, not aired')
+        self.assertEqual(row(season=7)['state'], 'uncertain')
+        self.assertEqual(row(season=0)['state'], 'uncertain', 'a special is no part of the order')
+        self.assertEqual(row(season=1, number=99)['state'], 'uncertain', 'TMDB has no such episode')
+        self.assertEqual(row(answer=client.detail('movie-tv', 'mv:9900001'))['state'], 'unavailable')
+        other = dict(answer, media=dict(answer['media'], ids=dict(answer['media']['ids'], tmdb_tv='9900999')))
+        self.assertEqual(row(answer=other)['state'], 'uncertain', 'another show\'s answer')
+
+    def test_without_a_stated_next_episode_the_count_is_never_turned_into_one(self):
+        lists, client, entry, answer = self.current()
+        self.assertEqual(lists.account_next(dict(entry, next_episode=None), answer, 'Trakt')['state'], 'uncertain')
+        progress = lambda raw: LISTS.entry(dict(show=dict(title='X', ids=dict(tmdb=5)), progress=dict(completed=3, next_episode=raw)), 'tv', 'current')
+        for raw in (None, {}, dict(season=1), dict(season='1', number=1), dict(season=1, number=0), dict(season=True, number=1)):
+            self.assertNotIn('next_episode', progress(raw), raw)
+        self.assertEqual(progress(dict(season=0, number=4, ids=dict(trakt=1)))['next_episode'], dict(season=0, number=4, ids={}))
 
     def test_core_accepts_every_settings_answer_of_both_chips(self):
         for chip, provider, act in (('cinema.trakt', 'trakt', self.runs['cinema.trakt'].module.settings), ('cinema.movie-tv', 'tmdb', self.runs['cinema.movie-tv'].module._connection.act)):
@@ -301,7 +338,9 @@ class Together(unittest.TestCase):
 class TogetherOff(Together):
     """The same with "Read my Trakt lists" at its default: connected, and still nothing is read."""
     reads = 'Off'
-    test_a_trakt_entry_opens_the_same_title_in_movies_and_tv = test_next_up_never_turns_a_whole_show_count_into_an_episode = None
+    test_a_trakt_entry_opens_the_same_title_in_movies_and_tv = test_without_a_stated_next_episode_the_count_is_never_turned_into_one = None
+    test_the_next_episode_trakt_states_is_found_across_the_season = test_cinemas_own_next_up_route_gives_the_same_row = None
+    test_a_stated_next_episode_is_never_stretched = None
     test_no_answer_holds_a_token = test_core_accepts_every_settings_answer_of_both_chips = None
 
     def test_off_reads_nothing(self):

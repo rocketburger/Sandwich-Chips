@@ -3,9 +3,10 @@
 Identity. An entry's media id is the TMDB id TRAKT states for it: `tmdb_movie` for films, `tmdb_tv` for shows, the ids
 the Movies & TV extension looks up. An entry Trakt gives no TMDB id is left out: it is never matched by name.
 
-What is not said. Trakt counts watched episodes over the WHOLE show, while Cinema's episodes are numbered per season. So
-a show's `progress` is that count, and its total, aired count and next episode are left out: stating them would make
-Cinema offer "episode 14" of a season that has ten."""
+Progress. Trakt counts watched episodes over the WHOLE show, while Cinema's episodes are numbered per season. So a show's
+`progress` is that count, and its total and aired count are left out: stating them would make Cinema offer "episode 14"
+of a season that has ten. What comes next is Trakt's own answer instead: the season and number it states
+(progress.next_episode), with the TMDB id it gives that episode. One it does not state is left unsaid, never counted."""
 import threading
 import time
 from collections import OrderedDict
@@ -33,6 +34,16 @@ def _int(value, low, high):
     return value if type(value) is int and low <= value <= high else None
 
 
+def next_episode(progress):
+    """The next episode Trakt states for a show, as the accounts contract carries it, or None."""
+    raw = progress.get('next_episode')
+    season, number = (_int(raw.get('season'), 0, 1000), _int(raw.get('number'), 1, 100000)) if isinstance(raw, dict) else (None, None)
+    if season is None or number is None:
+        return None
+    ident = _int(raw['ids'].get('tmdb'), 1, MAX_ID) if isinstance(raw.get('ids'), dict) else None
+    return dict(season=season, number=number, ids={'tmdb_episode': str(ident)} if ident else {})
+
+
 def entry(raw, kind, status):
     """One Trakt row as a list entry, or None when it names no title with a TMDB id."""
     media = raw.get(KINDS[kind]['key']) if isinstance(raw, dict) else None
@@ -47,6 +58,9 @@ def entry(raw, kind, status):
         out.update(progress=1 if status == 'completed' else 0, total=1)
     elif isinstance(raw.get('progress'), dict):
         out['progress'] = _int(raw['progress'].get('completed'), 0, 100000) or 0
+        following = next_episode(raw['progress'])
+        if following:
+            out['next_episode'] = following
     return out
 
 

@@ -34,9 +34,9 @@ them from here, and the running app knows only installed packages.
 | `cinema.advanced-playlist` | page extension: Next Up, continuation, playlists | 0.11.0 |
 | `cinema.controller` | page extension: controller layouts and pointer (core keeps the controller host) | 0.4.4 |
 | `cinema.accounts` | extension: Accounts & Services (Real-Debrid, Premiumize, AniList); sealed secrets, read-only list reads | 0.15.1 |
-| `cinema.watchlists` | extension: lists, tracking policy (read-only), follows, next episodes, the Lists page | 0.13.2 |
-| `cinema.movie-tv` | video extension: Movies & TV (TMDB catalogue with the viewer's own token, sealed; openly licensed copies at the Internet Archive); `docs/movie-tv-trakt-parity.md` | 0.1.0 |
-| `cinema.trakt` | Accounts provider: Trakt lists, read-only and opt-in; its own sign-in | 0.1.0 |
+| `cinema.watchlists` | extension: lists, tracking policy (read-only), follows, next episodes, the Lists page | 0.15.0 |
+| `cinema.movie-tv` | video extension: Movies & TV (TMDB catalogue with the viewer's own token, sealed; the viewer's own video files; openly licensed copies at the Internet Archive); needs host 1.12.0; `docs/movie-tv-trakt-parity.md` | 0.2.0 |
+| `cinema.trakt` | Accounts provider: Trakt lists and the exact next episode, read-only and opt-in; its own sign-in; needs host 1.12.0 | 0.2.0 |
 | `cinema.advanced-media` | extension: curated manifests, library information, trailers, chapter imports, source editions, Cadrame editions | 0.15.1 |
 | `cinema.kodi-provider-bridge` | source: search and browse over the installed Kodi add-ons (consumes the platform listing service) | 1.0.0 |
 | `cinema.skin.cinema` | skin (pilot) | 1.1.0 |

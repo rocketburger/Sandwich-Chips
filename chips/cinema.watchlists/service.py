@@ -67,7 +67,9 @@ class Watchlists(object):
                                 aired=entry.get('aired'), airing=entry.get('airing'), next_airing=entry.get('next_airing'),
                                 # 0.13.0: the next part of this title that has not aired yet (its new season), as the
                                 # service states it (cinema.accounts 2.1), with its own ids in the same namespace
-                                next_part=self._part(adapter, entry.get('next_part'))))
+                                next_part=self._part(adapter, entry.get('next_part')),
+                                # 0.15.0: the exact next episode the service states (cinema.accounts 2.2): season and number
+                                next_episode=entry.get('next_episode')))
         return dict(state='ok', entries=entries, has_next=value['has_next'], truncated=value['truncated'])
 
     @staticmethod
@@ -295,6 +297,8 @@ class Watchlists(object):
             code = answer.get('code') if isinstance(answer, dict) and answer.get('status') == 'error' else 'not_read' if answer is None else 'no_work'
             return dict(base, state='unavailable', code=code)
         stated = ((entry.get('media') or {}).get('ids') or {})
+        if isinstance(entry.get('next_episode'), dict):
+            return self._stated_next(entry['next_episode'], stated, answer, work, base)
         here = [i for i in work['installments'] if stated and all(i['ids'].get(k) == v for k, v in stated.items() if k in i['ids'])
                 and any(i['ids'].get(k) == v for k, v in stated.items())]
         if len(here) != 1:
@@ -322,6 +326,31 @@ class Watchlists(object):
         if nxt_aired:
             return dict(base, state='next_aired', returning=True, **at(nxt, 1))
         return dict(base, state='upcoming', returning=True, at=(nxt['next_airing'] or {}).get('at'), **at(nxt, 1))
+
+    @staticmethod
+    def _stated_next(wanted, stated, answer, work, base):
+        """0.15.0: the service states WHICH episode is next (its season and number), for an entry that is a whole show. The
+        season is found in the work the video extension read for that same show; nothing is counted from the progress. The
+        row is as for any next episode, with the ids the service gave the episode (episode_ids).
+        uncertain when what was read is not that show, or does not hold exactly one such season."""
+        read = dict(((answer.get('media') or {}).get('ids') or {}), **work['ids'])
+        here = [i for i in work['installments'] if i['season'] is not None and i['season'] == wanted.get('season')]
+        number = wanted.get('number')
+        if not stated or any(read.get(k) != v for k, v in stated.items()):
+            return dict(base, state='uncertain', reason='What the video extension read does not state that it is this show.')
+        if len(here) != 1 or type(number) is not int:
+            return dict(base, state='uncertain', reason='The season the service names next is not one part of the series the video extension read.')
+        part = here[0]
+        row = dict(base, installment=part['locator'], ids=dict(part['ids']), episode=number, part=part['label'], episode_ids=dict(wanted.get('ids') or {}))
+        if number == 1 and base['remote']['progress']:
+            row['returning'] = True                 # a new season of a show already begun
+        aired = part['aired'] if part['aired'] is not None else part['episodes'] if part['status'] == 'finished' else None
+        if aired is None or (part['status'] == 'finished' and number > aired):
+            return dict(base, state='uncertain', reason='The video extension does not list the episode the service names next.')
+        if number <= aired:
+            return dict(row, state='next_aired')
+        coming = part['next_airing'] or {}
+        return dict(row, state='upcoming', at=coming.get('at') if coming.get('episode') == number else None)
 
     @staticmethod
     def _from_list(entry, base, remote):

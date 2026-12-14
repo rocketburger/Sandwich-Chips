@@ -53,7 +53,7 @@
   }
  },
  {
-  "about": "A show being watched: progress is Trakt's count over the whole show; no total, aired count or next episode is stated.",
+  "about": "A show being watched: progress is Trakt's count over the whole show; no total or aired count is stated; the next episode is the one Trakt names.",
   "provider": "trakt",
   "operation": "watchlist.read",
   "args": {
@@ -73,7 +73,14 @@
       "title": "Lanternfield Express",
       "total": null,
       "format": "tv",
-      "year": 1956
+      "year": 1956,
+      "next_episode": {
+       "season": 2,
+       "number": 1,
+       "ids": {
+        "tmdb_episode": "9900123"
+       }
+      }
      }
     ],
     "has_next": false,
