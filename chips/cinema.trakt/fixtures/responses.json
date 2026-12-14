@@ -1,0 +1,163 @@
+{
+ "GET https://api.trakt.tv/sync/last_activities": {
+  "body": {
+   "all": "2026-01-02T00:00:00.000Z"
+  }
+ },
+ "GET https://api.trakt.tv/sync/watchlist/shows/rank/asc?page=1&limit=50": {
+  "headers": {
+   "X-Pagination-Page-Count": "2"
+  },
+  "body": [
+   {
+    "rank": 1,
+    "id": 1,
+    "listed_at": "2026-01-01T00:00:00.000Z",
+    "type": "show",
+    "show": {
+     "title": "Lanternfield Express",
+     "year": 1956,
+     "ids": {
+      "trakt": 8800101,
+      "slug": "synthetic-8800101",
+      "imdb": "tt8800101",
+      "tmdb": 9900101,
+      "tvdb": 8800191
+     }
+    }
+   },
+   {
+    "rank": 2,
+    "id": 2,
+    "listed_at": "2026-01-01T00:00:00.000Z",
+    "type": "show",
+    "show": {
+     "title": "No TMDB Id Example",
+     "year": 1956,
+     "ids": {
+      "trakt": 8800102,
+      "slug": "synthetic-8800102",
+      "imdb": "tt8800102",
+      "tmdb": null,
+      "tvdb": 8800192
+     }
+    }
+   }
+  ]
+ },
+ "GET https://api.trakt.tv/sync/progress/watched?sort_by=watched&sort_how=desc&hide_completed=true&page=1&limit=50": {
+  "headers": {
+   "X-Pagination-Page-Count": "1"
+  },
+  "body": [
+   {
+    "show": {
+     "title": "Lanternfield Express",
+     "year": 1956,
+     "ids": {
+      "trakt": 8800101,
+      "slug": "synthetic-8800101",
+      "imdb": "tt8800101",
+      "tmdb": 9900101,
+      "tvdb": 8800191
+     }
+    },
+    "progress": {
+     "aired": 4,
+     "completed": 2,
+     "last_watched_at": "2026-01-02T00:00:00.000Z",
+     "reset_at": null,
+     "next_episode": {
+      "season": 2,
+      "number": 1,
+      "title": "Departure",
+      "ids": {
+       "trakt": 1,
+       "tmdb": 9900123
+      }
+     }
+    }
+   }
+  ]
+ },
+ "GET https://api.trakt.tv/sync/progress/watched?sort_by=watched&sort_how=desc&hide_not_completed=true&page=1&limit=50": {
+  "headers": {
+   "X-Pagination-Page-Count": "1"
+  },
+  "body": []
+ },
+ "GET https://api.trakt.tv/users/hidden/dropped?page=1&limit=50": {
+  "headers": {
+   "X-Pagination-Page-Count": "1"
+  },
+  "body": {
+   "error": "synthetic: not a list"
+  }
+ },
+ "GET https://api.trakt.tv/sync/progress/watched?sort_by=watched&sort_how=desc&only_rewatching=true&page=1&limit=50": {
+  "status": 500,
+  "body": null
+ },
+ "GET https://api.trakt.tv/sync/watchlist/movies/rank/asc?page=1&limit=50": {
+  "headers": {
+   "X-Pagination-Page-Count": "1"
+  },
+  "body": [
+   {
+    "rank": 1,
+    "id": 3,
+    "listed_at": "2026-01-01T00:00:00.000Z",
+    "type": "movie",
+    "movie": {
+     "title": "Lanternfield Crossing",
+     "year": 1955,
+     "ids": {
+      "trakt": 8800001,
+      "slug": "synthetic-8800001",
+      "imdb": "tt8800001",
+      "tmdb": 9900001
+     }
+    }
+   }
+  ]
+ },
+ "GET https://api.trakt.tv/sync/watched/movies": {
+  "body": [
+   {
+    "plays": 1,
+    "last_watched_at": "2025-01-01T00:00:00.000Z",
+    "movie": {
+     "title": "Older Watch Example",
+     "year": 1955,
+     "ids": {
+      "trakt": 8800003,
+      "slug": "synthetic-8800003",
+      "imdb": "tt8800003",
+      "tmdb": 9900003
+     }
+    }
+   },
+   {
+    "plays": 2,
+    "last_watched_at": "2026-01-01T00:00:00.000Z",
+    "movie": {
+     "title": "Lanternfield Crossing",
+     "year": 1955,
+     "ids": {
+      "trakt": 8800001,
+      "slug": "synthetic-8800001",
+      "imdb": "tt8800001",
+      "tmdb": 9900001
+     }
+    }
+   }
+  ]
+ },
+ "GET https://api.trakt.tv/sync/playback/movies?page=1&limit=50": {
+  "status": 429,
+  "headers": {
+   "Retry-After": "30"
+  },
+  "body": null
+ }
+}

@@ -1,0 +1,14 @@
+{
+ "about": "An invented sign-in in this chip's own bundle shape. Never a real client ID or token.",
+ "synthetic": true,
+ "values": {
+  "trakt": {
+   "v": 1,
+   "client_id": "synthetic-client-id-0001",
+   "access_token": "synthetic-access-token-0001",
+   "refresh_token": "synthetic-refresh-token-0001",
+   "expires_at": 4102444800,
+   "redirect_uri": null
+  }
+ }
+}

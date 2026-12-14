@@ -1,0 +1,59 @@
+{
+  "id": "cinema.trakt",
+  "type": "extension",
+  "api": 2,
+  "version": "0.1.0",
+  "name": "Trakt",
+  "description": "Trakt for Accounts & Services: connect your Trakt account here, and Lists can show your watchlist, the shows you are watching and what you have watched. Read-only: Cinema never changes your lists, history or ratings, and does not report what you play. Reading your lists is a separate choice and is Off until you turn it on. You sign in by typing a code at Trakt's own page; Cinema never sees your password. The sign-in is kept encrypted for your Windows account and sent only to Trakt. Cinema has no Trakt app of its own yet, so you need your own Trakt client ID (free, from your Trakt settings). Add-ons keep their own Trakt sign-in and do not use this one. Cinema uses Trakt but is not endorsed or certified by Trakt. Off by default.",
+  "backend": "backend.py",
+  "ui": "ui/main.mjs",
+  "capabilities": [
+    "ui.surfaces",
+    "services",
+    "storage",
+    "secrets",
+    "backend.reads"
+  ],
+  "settings_actions": {
+    "read": "connect",
+    "format": "cinema.accounts.connect/1"
+  },
+  "preferences": [
+    {
+      "key": "read_lists",
+      "label": "Read my Trakt lists",
+      "help": "Lets Lists show your Trakt watchlist, progress and watched titles. Read-only. While it is Off, no list is asked for, also with an account connected.",
+      "kind": "choice",
+      "choices": [
+        "Off",
+        "On"
+      ],
+      "default": "Off"
+    }
+  ],
+  "provides": [
+    {
+      "contract": "cinema.accounts.provider",
+      "major": 1
+    }
+  ],
+  "consumes": [],
+  "chip": {
+    "format": 1,
+    "type": "provider",
+    "publisher": "rocketburger",
+    "category": "accounts",
+    "requires": {
+      "host": ">=1.0 <2",
+      "apis": {
+        "extension": [
+          2
+        ]
+      }
+    },
+    "network": [
+      "api.trakt.tv",
+      "auth.trakt.tv"
+    ]
+  }
+}

@@ -1,0 +1,232 @@
+[
+ {
+  "about": "The stored sign-in, asked of Trakt (its activity times) and accepted.",
+  "provider": "trakt",
+  "operation": "account.status",
+  "args": {},
+  "expect": {
+   "state": "ok",
+   "value": {
+    "connection": "connected"
+   }
+  }
+ },
+ {
+  "about": "The same connection under its second name.",
+  "provider": "trakt-movies",
+  "operation": "account.status",
+  "args": {},
+  "expect": {
+   "state": "ok",
+   "value": {
+    "connection": "connected"
+   }
+  }
+ },
+ {
+  "about": "Show watchlist: the id is the TMDB id Trakt states; a show with none is left out, never matched by name.",
+  "provider": "trakt",
+  "operation": "watchlist.read",
+  "args": {
+   "media_type": "tv",
+   "status": "planning",
+   "page": 1
+  },
+  "expect": {
+   "state": "ok",
+   "value": {
+    "entries": [
+     {
+      "media_id": 9900101,
+      "media_type": "tv",
+      "status": "planning",
+      "progress": 0,
+      "title": "Lanternfield Express",
+      "total": null,
+      "format": "tv",
+      "year": 1956
+     }
+    ],
+    "has_next": true,
+    "truncated": false
+   }
+  }
+ },
+ {
+  "about": "A show being watched: progress is Trakt's count over the whole show; no total, aired count or next episode is stated.",
+  "provider": "trakt",
+  "operation": "watchlist.read",
+  "args": {
+   "media_type": "tv",
+   "status": "current",
+   "page": 1
+  },
+  "expect": {
+   "state": "ok",
+   "value": {
+    "entries": [
+     {
+      "media_id": 9900101,
+      "media_type": "tv",
+      "status": "current",
+      "progress": 2,
+      "title": "Lanternfield Express",
+      "total": null,
+      "format": "tv",
+      "year": 1956
+     }
+    ],
+    "has_next": false,
+    "truncated": false
+   }
+  }
+ },
+ {
+  "about": "An empty list is a value.",
+  "provider": "trakt",
+  "operation": "watchlist.read",
+  "args": {
+   "media_type": "tv",
+   "status": "completed",
+   "page": 1
+  },
+  "expect": {
+   "state": "ok",
+   "value": {
+    "entries": [],
+    "has_next": false,
+    "truncated": false
+   }
+  }
+ },
+ {
+  "about": "Trakt has no paused list: empty, from a working account.",
+  "provider": "trakt",
+  "operation": "watchlist.read",
+  "args": {
+   "media_type": "tv",
+   "status": "paused",
+   "page": 1
+  },
+  "expect": {
+   "state": "ok",
+   "value": {
+    "entries": [],
+    "has_next": false,
+    "truncated": false
+   }
+  }
+ },
+ {
+  "about": "An answer that is not a list: failed, never empty.",
+  "provider": "trakt",
+  "operation": "watchlist.read",
+  "args": {
+   "media_type": "tv",
+   "status": "dropped",
+   "page": 1
+  },
+  "expect": {
+   "state": "failed",
+   "code": "provider_failed",
+   "detail": "bad_response"
+  }
+ },
+ {
+  "about": "HTTP 500.",
+  "provider": "trakt",
+  "operation": "watchlist.read",
+  "args": {
+   "media_type": "tv",
+   "status": "repeating",
+   "page": 1
+  },
+  "expect": {
+   "state": "failed",
+   "code": "provider_failed",
+   "detail": "service_error"
+  }
+ },
+ {
+  "about": "Film watchlist.",
+  "provider": "trakt-movies",
+  "operation": "watchlist.read",
+  "args": {
+   "media_type": "movie",
+   "status": "planning",
+   "page": 1
+  },
+  "expect": {
+   "state": "ok",
+   "value": {
+    "entries": [
+     {
+      "media_id": 9900001,
+      "media_type": "movie",
+      "status": "planning",
+      "progress": 0,
+      "title": "Lanternfield Crossing",
+      "total": 1,
+      "format": "movie",
+      "year": 1955
+     }
+    ],
+    "has_next": false,
+    "truncated": false
+   }
+  }
+ },
+ {
+  "about": "Watched films, the latest first.",
+  "provider": "trakt-movies",
+  "operation": "watchlist.read",
+  "args": {
+   "media_type": "movie",
+   "status": "completed",
+   "page": 1
+  },
+  "expect": {
+   "state": "ok",
+   "value": {
+    "entries": [
+     {
+      "media_id": 9900001,
+      "media_type": "movie",
+      "status": "completed",
+      "progress": 1,
+      "title": "Lanternfield Crossing",
+      "total": 1,
+      "format": "movie",
+      "year": 1955
+     },
+     {
+      "media_id": 9900003,
+      "media_type": "movie",
+      "status": "completed",
+      "progress": 1,
+      "title": "Older Watch Example",
+      "total": 1,
+      "format": "movie",
+      "year": 1955
+     }
+    ],
+    "has_next": false,
+    "truncated": false
+   }
+  }
+ },
+ {
+  "about": "HTTP 429, Retry-After 30. Last: it starts the cool-down, during which nothing is sent.",
+  "provider": "trakt-movies",
+  "operation": "watchlist.read",
+  "args": {
+   "media_type": "movie",
+   "status": "current",
+   "page": 1
+  },
+  "expect": {
+   "state": "failed",
+   "code": "rate_limited"
+  }
+ }
+]

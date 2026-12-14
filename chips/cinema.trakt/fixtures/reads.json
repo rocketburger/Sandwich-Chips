@@ -1,0 +1,69 @@
+[
+ {
+  "about": "The one connection; no app of Cinema's own is registered, so no sign-in button.",
+  "read": "connect",
+  "args": {
+   "action": "list"
+  },
+  "expect": {
+   "providers": [
+    {
+     "provider": "trakt",
+     "label": "Trakt",
+     "sign_in": false
+    }
+   ]
+  }
+ },
+ {
+  "about": "A saved sign-in is not called connected before Trakt answered once.",
+  "read": "connect",
+  "args": {
+   "action": "state",
+   "provider": "trakt"
+  },
+  "expect": {
+   "provider": "trakt",
+   "label": "Trakt",
+   "connection": "unknown",
+   "entitlement": "unknown",
+   "checking": false,
+   "attempt": {
+    "state": "idle",
+    "code": null
+   },
+   "outcome": null
+  }
+ },
+ {
+  "about": "Cinema's own sign-in without a registered app is refused, and nothing is sent.",
+  "read": "connect",
+  "args": {
+   "action": "authorize",
+   "provider": "trakt"
+  },
+  "expect": {
+   "provider": "trakt",
+   "label": "Trakt",
+   "connection": "unknown",
+   "entitlement": "unknown",
+   "checking": false,
+   "attempt": {
+    "state": "idle",
+    "code": null
+   },
+   "outcome": "not_registered"
+  }
+ },
+ {
+  "about": "No code is shown when no sign-in runs.",
+  "read": "device",
+  "args": {},
+  "expect": {
+   "state": "none",
+   "user_code": null,
+   "verification_url": null,
+   "expires_in_s": null
+  }
+ }
+]
