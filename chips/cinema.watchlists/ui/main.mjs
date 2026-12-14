@@ -378,7 +378,7 @@ export const FRESH_MS = 60000;   // an answer this recent is shown again without
 export class HomeRows {
   constructor(lists, titles, onChange = () => {}, now = () => Date.now()) {
     Object.assign(this, {lists, titles, onChange, now});
-    this.state = {follows: 0, items: null, error: null, shown: 0, lifecycle: null, loadedAt: 0};
+    this.state = {follows: 0, counted: false, items: null, error: null, shown: 0, lifecycle: null, loadedAt: 0};
     this.generation = 0;this.call = null;this.visible = false;this.stale = false;
   }
   withdraw() { if (this.call) this.lists.cancel(this.call);this.call = null; }
@@ -387,9 +387,10 @@ export class HomeRows {
   changed() { this.stale = true;this.refresh(); }   // a follow changed (this module's own action): the count at once, rows when shown
   async refresh() {
     const gen = ++this.generation, mine = () => gen === this.generation, st = this.state;
-    let f;
-    try { f = await this.lists.read('following', {}); } catch (_) { f = {follows: 0, providers: [], lifecycle: null}; }
+    let f, counted = true;
+    try { f = await this.lists.read('following', {}); } catch (_) { f = {follows: 0, providers: [], lifecycle: null};counted = false; }
     if (!mine()) return;
+    st.counted = counted;
     if (!f.follows) { Object.assign(st, {follows: 0, items: null, error: null});return this.onChange(); }
     st.follows = f.follows;
     if (st.items && f.lifecycle !== st.lifecycle) { st.items = markGone(st.items, f.providers);st.loadedAt = 0;this.onChange(); }
@@ -402,7 +403,7 @@ export class HomeRows {
       Object.assign(st, {items: a.items, follows: a.follows, shown: a.shown, lifecycle: a.lifecycle, error: null, loadedAt: this.now()});
     } catch (error) {
       if (!mine()) return;
-      if (error.code === 'watchlists_off') Object.assign(st, {follows: 0, items: null});
+      if (error.code === 'watchlists_off') Object.assign(st, {follows: 0, counted: false, items: null});
       else if (error.code === 'watchlists_update') st.error = error.message;
       else if (error.code !== 'cancelled') st.error = st.items ? null : 'Your followed series could not be read right now.';
     } finally { if (this.call === call) this.call = null; }
@@ -410,7 +411,10 @@ export class HomeRows {
   }
   descriptor() {
     const st = this.state;
-    if (!st.follows) return {sections: []};
+    // 0.15.1: known to follow nothing: how to start, and the Lists page, so Home is there before the first follow. Nothing
+    // is suggested or read for it. A count that could not be read says nothing.
+    if (!st.follows) return {sections: !st.counted ? [] : [{heading: 'Following', items: [{kind: 'list', id: 'following', layout: 'tiles', items: [],
+      empty: 'Open a series and choose Follow. Its next episode then shows here.', more: 'lists', moreLabel: 'Continue watching', moreNote: 'On the Lists page'}]}]};
     const manage = {more: 'manage', moreLabel: 'Manage following', moreNote: `${st.follows} series on this device`};
     // Still reading (or unreadable): Following already offers Manage following, so Home has these rows at once.
     if (!st.items) return {status: {state: st.error ? 'error' : 'pending', text: st.error || 'Reading your followed series…'},
@@ -427,8 +431,9 @@ export class HomeRows {
     sections.push({heading: 'Following', items: following});
     return {sections};
   }
-  act({id, item}, showFollowing) {
+  act({id, item}, showFollowing, showLists) {
     if (id === 'manage') return showFollowing();
+    if (id === 'lists') return showLists?.();
     const row = item ? this.state.items?.[Number(item.slice(1))] : null;if (!row) return;
     const action = upNextText(row).action;
     if (action === 'episode') return this.titles.open({next: row});
@@ -479,7 +484,7 @@ export function mount(cinema) {
   let homeHandle = null;
   const home = cinema.surfaces.home ? new HomeRows(cinema.lists, cinema.titles, () => { if (alive && homeHandle) homeHandle.update(home.descriptor()); }) : null;
   if (home) {
-    homeHandle = cinema.surfaces.home(home.descriptor(), {onAction: p => home.act(p, () => view?.show?.('following')), onOpen: () => home.show(), onClose: () => home.hide()});
+    homeHandle = cinema.surfaces.home(home.descriptor(), {onAction: p => home.act(p, () => view?.show?.('following'), () => view?.show?.('current')), onOpen: () => home.show(), onClose: () => home.hide()});
     home.refresh();   // the count at once, so a Home that has only these rows can be the start view
   }
   // The Lists screen: a view in the page's navigation whose content the skin draws.
