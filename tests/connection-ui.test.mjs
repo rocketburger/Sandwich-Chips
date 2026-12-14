@@ -77,3 +77,14 @@ test('cinema.trakt: the code and address are shown while it waits', async () => 
   assert.equal(rows.find(r => r.label === 'Go to').value, 'https://auth.trakt.tv/activate');
   assert.deepEqual(p.ids(), ['cancel']);
 });
+
+test('cinema.movie-tv: without a token it says how the TMDB extension stands, and a token stays optional', async () => {
+  const facts = p => p.surface.sections[0].items.find(i => i.kind === 'facts').rows;
+  for (const [shared, words, primary] of [['ready', /Uses the TMDB extension/, false], ['unconfigured', /has no key/, true], ['disabled', /is off/, true], ['absent', /not installed/, true]]) {
+    const p = await open('cinema.movie-tv', {state: {state: 'ok', value: view('tmdb', 'not_connected')}}, () => ({shared}));
+    assert.match(facts(p)[0].value, words);
+    assert.equal(p.surface.sections[0].items.find(i => i.id === 'key').tone === 'primary', primary);
+  }
+  const p = await open('cinema.movie-tv', {state: {state: 'ok', value: view('tmdb', 'connected')}}, () => ({shared: 'ready'}));
+  assert.ok(!p.reads && !JSON.stringify(p.surface).includes('Uses the TMDB extension'), 'a token here is the one in use');
+});

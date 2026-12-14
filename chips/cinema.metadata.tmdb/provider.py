@@ -63,7 +63,9 @@ class BudgetExceeded(Exception):
 
 
 class ProviderError(Exception):
-    pass
+    def __init__(self, message, status=None):
+        Exception.__init__(self, message)
+        self.status = status          # TMDB's HTTP status, when it answered one
 
 
 class Client(object):
@@ -99,7 +101,7 @@ class Client(object):
             if isinstance(code, str):
                 raise            # the host's own (rate_limited, timed_out, withdrawn): already an answer
             if code:
-                raise ProviderError('TMDB answered %s' % code)  # Status only, never the URL.
+                raise ProviderError('TMDB answered %s' % code, code)  # Status only, never the URL.
             raise
 
 
@@ -788,6 +790,154 @@ def standing(query, host):
     if edition:
         out['edition'] = edition
     return host.ok(out, cache_seconds=7 * 86400)
+
+
+# Catalogue reads (2.2.0, 2026-12-13): what a source chip may ask through Cinema (cinema.metadata-catalog/1), so the viewer
+# connects TMDB once, here. Six fixed reads; every path below is built from a checked number or one of these lists, never
+# from a caller's text (which is only ever the "query" parameter). The key stays here; a picture is answered as TMDB's file name.
+LISTS = {('trending', 'movie'): '/trending/movie/week', ('trending', 'tvshow'): '/trending/tv/week',
+         ('popular', 'movie'): '/movie/popular', ('popular', 'tvshow'): '/tv/popular',
+         ('top_rated', 'movie'): '/movie/top_rated', ('top_rated', 'tvshow'): '/tv/top_rated',
+         ('current', 'movie'): '/movie/now_playing', ('current', 'tvshow'): '/tv/on_the_air'}
+# Genres TMDB lists under the same id for films and for shows.
+GENRES = dict(animation=16, comedy=35, crime=80, documentary=99, drama=18, family=10751, mystery=9648, western=37)
+PICTURE = re.compile(r'/[A-Za-z0-9_-]{1,80}\.(?:jpg|jpeg|png|webp)')
+
+
+class KeyRefused(Exception):
+    """TMDB answered 401 or 403: the key set here is not accepted (refused/not_connected)."""
+    code = 'not_connected'
+
+
+class Unreachable(Exception):
+    code = 'network'
+
+
+def _catalog(host, path, language, **params):
+    """One catalogue request's answer, or None when TMDB has no such record."""
+    client, _ = _client(host)
+    if client is None:
+        raise KeyRefused()
+    try:
+        return client.get(path, language=language, **params)
+    except ProviderError as exc:
+        if exc.status in (401, 403):
+            raise KeyRefused()
+        if type(exc.status) is int and exc.status >= 500:
+            raise Unreachable()
+        raise
+
+
+def _whole(value, low=1, high=2 ** 31 - 1):
+    return value if type(value) is int and low <= value <= high else None
+
+
+def _rows(value):
+    return [r for r in value if isinstance(r, dict)] if isinstance(value, list) else []
+
+
+def _picture(value):
+    return value if isinstance(value, str) and PICTURE.fullmatch(value) else None
+
+
+def _listed(raw, kind):
+    """One film or show as TMDB lists it, or None without an id or a name, or when TMDB marks it adult."""
+    movie = kind == 'movie'
+    ident, name, original = _whole(raw.get('id')), _text(raw.get('title' if movie else 'name'), 200), _text(raw.get('original_title' if movie else 'original_name'), 200)
+    if ident is None or not (name or original) or raw.get('adult') is True:
+        return None
+    score, votes = raw.get('vote_average'), _whole(raw.get('vote_count'))
+    return _clean(dict(media_type=kind, tmdb=ident, title=name or original, original_title=original,
+                       date=_date(raw.get('release_date' if movie else 'first_air_date')), overview=_text(raw.get('overview'), 2000),
+                       poster=_picture(raw.get('poster_path')), backdrop=_picture(raw.get('backdrop_path')), votes=votes,
+                       score=round(float(score), 2) if votes and isinstance(score, (int, float)) and not isinstance(score, bool) and 0 < score <= 10 else None))
+
+
+def _catalog_page(data, page, rows):
+    if data is None or not isinstance(data.get('results'), list):
+        raise ProviderError('TMDB answered no list')
+    out, pages = dict(titles=[t for t in rows if t]), _whole(data.get('total_pages'), 0) or 0
+    if page < min(pages, MAX_PAGE):
+        out['next'] = page + 1
+    return out
+
+
+def catalog_search(query, host):
+    data = _catalog(host, '/search/multi', query['language'], query=query['text'], page=query['page'], include_adult='false')
+    kinds = dict(movie='movie', tv='tvshow')              # a person is no title
+    return _catalog_page(data, query['page'], [_listed(r, kinds[r['media_type']]) for r in _rows((data or {}).get('results')) if r.get('media_type') in ('movie', 'tv')])
+
+
+def catalog_list(query, host):
+    kind, genre = query['media_type'], GENRES.get(query['list'])
+    if genre:
+        data = _catalog(host, '/discover/' + ('movie' if kind == 'movie' else 'tv'), query['language'], page=query['page'], with_genres=genre,
+                        sort_by='popularity.desc', include_adult='false')
+    else:
+        data = _catalog(host, LISTS[query['list'], kind], query['language'], page=query['page'])
+    return _catalog_page(data, query['page'], [_listed(r, kind) for r in _rows((data or {}).get('results'))])
+
+
+def catalog_find(query, host):
+    data = _catalog(host, '/find/' + query['id'], query['language'], external_source='imdb_id' if query['id'].startswith('tt') else 'tvdb_id') or {}
+    return dict(titles=[t for t in [_listed(r, kind) for kind, key in (('movie', 'movie_results'), ('tvshow', 'tv_results')) for r in _rows(data.get(key))] if t])
+
+
+def catalog_collection(query, host):
+    data = _catalog(host, '/collection/%d' % query['tmdb'], query['language'])
+    if data is None:
+        return host.none('no_record', cache_seconds=900)
+    return dict(titles=[t for t in [_listed(r, 'movie') for r in _rows(_same(data, query['tmdb']).get('parts'))] if t])
+
+
+def _spot(raw):
+    raw = raw if isinstance(raw, dict) else {}
+    season, number = _whole(raw.get('season_number'), 0, 1000), _whole(raw.get('episode_number'), 0, 100000)
+    return dict(season=season, number=number) if season is not None and number is not None else None
+
+
+def _named(raw, limit):
+    return [n for n in (_text(r.get('name'), 80) for r in _rows(raw)) if n][:limit]
+
+
+def catalog_title(query, host):
+    ident, movie = query['tmdb'], query['media_type'] == 'movie'
+    data = _catalog(host, '/movie/%d' % ident, query['language']) if movie \
+        else _catalog(host, '/tv/%d' % ident, query['language'], append_to_response='external_ids')
+    if data is None:
+        return host.none('no_record', cache_seconds=900)
+    listed = _listed(data, query['media_type'])
+    if data.get('adult') is True:
+        return host.none('no_record', cache_seconds=900)
+    if listed is None or listed['tmdb'] != ident:
+        raise ProviderError('TMDB answered about another title')
+    external = data if movie else data.get('external_ids') if isinstance(data.get('external_ids'), dict) else {}
+    out = dict(title=listed, imdb=external.get('imdb_id') if IMDB_ID.fullmatch(str(external.get('imdb_id') or '')) else None,
+               status=_text(data.get('status'), 40), genres=_named(data.get('genres'), 8))
+    if movie:
+        collection = data.get('belongs_to_collection') if isinstance(data.get('belongs_to_collection'), dict) else {}
+        out.update(runtime=_whole(data.get('runtime'), 1, 1440), studios=_named(data.get('production_companies'), 3), collection=_whole(collection.get('id')))
+        return _clean(out)
+    runtimes = data.get('episode_run_time') if isinstance(data.get('episode_run_time'), list) else []
+    out.update(tvdb=_whole(external.get('tvdb_id')), runtime=_whole(runtimes[0], 1, 1440) if runtimes else None, studios=_named(data.get('networks'), 3),
+               last_episode=_spot(data.get('last_episode_to_air')), next_episode=_spot(data.get('next_episode_to_air')),
+               seasons=[_clean(dict(number=s['season_number'], tmdb=s['id'], name=_text(s.get('name'), 120), episodes=_whole(s.get('episode_count'), 1, 100000),
+                                    date=_date(s.get('air_date')), overview=_text(s.get('overview'), 2000), poster=_picture(s.get('poster_path'))))
+                        for s in _rows(data.get('seasons')) if _whole(s.get('season_number'), 0, 1000) is not None and _whole(s.get('id')) is not None])
+    return _clean(out)
+
+
+def catalog_season(query, host):
+    number = query['season']
+    data = _catalog(host, '/tv/%d/season/%d' % (query['tmdb'], number), query['language'])
+    if data is None:
+        return host.none('no_record', cache_seconds=900)
+    if data.get('season_number') != number or not isinstance(data.get('episodes'), list):
+        raise ProviderError('TMDB answered about another season')
+    return dict(episodes=[_clean(dict(number=e['episode_number'], tmdb=e['id'], name=_text(e.get('name'), 200), date=_date(e.get('air_date')),
+                                      overview=_text(e.get('overview'), 600), still=_picture(e.get('still_path')), runtime=_whole(e.get('runtime'), 1, 1440)))
+                          for e in _rows(data['episodes']) if _whole(e.get('episode_number'), 0, 100000) is not None and _whole(e.get('id')) is not None
+                          and e.get('season_number') in (None, number)])
 
 
 def details(identity, host):

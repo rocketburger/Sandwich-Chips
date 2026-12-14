@@ -78,6 +78,14 @@ Search also asks TMDB for groups matching your words: film **collections**, prod
 Each film or show opens its own card, where Find in add-ons looks for it by its id. Opening a group is at most three
 requests; each "More" is one.
 
+## Catalogue reads for source chips (version 2.2)
+
+A source chip that declares Cinema's `cinema.metadata-catalog/1` (Movies & TV) can use this connection, so TMDB is set up
+once. It can ask six things only: search, one of TMDB's fixed lists, the title of an IMDb or TVDB id, a collection, one title,
+one season. This plugin builds the request, sends it with its own key, and answers plain facts. The chip cannot name an
+address or a parameter, and never sees the key, a request or a response. Adult titles are left out. Turning this plugin off
+ends it. Needs Cinema's host 1.13.0; on an older one 2.1.0 stays.
+
 ## Network behaviour
 
 - HTTPS only, through Cinema's fetch (8 s per request, 2 MB limit).
@@ -92,7 +100,7 @@ Only the error type is logged, never the key, URLs or responses.
 ## Checklist
 
 The metadata starter's checklist, marked for this chip. `fixtures/` holds synthetic TMDB answers (no real key or
-person) for details, standing, episodes and trailers; run them offline from Cinema's folder with
+person) for details, standing, episodes, trailers and the catalogue reads; run them offline from Cinema's folder with
 `python engine/chip_conformance.py <this folder>`.
 
 - [ ] **Ids only.** Not met: with no `tmdb`, `imdb` or `tvdb` id, `details` matches a Kodi library item by its title
