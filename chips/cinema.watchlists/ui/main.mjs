@@ -430,8 +430,10 @@ export class HomeRows {
     if (!st.items) return {status: {state: st.error ? 'error' : 'pending', text: st.error || 'Reading your followed series…'},
       sections: [{heading: 'Continue', items: [{kind: 'text', text: st.error || 'Reading your followed series…', tone: st.error ? 'warning' : 'muted'}]},
         {heading: 'Following', items: [{kind: 'list', id: 'following', layout: 'tiles', items: [], ...manage}]}]};
+    // 0.16.0: the tile is the SHOW's (its title, and its own poster when Cinema states one); the episode is its badge.
     const tile = (item, i) => { const x = upNextText(item);
-      return {id: 'i' + i, title: x.title, badge: x.badge, subtitle: x.line, meta: item.provider_label || null, tone: watchable(item) ? 'normal' : 'muted', disabled: !x.action}; };
+      return {id: 'i' + i, title: x.title, badge: x.badge, subtitle: x.line, meta: item.provider_label || null, art: typeof item.art === 'string' ? item.art : null,
+        tone: watchable(item) ? 'normal' : 'muted', disabled: !x.action}; };
     // In Cinema's order (the latest watched first): every series with an episode to watch now, in progress or next.
     const watchable = x => inProgress(x) || x.state === 'next_aired';
     const indexed = st.items.map((item, i) => [item, i]);

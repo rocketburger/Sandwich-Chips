@@ -1836,6 +1836,8 @@ function presentEpisode(title, {line, rated, play, inline}) {
   }
   if (title.parts?.items?.length) sections.push({kind: 'shelf', heading: (title.parts.ordered ? 'Seasons' : 'Parts') + (title.parts.items.some(p => p.special) ? ' & specials' : ''), shape: 'poster',
     cards: title.parts.items.map(p => ({ref: p.ref, title: p.order != null ? `${p.order}. ${p.label}` : p.label, note: p.facts, current: p.current}))});
+  // What the source did not state (a listing without season or episode numbers, seasons not listed here): said, not guessed.
+  for (const note of [e.note, title.parts?.note]) if (typeof note === 'string' && note) sections.push({kind: 'note', text: note});
   if (has('series')) sections.push({kind: 'block', ref: 'series'});
   const rows = [];
   const add = (label, value) => { if (value) rows.push({label, value: String(value)}); };

@@ -130,15 +130,21 @@ export function render(container, surface, kit) {
         if (item.kind === 'text') { shelf.append(make(doc, 'p', 'shelf-note', item.text));continue; }
         if (item.kind !== 'list') continue;
         const row = make(doc, 'div', 'shelf-row');row.dataset.surfaceRow = '';
-        const card = (key, badge, title, lines, tone, disabled) => {
-          const art = make(doc, 'div', 'art');art.setAttribute('aria-hidden', 'true');if (badge) art.append(make(doc, 'span', 'tile-badge', badge));
+        // The plate is the entry's identity (2026-12-21): its picture when it states one (kit.artwork), the badge a small
+        // label over it; with no picture its title, the badge under it. A badge never stands in for the entry.
+        const card = (key, badge, title, lines, tone, disabled, picture) => {
+          const art = make(doc, 'div', 'art');art.setAttribute('aria-hidden', 'true');
+          // The picture in its own layer: a loaded image replaces its target's children, which must not take the badge.
+          if (picture && kit.artwork) { art.dataset.picture = '';const layer = make(doc, 'div', 'tile-picture');art.append(layer);kit.artwork(layer, picture); }
+          else if (title && badge !== 'See all') art.append(make(doc, 'span', 'tile-name', title));
+          if (badge) art.append(make(doc, 'span', 'tile-badge', badge));
           const b = cardOf(kit, key, art);b.className = 'card';b.dataset.kind = 'module-tile';b.dataset.tone = tone;
           b.append(make(doc, 'strong', '', title));for (const l of lines.filter(Boolean)) b.append(make(doc, 'small', '', l));
           b.setAttribute('aria-label', [title, badge, ...lines].filter(Boolean).join('. '));
           if (disabled) b.setAttribute('aria-disabled', 'true');
           return b;
         };
-        for (const e of item.items) row.append(card(`${item.id}:${e.id}`, e.badge, e.title, [e.subtitle, e.meta], e.tone, e.disabled));
+        for (const e of item.items) row.append(card(`${item.id}:${e.id}`, e.badge, e.title, [e.subtitle, e.meta], e.tone, e.disabled, e.art));
         if (item.more) row.append(card(item.more, 'See all', item.moreLabel, [item.moreNote], 'normal', false));
         if (!item.items.length && item.empty) shelf.append(make(doc, 'p', 'shelf-note', item.empty));
         shelf.append(row);
