@@ -1,12 +1,17 @@
-"""cinema.watchlists major 1: the service other parts of Cinema use. Lists (read-only, through Accounts), mapping a list
-entry to a media reference, suggestions, destinations, tracking intents (held), local follows and continuity.
+"""cinema.watchlists major 1: the service other parts of Cinema use. Lists (through Accounts), mapping a list entry to a
+media reference, suggestions, destinations, tracking intents, local follows and continuity. 0.17.0: `sync` (sync.py) sends
+finished episodes to a service the user turned it on for, and says what that service last confirmed.
 
 Playback facts arrive as neutral lifecycle events (cinema_playback attribution: request, type, media). A session
 snapshots its destination when it starts, so a resume or a switch of source keeps it: the binding is the work's, and
 the snapshot is the session's. Local progress is kept ONLY for works the user follows, on this device, and only when the
-preference allows; it is never sent anywhere.
+preference allows.
 
-`context`, `adapters` and `policy` are given by backend.load()."""
+Where a series was watched up to (0.17.0, Continue): the service's confirmed number, continued by the unbroken run of
+episodes finished here after it (offline too: Cinema's own viewing history), never by a lone episode further on, and from
+the user's own reset on when they set the service back. What the service itself said is always shown apart.
+
+`context`, `adapters`, `policy` and `sync` are given by backend.load()."""
 import threading
 
 MAX_FOLLOWS, MAX_SESSIONS = 200, 16
@@ -27,6 +32,8 @@ def watched_through(event):
 
 
 # The account's "in progress" lists, in the order Next up reads them (0.5.0: moved here from Cinema's core, D2).
+UNREACHED = ('provider_failed', 'timed_out', 'busy', 'network', 'rate_limited')   # a list read that failed on the way, not a refusal of the account
+KEEP_S, AWAY_S = 30 * 86400, 30.0
 IN_PROGRESS = ('current', 'repeating')
 
 
@@ -39,30 +46,71 @@ class Watchlists(object):
                            'follows', 'follow', 'unfollow', 'following', 'progress', 'continuing', 'continuity', 'account_next',
                            'session', 'intents', 'on_playback')
 
-    def __init__(self, stored, store, reader, chooser=None):
-        """chooser(): the current selected media reference (cinema.selected-media), or None."""
+    def __init__(self, stored, store, reader, chooser=None, history=lambda: None, resolver=None, **timing):
+        """chooser(): the current selected media reference (cinema.selected-media), or None. history, resolver, timing: Sync's."""
         self.stored, self.store, self.reader = stored, store, reader
         # The list services: whatever Accounts providers declare (audit R4), never a pinned one.
         self.known = adapters.Known(reader)
         self.policy = policy.Policy(stored, store, reader, self.known)
         self.chooser = chooser or (lambda: None)
+        self.sync = sync.Sync(stored, store, reader, self.known, self.policy, history, resolver, **timing)
         self.lock = threading.Lock()
         self.sessions = {}
+        self.cache, self.away = None, {}      # ctx.cache (disposable) for the last list read; service -> until when it is not asked again
 
     # ---- services and lists -----------------------------------------------------------------------------------------
     def services(self):
         return [dict(a.info(), connection=self.reader.connection(a)) for a in self.known.values()]
+
+    def _page_of(self, adapter, kind, status, page, cancelled):
+        """('ok', page) | ('refused', code). 0.17.0: the first page of an in-progress list is kept (in the module's cache, by
+        account), and answers, with `kept` = when it was read, while the service cannot be reached: so what Continue
+        shows still follows what is finished here. Never for another account, nor after the sign-in stopped working."""
+        writes = getattr(adapter, 'writes', False)
+        whose = self.sync.account(adapter.id)[0] if writes else None          # asked now, never a remembered answer
+        account = whose if self.cache is not None and page == 1 and status in IN_PROGRESS else None
+        key = 'list.%s.%s.%s' % (adapter.id, kind, status)
+
+        def kept():
+            try:
+                held = self.cache.get(key)
+            except Exception:
+                return None
+            return dict(held['page'], kept=held['at']) if isinstance(held, dict) and held.get('account') == account and isinstance(held.get('page'), dict) else None
+        if account and self.sync.monotonic() < self.away.get(adapter.id, 0):
+            held = kept()
+            if held is not None:
+                return 'ok', held
+        outcome, value = self.reader.read_list(adapter, kind, status, page, cancelled)
+        if writes and self.sync.account(adapter.id)[0] != whose:
+            return 'refused', 'provider_failed'      # the account changed meanwhile: whose page this is is not certain
+        if account and outcome == 'ok':
+            self.away.pop(adapter.id, None)
+            try:
+                self.cache.put(key, dict(account=account, at=int(self.sync.clock()), page=value), KEEP_S)
+            except Exception:
+                pass                                 # only a convenience for later
+        elif account and value in UNREACHED and self.reader.connection(adapter) in adapters.USABLE:
+            held = kept()
+            if held is not None:
+                self.away[adapter.id] = self.sync.monotonic() + AWAY_S
+                return 'ok', held
+        return outcome, value
 
     def lists(self, service, kind, status, page, cancelled=lambda: False):
         """One page of the connected user's own list, each entry with a media reference (no stream, no source)."""
         adapter = self.policy.adapters.get(service)
         if adapter is None or status not in adapters.STATUSES or type(page) is not int or not 1 <= page <= 20:
             raise ValueError('invalid_request')
-        outcome, value = self.reader.read_list(adapter, kind, status, page, cancelled)
+        outcome, value = self._page_of(adapter, kind, status, page, cancelled)
         if outcome != 'ok':
             return dict(state='refused', code=value, entries=[], has_next=False)
-        entries = []
+        entries, finished, revision = [], self.sync.finished(), self.sync.revision
         for entry in value['entries']:
+            # 0.17.0: the service's own count (an answer older than one already confirmed never replaces it), and how far that
+            # is continued by episodes finished here since (`ahead`: what Continue goes by, whether or not it was sent yet).
+            progress, ahead, waiting = self.sync.overlay(service, entry, finished)
+            local = self._local(adapter.namespaces[0], str(entry['media_id']))
             ref = context.clean(dict(kind='installment', ids={adapter.namespaces[0]: str(entry['media_id'])}, label=entry['title'],
                                      installment=dict(ids={adapter.namespaces[0]: str(entry['media_id'])}, label=entry['title']),
                                      classifications=[dict(name=s, by='service:%s' % adapter.id, confidence='stated') for s in adapter.suits],
@@ -72,8 +120,8 @@ class Watchlists(object):
             # followed work), or None. Neither is written anywhere by reading.
             # For the Lists page's title cards (0.4.2): the service's stated cover (an https URL the bridge turns into an
             # opaque artwork handle; the page never sees it), format and season year, when the account read states them.
-            entries.append(dict(title=entry['title'], progress=entry['progress'], total=entry['total'], status=entry['status'], media=ref,
-                                local=self._local(adapter.namespaces[0], str(entry['media_id'])),
+            entries.append(dict(title=entry['title'], progress=progress, total=entry['total'], status=entry['status'], media=ref,
+                                local=max(local or 0, ahead) if ahead > progress else local, ahead=ahead, sync=waiting,
                                 cover=entry.get('cover'), format=entry.get('format'), year=entry.get('year'),
                                 # 0.7.0: the service's stated airing facts (neutral terms), so Next up decides most rows from the list alone
                                 aired=entry.get('aired'), airing=entry.get('airing'), next_airing=entry.get('next_airing'),
@@ -82,7 +130,9 @@ class Watchlists(object):
                                 next_part=self._part(adapter, entry.get('next_part')),
                                 # 0.15.0: the exact next episode the service states (cinema.accounts 2.2): season and number
                                 next_episode=entry.get('next_episode')))
-        return dict(state='ok', entries=entries, has_next=value['has_next'], truncated=value['truncated'])
+        if self.sync.revision != revision:
+            self.sync.save_seen()
+        return dict(state='ok', entries=entries, has_next=value['has_next'], truncated=value['truncated'], **({'kept': value['kept']} if value.get('kept') else {}))
 
     @staticmethod
     def _part(adapter, part):
@@ -160,9 +210,14 @@ class Watchlists(object):
             return None
         session['done'] = True
         completed = watched_through(event)
+        queued = self.sync.completed(session['media'], session['destination']) if completed else None    # first: nothing below may lose it
         if completed:
-            self._record(session['media'])
-        intent = dict(self.policy.intent(session['media'], session['destination'], completed), request=event['request'])
+            try:
+                self._record(session['media'])
+            except Exception:
+                pass                                 # Cinema's own viewing history has the episode; only this copy was not saved
+        intent = queued or self.policy.intent(session['media'], session['destination'], completed)
+        intent = dict(intent, request=event['request'])
         self.policy.keep(intent)
         return intent
 
@@ -230,8 +285,22 @@ class Watchlists(object):
             return
         progress = self.progress()
         per = dict(progress.get(key) or {})
-        installment = context.key(ref['installment']['ids'])
-        per[installment] = max(per.get(installment) or 0, ref['episode']['number'])
+        installment, number = context.key(ref['installment']['ids']), ref['episode']['number']
+        finished, have = self.sync.finished(), per.get(installment) or 0
+        if finished is not None:
+            # 0.17.0: one episode finished out of order does not move the series past the ones between; two in a row do (the
+            # viewer went on from there). With nothing known yet, the first one finished is where they are.
+            around = {}
+            for pair in ref['installment']['ids'].items():
+                around.update(finished.get('%s:%s' % pair) or {})
+            known = self.sync.watched(ref['installment']['ids'], have, {}) or 0
+            if known and number > known + 1 and number - 1 not in around:
+                return
+            around[number] = 1
+            number = sync.extend(number, around)
+        if number <= have:
+            return
+        per[installment] = number
         progress[key] = per
         self.store('progress', progress)
 
@@ -284,7 +353,7 @@ class Watchlists(object):
     # ---- the ACCOUNT's next episodes (0.4.1) -------------------------------------------------------------------------
     def account_next(self, entry, answer, service_label=None):
         """What comes next for one entry of the user's own in-progress list (current or rewatching), from the SERVICE's
-        progress, given a provider's detail answer for that entry's installment (found by its exact ids), or None before
+        progress, continued by the episodes finished here since (0.17.0, the entry's `ahead`), given a provider's detail answer for that entry's installment (found by its exact ids), or None before
         anything was read (0.7.0: then decided from the entry's own airing facts when they suffice, see _from_list, else
         "unavailable"/not_read so the caller reads it). Read-only: no
         follow, binding, destination, tracking or write is made. The device's own record (`local`) rides along apart.
@@ -295,13 +364,14 @@ class Watchlists(object):
         branches or is unknown, or later parts were not read); unavailable (the provider could not be read)."""
         remote = dict(progress=entry.get('progress') if type(entry.get('progress')) is int and entry['progress'] >= 0 else 0,
                       total=entry.get('total'), status=entry.get('status'))
+        done = max(remote['progress'], entry['ahead']) if type(entry.get('ahead')) is int else remote['progress']
         # entry_ids (0.14.0, 2026-11-30): the ids of the LIST ENTRY this row was decided for, on every row: a row's own ids
         # name the episode's installment (for a next part, the NEXT part), and caught up / uncertain rows name none, so the
         # page could not attach those rows to their own entry (found rendering the reported Continue watching cases).
         base = dict(label=entry.get('title'), remote=remote, local=entry.get('local'), service_label=service_label, source='account',
                     entry_ids=dict(((entry.get('media') or {}).get('ids') or {})))
         if answer is None:
-            stated = self._from_list(entry, base, remote)
+            stated = self._from_list(entry, base, done)
             if stated is not None:
                 return stated
         work = answer.get('work') if isinstance(answer, dict) and answer.get('status') == 'ok' else None
@@ -315,14 +385,27 @@ class Watchlists(object):
                 and any(i['ids'].get(k) == v for k, v in stated.items())]
         if len(here) != 1:
             return dict(base, state='uncertain', reason='This list entry is not exactly one part of the series the video extension read.')
-        part, done = here[0], remote['progress']
+        part = here[0]
+        finished = self.sync.finished() if 'ahead' in entry else None      # next_signal asks about the episode playing alone
+        returning = {}
+        for _ in work['installments']:
+            step = self._after(work, part, done, base, returning)
+            if not isinstance(step, tuple):
+                return step
+            part, returning = step[0], dict(returning=True)
+            done = self.sync.run_of(part['ids'], finished) if finished is not None else 0
+        return dict(base, state='uncertain', reason='The order of the parts repeats, so Cinema does not guess the next one.')
+
+    @staticmethod
+    def _after(work, part, done, base, returning):
+        """The row for one part watched up to `done`, or (the next part,) when this one is finished and watched to its end."""
         aired = part['aired'] if part['aired'] is not None else (part['episodes'] if part['status'] == 'finished' else 0)
         at = lambda i, n: dict(installment=i['locator'], ids=dict(i['ids']), episode=n, part=i['label'])
         if done < (aired or 0):
-            return dict(base, state='next_aired', **at(part, done + 1))
-        if part['status'] in ('releasing', 'not_yet_released', 'hiatus') or (part['episodes'] and done < part['episodes']):
+            return dict(base, state='next_aired', **dict(returning, **at(part, done + 1)))
+        if part['status'] in ('releasing', 'not_yet_released', 'hiatus') or (part['episodes'] and done < part['episodes']) or (returning and not aired):
             nxt = part['next_airing'] or {}
-            return dict(base, state='upcoming', at=nxt.get('at'), **at(part, nxt.get('episode') or done + 1))
+            return dict(base, state='upcoming', at=nxt.get('at'), **dict(returning, **at(part, nxt.get('episode') or done + 1)))
         # This part is finished and watched to its end: the next part, only along an established order.
         if work.get('identity') != 'established' or part['order'] is None:
             return dict(base, state='uncertain', reason='Where this part sits in its series is not established, so Cinema does not guess the next one.')
@@ -333,11 +416,7 @@ class Watchlists(object):
             later = any(i['order'] is None or i['order'] > part['order'] for i in work['installments'])
             return dict(base, state='uncertain', reason='Later parts could not be placed or read.') if later or not work.get('complete', True) \
                 else dict(base, state='caught_up')
-        nxt = following[0]
-        nxt_aired = nxt['aired'] if nxt['aired'] is not None else (nxt['episodes'] if nxt['status'] == 'finished' else 0)
-        if nxt_aired:
-            return dict(base, state='next_aired', returning=True, **at(nxt, 1))
-        return dict(base, state='upcoming', returning=True, at=(nxt['next_airing'] or {}).get('at'), **at(nxt, 1))
+        return (following[0],)
 
     @staticmethod
     def _stated_next(wanted, stated, answer, work, base):
@@ -365,7 +444,7 @@ class Watchlists(object):
         return dict(row, state='upcoming', at=coming.get('at') if coming.get('episode') == number else None)
 
     @staticmethod
-    def _from_list(entry, base, remote):
+    def _from_list(entry, base, done):
         """0.7.0 (2026-11-21, AniList's rate limit): the row decided from the list entry's OWN airing facts, as the accounts
         contract states them in neutral terms (aired, airing, next_airing; never a service's status words), or None when they do not decide it and the installment must be read. Decided: the
         next aired episode (progress + 1) of THIS entry, or upcoming while it still airs. Never decided here: a finished
@@ -375,7 +454,6 @@ class Watchlists(object):
         aired, still, nxt = entry.get('aired'), entry.get('airing'), entry.get('next_airing')
         if type(aired) is not int and type(still) is not bool:
             return None          # the service stated neither: read as before
-        done = remote['progress']
         ids = dict(((entry.get('media') or {}).get('ids') or {}))
         if not ids:
             return None
@@ -388,7 +466,8 @@ class Watchlists(object):
 
     def _watched(self, key, work):
         per = self.progress().get(key) or {}
-        out = {}
+        out, finished = {}, self.sync.finished()
+        self.sync.want([i['ids'] for i in work['installments']])
         for installment in work['installments']:
             ikey = context.key(installment['ids'])
             # A progress key is the ids the reference stated; match on any shared id of the same installment.
@@ -396,4 +475,8 @@ class Watchlists(object):
                 pairs = set(stored_key.split('|'))
                 if pairs & set('%s:%s' % kv for kv in installment['ids'].items()):
                     out[ikey] = max(out.get(ikey) or 0, number)
+            # 0.17.0: continued by what was finished here and by what the service confirmed, whichever is further
+            known = self.sync.watched(installment['ids'], out.pop(ikey, 0), finished)
+            if known:
+                out[ikey] = known
         return out

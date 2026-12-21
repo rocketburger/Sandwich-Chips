@@ -41,8 +41,14 @@ export function listProblemText(serviceLabel, code) {
   const s = serviceLabel || 'The service';
   return (LIST_PROBLEM[code] || (x => `Your ${x} list could not be read just now.`))(s);
 }
+// A list kept from the last read, while the service cannot be reached (0.17.0).
+export const keptText = (s, at) => `${s} could not be reached just now. This is your list as read ${new Date(at * 1000).toLocaleString('en-US', {month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit'})}, with what you finished here since.`;
+const SYNC_WORD = {pending: 'waiting to sync', sending: 'syncing', retry: 'sync will try again', unconfirmed: 'checking the sync', gap: 'waiting for the episodes before it',
+  waiting: 'not aired yet on the list', review: 'sync needs your choice (Sync)'};
 export function listCaption(entry, serviceLabel) {
   const remote = `${serviceLabel}: ${entry.progress}${entry.total ? ' of ' + entry.total : ''} watched`;
+  // 0.17.0: what waits to be sent for this title, said beside the service's own count (never merged into it).
+  if (SYNC_WORD[entry.sync]) return `${remote} · ${entry.local != null ? `episode ${entry.local} finished here, ` : ''}${SYNC_WORD[entry.sync]}`;
   // Cinema's own record for the same installment, kept apart from the service's count (never merged into it).
   return entry.local != null ? `${remote} · On this device: episode ${entry.local} finished` : remote;
 }
@@ -149,11 +155,105 @@ export const bySoonest = tiles => tiles.map((t, i) => [t, i]).sort(([a, i], [b, 
 // A stated start before none; two stated starts in date order (YYYY < YYYY-MM < YYYY-MM-DD of the same year compare as text).
 const startOrder = (a, b) => a && b ? (a < b ? -1 : a > b ? 1 : 0) : a ? -1 : b ? 1 : 0;
 
+// ---- Sync (0.17.0, 2026-12-21): the switch, what waits, and the catch-up -----------------------------------------------
+// The backend states facts (sync.py view()); every word is here. Nothing is sent from this screen except what the user
+// turns on or chooses.
+const MOVE = {planning: 'planned', paused: 'on hold', dropped: 'dropped', completed: 'completed'};
+const plural = (n, one, many = one + 's') => `${n} ${n === 1 ? one : many}`;
+const runs = numbers => { const out = [];for (const n of numbers) { const last = out.at(-1);if (last && n === last[1] + 1) last[1] = n;else out.push([n, n]); }
+  return out.map(([a, b]) => a === b ? `${a}` : `${a}–${b}`).join(', '); };
+export const promise = s => `When this is on, each episode you finish in Cinema from then on raises that title's episode count on your ${s} list. Only for titles whose Tracking is ${s}: your choice on the title, or your rule. A title that is not on your list is added as Watching. A planned, on hold, dropped or completed title changes only after you say so. Scores, dates and notes are never touched, and a count is never lowered.`;
+const STATE = {pending: 'Waiting', sending: 'Sending', retry: 'Will try again', unconfirmed: 'Checking', gap: 'Waiting', waiting: 'Not aired yet', review: 'Your choice'};
+const WHY = {
+  gap: () => 'An earlier episode was not finished here, so nothing in between is marked watched',
+  not_aired: s => `${s} has not listed it as aired yet`, unconfirmed: s => `${s} did not confirm it; it is checked before anything is sent again`,
+  changed: s => `The entry changed on ${s} since you saw it`, edited_after: s => `You changed this entry on ${s} after you watched it`,
+  status: s => `It is not on Watching on ${s}`, numbering: s => `The episode number does not fit the ${s} entry`,
+  not_found: s => `${s} no longer has this title`, rejected: s => `${s} did not accept it`};
+// What the user may choose for one waiting title.
+export function waitingActions(w) {
+  const out = [];
+  if (w.state === 'review' && w.reason === 'status') out.push(['start', 'Move it to Watching and send']);
+  if (w.state === 'review' && ['edited_after', 'changed'].includes(w.reason)) out.push(['send', 'Send it anyway']);
+  if (w.state !== 'review' || ['not_found', 'rejected'].includes(w.reason)) out.push(['retry', 'Try again now']);
+  return [...out, ['discard', 'Do not send it']];
+}
+const SKIPPED = {
+  mapping: s => `No certain ${s} entry: the video extension did not state one, and Cinema does not guess from titles`,
+  series_unknown: () => 'Which series it belongs to is not known, so your tracking choice for it is not either',
+  no_opt_in: s => `Tracking is not set to ${s} for it`, excluded: () => 'Tracking is set to None for it', other_destination: () => 'Its tracking goes to another service',
+  no_completion: () => 'Started here, never finished', gap: () => 'An earlier episode is missing, so the ones between would be marked watched',
+  up_to_date: s => `${s} already has it`, queued: () => 'Already waiting to be sent', reset: s => `You set it back on ${s} after watching it here`,
+  numbering: s => `The episode numbers do not fit the ${s} entry`, not_found: s => `${s} does not have it`};
+const CAUTION = {edited_after: s => `changed on ${s} after you watched it`, no_date: () => 'watched at an unknown time', status: (s, r) => `${MOVE[r.status] || r.status} on ${s}: moves to Watching`};
+const PROBLEM = {
+  account_changed: s => `Another ${s} account is connected now, so nothing was done.`, preview_gone: () => 'That preview is no longer current. Look again.',
+  not_connected: s => `${s} is not connected. Connect it in Settings › Extensions › Accounts & Services.`,
+  needs_attention: s => `${s}'s saved sign-in no longer works. Sign in again in Settings › Extensions › Accounts & Services.`,
+  accounts_off: () => 'Accounts & Services is off.', rate_limited: s => `${s} asked Cinema to wait. Try again in a few minutes.`, network: s => `${s} could not be reached.`,
+  not_supported: () => 'Accounts & Services needs its update for this.', not_found: () => 'That title is no longer waiting.'};
+const problemOf = (code, s) => (PROBLEM[code] || (() => 'That could not be done just now.'))(s);
+const clock = at => new Date(at * 1000).toLocaleString('en-US', {month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit'});
+// One line on where the sync stands: off, reconnect, another account, waiting, trying again, or everything sent.
+export function syncStanding(v) {
+  const s = v.label, n = plural(v.total, 'title');
+  if (['not_connected', 'needs_attention', 'accounts_off', 'not_available'].includes(v.connection) || (v.code && !v.other_account))
+    return {tone: v.on ? 'warning' : 'muted', text: `${problemOf(PROBLEM[v.connection] ? v.connection : v.code || 'not_connected', s)}${v.total ? ` ${n} waiting; nothing is lost.` : ''}`};
+  if (v.other_account) return {tone: 'warning', text: `Another ${s} account is connected than the one you turned sync on for. Nothing is sent to it.${v.total ? ` ${n} waiting for the first account.` : ''}`};
+  if (!v.on) return {tone: 'muted', text: v.total ? `Off. ${n} waiting; nothing is sent while it is off.` : 'Off. Nothing is sent.'};
+  if (v.problem === 'queue_full') return {tone: 'warning', text: 'Too many episodes are waiting. New ones are not added until some are sent or removed; you can add them later under Earlier episodes.'};
+  if (v.problem) return {tone: 'warning', text: 'What is waiting could not be saved on this device just now. Cinema keeps trying while it is open.'};
+  if (v.hold) return {tone: 'warning', text: `${v.hold.reason === 'rate_limited' ? `${s} asked Cinema to wait` : `${s} could not be reached`}. ${n} waiting; trying again ${clock(v.hold.until)}.`};
+  const asks = v.waiting.filter(w => w.state === 'review').length;
+  if (asks) return {tone: 'warning', text: `On. ${plural(asks, 'title')} ${asks === 1 ? 'needs' : 'need'} your choice below.`};
+  return v.total ? {tone: 'normal', text: `On. ${n} waiting.`} : {tone: 'success', text: 'On. Everything finished since is on your list.'};
+}
+export function syncSections(v, picks = new Set(), asked = null) {
+  if (!v) return [];
+  if (!v.service) return [{items: [{kind: 'text', text: 'No service that takes your progress is connected. Connect AniList in Settings › Extensions › Accounts & Services.', tone: 'muted'}]}];
+  const s = v.label, act = (id, label, more = {}) => ({kind: 'action', id: 'y.' + id, label, ...more}), out = [], standing = syncStanding(v);
+  const usable = usableConnection(v.connection) && !v.code;
+  out.push({heading: `${s} sync`, items: [{kind: 'text', ...standing}, {kind: 'text', text: promise(s), tone: 'muted'},
+    v.on && !v.other_account ? act('off', `Turn off ${s} sync`) : act('on', v.other_account ? `Use sync for the ${s} account connected now` : `Turn on ${s} sync`, {tone: 'primary', disabled: !usable}),
+    ...(v.on && v.hold ? [act('retry_all', 'Try again now')] : []),
+    ...(v.error ? [{kind: 'text', text: problemOf(v.error, s), tone: 'warning'}] : [])]});
+  const w = asked != null ? v.waiting.find(x => x.media === asked) : null;
+  if (w) out.push({heading: `“${w.title}”`, items: [{kind: 'text', text: `Finished here: episode ${runs(w.episodes)}. ${WHY[w.reason] ? WHY[w.reason](s) + '.' : ''}`, tone: 'muted'},
+    ...waitingActions(w).map(([id, label]) => act('item.' + id, label, {tone: id === 'discard' ? 'danger' : 'normal'})), act('item.back', 'Leave it as it is')]});
+  if (v.waiting.length) out.push({heading: 'Waiting', items: [{kind: 'list', id: 'y.waiting', layout: 'rows', items: v.waiting.map(x => ({id: 'm' + x.media, title: x.title,
+    badge: STATE[x.state] || 'Waiting', subtitle: `Episode ${runs(x.episodes)}${WHY[x.reason] ? ' · ' + WHY[x.reason](s) : ''}`}))}]});
+  if (v.others) out.push({items: [{kind: 'text', text: `${plural(v.others, 'title')} waiting for another ${s} account. Kept for it, never sent to this one.`, tone: 'muted'}, act('discard_others', 'Forget them', {tone: 'danger'})]});
+  if (v.on && !v.other_account) out.push(earlier(v, picks, s, act, usable));
+  if (v.recent.length) out.push({heading: 'Sent', items: [{kind: 'facts', rows: v.recent.map(r => ({label: r.title || 'Untitled', value: `Episode ${r.progress} · ${clock(r.at)}`}))}]});
+  return out;
+}
+function earlier(v, picks, s, act, usable) {
+  const p = v.preview, heading = 'Earlier episodes';
+  if (!p) return {heading, items: [{kind: 'text', text: `Episodes you finished in Cinema before, or that were never sent. Look first: nothing is sent until you choose titles and confirm.`, tone: 'muted'},
+    act('preview', 'Look for earlier episodes', {disabled: !usable})]};
+  if (p.state === 'running') return {heading, items: [{kind: 'text', text: `Comparing what you finished here with your ${s} list…`, tone: 'muted'}, act('close_preview', 'Stop looking')]};
+  if (p.state === 'failed') return {heading, items: [{kind: 'text', text: problemOf(p.code, s), tone: 'warning'}, act('preview', 'Look again', {disabled: !usable})]};
+  const counts = new Map();for (const x of p.skipped) counts.set(x.reason, [...(counts.get(x.reason) || []), x.title]);
+  const names = list => list.slice(0, 4).join(', ') + (list.length > 4 ? ` and ${list.length - 4} more` : '');
+  return {heading, items: [
+    {kind: 'text', text: p.rows.length ? 'Choose the titles to send. Marked ones will be sent; the others stay as they are.' : 'Nothing earlier can be sent.', tone: 'muted'},
+    ...(p.rows.length ? [act('apply', `Send ${plural(picks.size, 'title')}`, {tone: 'primary', disabled: !picks.size || !usable}),
+      {kind: 'list', id: 'y.rows', layout: 'rows', items: p.rows.map(r => ({id: r.id, title: r.title, current: picks.has(r.id), badge: picks.has(r.id) ? 'Send' : 'Leave',
+        subtitle: [r.listed ? `${s}: ${r.frm} → ${r.to}` : `Adds it as Watching at episode ${r.to}`, ...r.cautions.map(c => CAUTION[c]?.(s, r)).filter(Boolean),
+          r.later ? `${plural(r.later, 'later episode')} stay${r.later === 1 ? 's' : ''} out` : ''].filter(Boolean).join(' · ')}))}] : []),
+    ...(p.more ? [{kind: 'text', text: `${p.more} more after these: send them, then look again.`, tone: 'muted'}] : []),
+    ...(counts.size ? [{kind: 'facts', rows: [...counts].map(([reason, titles]) => ({label: `Left out: ${titles.length}`, value: `${(SKIPPED[reason] || (() => reason))(s)}: ${names(titles)}`}))}] : []),
+    act('close_preview', 'Close')]};
+}
+
 // ---- The Lists screen ---------------------------------------------------------------------------------------------------
 const callId = () => { const b = new Uint8Array(12);globalThis.crypto.getRandomValues(b);return Array.from(b, x => x.toString(16).padStart(2, '0')).join(''); };
 export class ListsScreen {
-  constructor(lists, titles, onChange = () => {}) {
-    Object.assign(this, {lists, titles, onChange});
+  constructor(lists, titles, onChange = () => {}, sync = null) {
+    // sync(args) -> the backend's Sync view (0.17.0), or null on a Cinema without module reads: then there is no Sync tab.
+    Object.assign(this, {lists, titles, onChange, sync});
+    this.later = (fn, ms) => { const t = setTimeout(fn, ms);t?.unref?.(); };
+    this.view = null;this.picks = new Set();this.picked = null;this.asked = null;
     this.state = {services: [], service: null, section: null, page: 1, items: [], hasNext: false, message: '', loading: false, opened: false};
     this.generation = 0;this.calls = [];this.closed = false;
     this.now = () => Date.now();   // the clock Upcoming's dates are said against ("Today", this year's dates without a year)
@@ -173,11 +273,42 @@ export class ListsScreen {
       section: hint === 'following' ? 'following' : 'current'};
     return this.load(false);
   }
-  choose(section) { if (!SECTION_LABEL[section]) return;this.state.section = section;return this.load(false); }
+  // The Sync tab: one question, its answer drawn; asked again shortly while something is under way and the tab is open.
+  async ask(args = {action: 'state'}) {
+    const gen = this.generation, st = this.state;
+    const mine = () => !this.closed && gen === this.generation && st === this.state && st.section === 'sync';
+    let answer;
+    try { answer = await this.sync({...(st.service ? {service: st.service} : {}), ...args}); } catch (error) { answer = {ok: false, message: error.message}; }
+    if (!mine()) return;
+    st.loading = false;st.message = answer?.ok ? '' : answer?.message || 'Sync could not be read just now.';
+    if (answer?.ok) {
+      this.view = answer.value;
+      const p = this.view.preview;
+      // A fresh preview: the plain rows are marked, the ones with something to consider are the user's to mark.
+      if (p?.state === 'ready' && this.picked !== p.id) { this.picked = p.id;this.picks = new Set(p.rows.filter(r => !r.cautions.length).map(r => r.id)); }
+    }
+    this.onChange();
+    const v = this.view;
+    if (v?.working || v?.preview?.state === 'running' || v?.waiting?.some(w => ['pending', 'sending'].includes(w.state)) && v.on && !v.hold && usableConnection(v.connection)) this.poll(mine);
+    else if (v?.on && v.total) this.poll(mine, 5000);        // waiting for the service or its hour: said when it changes
+    else this.turn = null;
+  }
+  // One look ahead at a time, and always the latest view's: an earlier visit's never stands in its way.
+  poll(mine, ms = 1500) { const turn = this.turn = {};this.later(() => { if (this.turn === turn && mine()) this.ask(); }, ms); }
+  syncAct(id, item) {
+    if (id === 'y.waiting') { this.asked = item?.slice(1) ?? null;return this.onChange(); }
+    if (id === 'y.rows') { this.picks.has(item) ? this.picks.delete(item) : this.picks.add(item);return this.onChange(); }
+    if (id === 'y.item.back') { this.asked = null;return this.onChange(); }
+    if (id.startsWith('y.item.')) { const media = this.asked;this.asked = null;return this.ask({action: id.slice(7), media}); }
+    if (id === 'y.apply') return this.ask({action: 'apply', preview: this.view?.preview?.id, picks: [...this.picks]});
+    return this.ask({action: id.slice(2)});
+  }
+  choose(section) { if (!SECTION_LABEL[section] && !(section === 'sync' && this.sync)) return;this.state.section = section;return this.load(false); }
   chooseService(id) { if (!this.state.services.some(s => s.id === id)) return;this.state.service = id;return this.load(false); }
   more() { return this.load(true); }
   close() { this.closed = true;this.generation++;this.withdraw(); }
-  async load(more = false) {
+  // quiet: read again in place (an episode just ended, or the service confirmed one): what is shown stays until it is answered.
+  async load(more = false, quiet = false) {
     if (this.closed) return;
     const st = this.state;
     if (more && (st.loading || !st.hasNext)) return;          // one More at a time, and only when there is a next page
@@ -187,8 +318,9 @@ export class ListsScreen {
     this.withdraw();
     const want = {service: st.service, section: st.section, page: more ? st.page + 1 : 1};
     const current = () => !this.closed && gen === this.generation && st === this.state && st.service === want.service && st.section === want.section;
-    st.loading = true;if (!more) { st.items = [];st.hasNext = false; }
-    st.message = 'Loading…';this.onChange();
+    if (want.section === 'sync') { st.items = [];st.hasNext = false;st.loading = true;st.message = '';this.asked = null;this.onChange();return this.ask(); }
+    st.loading = true;if (!more && !quiet) { st.items = [];st.hasNext = false; }
+    if (!quiet) { st.message = 'Loading…';this.onChange(); }
     const service = st.services.find(s => s.id === want.service);
     let items = [], message = '', hasNext = false;
     try {
@@ -236,7 +368,7 @@ export class ListsScreen {
         const empty = asked ? (page.state === 'ok' ? 'Nothing on this list.' : '') : localRows.length ? ''
           : service ? `Nothing to continue: you follow no series on this device. Connect ${service.label} in Settings › Extensions › Accounts & Services to see your list.`
             : 'Nothing to continue: you follow no series on this device.';
-        message = [!items.length && !more ? empty : '', asked && page.state !== 'ok' ? (page.error || listProblemText(service.label, page.code)) : '', nextProblem,
+        message = [page?.kept && !more ? keptText(service.label, page.kept) : '', !items.length && !more ? empty : '', asked && page.state !== 'ok' ? (page.error || listProblemText(service.label, page.code)) : '', nextProblem,
           uncertain && !more ? `For ${uncertain} of your list's titles, what comes next could not be placed exactly (not guessed).` : '',
           !more ? next.local.error || '' : ''].filter(Boolean).join(' ');
       } else if (want.section === 'upcoming') {
@@ -279,7 +411,7 @@ export class ListsScreen {
         const failed = Object.entries(read_).map(([s, pages]) => [s, pages.find(p => p.state !== 'ok')]).filter(([, p]) => p);
         const firstOnly = current1?.state === 'ok' && current1.has_next;
         const doneMore = done.length === COMPLETED_PAGES && done.at(-1)?.state === 'ok' && done.at(-1).has_next;
-        message = [!items.length ? (asked && !failed.length ? 'Nothing still to air: no new episode of what you are watching, no new season of what you completed, and nothing announced for the series you follow on this device.'
+        message = [current1?.kept ? keptText(service.label, current1.kept) : '', !items.length ? (asked && !failed.length ? 'Nothing still to air: no new episode of what you are watching, no new season of what you completed, and nothing announced for the series you follow on this device.'
           : 'Nothing announced for the series you follow on this device.') : '',
         failed.length ? `${failed.map(([s]) => SECTION_LABEL[s]).join(' and ')} could not be read: ${failed[0][1].error || listProblemText(service.label, failed[0][1].code)}` : '',
         firstOnly ? 'Only the first page of Continue watching was read.' : '',
@@ -307,7 +439,11 @@ export class ListsScreen {
     const sections = [];
     const asked = st.confirm != null ? st.items[st.confirm] : null;
     if (st.services.length > 1) sections.push({heading: 'Service', items: st.services.map(s => ({kind: 'action', id: 'svc.' + s.id, label: s.label, tone: s.id === st.service ? 'primary' : 'normal'}))});
-    sections.push({items: LIST_SECTIONS.map(([key, label]) => ({kind: 'action', id: 'sec.' + key, label, tone: key === st.section ? 'primary' : 'normal'}))});
+    sections.push({items: [...LIST_SECTIONS, ...(this.sync ? [['sync', 'Sync']] : [])].map(([key, label]) => ({kind: 'action', id: 'sec.' + key, label, tone: key === st.section ? 'primary' : 'normal'}))});
+    if (st.section === 'sync') {
+      sections.push(...(st.loading ? [] : syncSections(this.view, this.picks, this.asked)), ...(st.message ? [{items: [{kind: 'text', text: st.message, tone: 'warning'}]}] : []));
+      return {title: 'Lists', lead: null, status: st.loading ? {state: 'pending', text: 'Loading…'} : null, sections};
+    }
     if (asked) sections.push({heading: `“${asked.title}”`, items: [{kind: 'text', text: STOP_NOTE, tone: 'muted'},
       ...(asked.follow.available ? [{kind: 'action', id: 'f.open', label: 'Open its title'}] : []),
       {kind: 'action', id: 'f.stop', label: 'Stop following', tone: 'danger'}, {kind: 'action', id: 'f.keep', label: 'Keep following'}]});
@@ -337,6 +473,7 @@ export class ListsScreen {
     if (id === 'f.open' && asked) { this.state.confirm = null;return this.titles.open({title: asked.follow}); }
     if (id.startsWith('sec.')) { this.state.confirm = null;return this.choose(id.slice(4)); }
     if (id.startsWith('svc.')) return this.chooseService(id.slice(4));
+    if (id.startsWith('y.')) return this.syncAct(id, item);
     if (id === 'more') return this.more();
     if (id === 'titles' && item) {
       const index = Number(item.slice(1)), entry = this.state.items[index];if (!entry) return;
@@ -493,21 +630,43 @@ export function mount(cinema) {
       if (alive) handle.changed();
     },
   });
+  // The Lists screen: a view in the page's navigation whose content the skin draws.
+  let screen = null, view = null;
+  const draw = () => { if (alive && view && screen) view.update(screen.descriptor()); };
+  const backend = cinema.backend ? args => cinema.backend.read('sync', args) : null;
+  // 0.17.0: an episode that ended in Cinema moves Continue at once, here and on Home, and so does progress the service
+  // confirms shortly after (looked at a few times after each showing or ending, then no more).
+  let seen = null, round = 0;
+  const reload = () => { home?.changed();if (screen && !screen.closed && screen.state.opened && screen.state.section === 'current' && !screen.state.loading) screen.load(false, true); };
+  const watch = () => {
+    if (!backend) return;
+    const mine = ++round, later = ms => { const t = setTimeout(() => look(), ms);t?.unref?.(); }, waits = [1500, 3000, 6000, 12000, 25000];
+    seen = null;
+    const look = async () => {
+      if (!alive || mine !== round) return;
+      let now = null;try { const a = await backend({action: 'revision'});now = a?.ok ? a.value.revision : null; } catch (_) { return; }
+      if (!alive || mine !== round) return;
+      if (now !== null && seen !== null && now !== seen) { reload();seen = null; } else if (now !== null) seen = now;
+      if (waits.length) later(waits.shift());
+    };
+    later(waits.shift());
+  };
   // Home's rows (Continue, Following): this module's own, drawn by the skin on Home.
   let homeHandle = null;
   const home = cinema.surfaces.home ? new HomeRows(cinema.lists, cinema.titles, () => { if (alive && homeHandle) homeHandle.update(home.descriptor()); }) : null;
   if (home) {
-    homeHandle = cinema.surfaces.home(home.descriptor(), {onAction: p => home.act(p, () => view?.show?.('following'), () => view?.show?.('current')), onOpen: () => home.show(), onClose: () => home.hide()});
+    homeHandle = cinema.surfaces.home(home.descriptor(), {onAction: p => home.act(p, () => view?.show?.('following'), () => view?.show?.('current')), onOpen: () => { home.show();watch(); }, onClose: () => home.hide()});
     home.refresh();   // the count at once, so a Home that has only these rows can be the start view
   }
-  // The Lists screen: a view in the page's navigation whose content the skin draws.
-  let screen = null, view = null;
-  const draw = () => { if (alive && view && screen) view.update(screen.descriptor()); };
-  const fresh = () => { const s = new ListsScreen(cinema.lists, cinema.titles, draw);s.onFollows = () => home?.changed();return s; };
+  if (cinema.playback?.onEvent) cinema.playback.onEvent(event => {
+    if (!['ended', 'stopped', 'replaced', 'failed', 'closed'].includes(event?.type)) return;
+    const t = setTimeout(() => { if (alive) { reload();watch(); } }, 300);t?.unref?.();
+  });
+  const fresh = () => { const s = new ListsScreen(cinema.lists, cinema.titles, draw, backend);s.onFollows = () => home?.changed();return s; };
   screen = fresh();
   view = cinema.surfaces.view({label: 'Lists', placement: 'page'}, screen.descriptor(), {   // a full page, as Lists always was
     onAction: payload => screen.act(payload),
-    onOpen: hint => { screen.close();screen = fresh();draw();screen.open(hint); },
+    onOpen: hint => { screen.close();screen = fresh();draw();screen.open(hint);watch(); },
     onClose: () => screen.close(),
   });
   current = {stop() { alive = false;screen?.close();home?.hide(); }};

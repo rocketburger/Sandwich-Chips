@@ -4,7 +4,9 @@ Provides the platform-neutral cinema.accounts contract (cinema_accounts_contract
 and delegates allowlisted requests to account providers registered as cinema.accounts.provider/1: its own Real-Debrid,
 Premiumize and AniList providers (realdebrid.py, premiumize.py, anilist.py) and any other module's (Cadrame). Their keys
 and tokens are sealed in Cinema's secret store; Settings connects them (settings_action). Add-ons reach a connection only
-through the add-on grants below (addon_grant), and nothing ever writes watch history. With no provider registered it
+through the add-on grants below (addon_grant). 0.16.0: one operation writes, progress.write, raising one title's
+watched-episode count on the user's own AniList list; only Watchlists asks for it, and only after the user turned AniList
+sync on there. This module turns nothing on by itself. With no provider registered it
 reports exactly that, and every request is refused ("no_provider").
 
 Lifecycle (cinema_backends): on while the user has it on; turning it off removes its service (handles held by
@@ -38,7 +40,9 @@ REQUEST_LIMIT = 5.0      # seconds a provider has for one request (operations no
 REQUEST_LIMITS = {name: contract.budget(name) for name in contract.OPERATIONS}
 # The provider's own fixed refusal codes passed on as a safe `detail` (never a message, URL or response text).
 DETAILS = ('authentication_failed', 'permission_denied', 'rate_limited', 'network', 'service_error', 'bad_response', 'too_large',
-           'not_connected', 'needs_attention', 'not_found', 'changed', 'redirect')
+           'not_connected', 'needs_attention', 'not_found', 'changed', 'redirect', 'token_expired', 'stopped', 'cancelled',
+           # progress.write (0.16.0): nothing was sent, or AniList refused it ... and the one that says neither is known
+           'account_changed', 'changed_since_read', 'rejected', 'write_unconfirmed')
 MAX_PENDING = 8          # waiting requests at once
 MAX_KEPT = 32            # finished results kept for result()
 MAX_PROVIDERS = 8
@@ -120,8 +124,10 @@ class Accounts(object):
             providers.append(dict(provider=name, state='ok', **facts) if facts
                              else dict(provider=name, state='busy' if outcome == 'busy' else 'not_answering'))
         # foundation_only is False from 0.5.0: a provider (Premiumize) can be connected from Settings. Add-ons still do
-        # not use connections (no delegation), and history is never written.
-        return dict(contract='%s/%d' % (contract.CONTRACT, contract.MAJOR), foundation_only=False, history_writes=False,
+        # not use connections (no delegation). history_writes: whether a provider here can write watch progress at all
+        # (0.16.0: AniList's progress.write; nothing asks for it until the user turns sync on in Watchlists).
+        return dict(contract='%s/%d' % (contract.CONTRACT, contract.MAJOR), foundation_only=False,
+                    history_writes=any('progress.write' in (p.get('operations') or ()) for p in providers),
                     state='ready' if providers else 'no_providers', providers=providers,
                     operations=sorted(contract.OPERATIONS))
 

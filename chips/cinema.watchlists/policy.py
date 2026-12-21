@@ -5,12 +5,13 @@
 - Bindings are keyed by the work's identity (cinema_media_context.work_key), never by provider, source or title.
 - A destination that cannot take this fact (mapping missing or ambiguous, not connected, unavailable) gives NO intent and
   its reason. No other service is tried: no fallback, no broadcast.
-- Every intent is "held": no write capability exists, so nothing is ever sent. Intents are kept (bounded) to show.
+- An intent here is "held": what would be sent, kept (bounded) to show. Sending is sync.py's, only after the user turned it
+  on for that service (0.17.0): then a finished episode is "queued" there instead.
 
 `context` is cinema_media_context and `adapters` the adapter list, both given by backend.load()."""
 
 MAX_BINDINGS, MAX_RULES, MAX_INTENTS = 300, 8, 20
-HELD = 'Not sent: Watchlists has no write capability; tracking writes are not enabled in this version.'
+HELD = 'Not sent: %s'
 REASONS = dict(no_destination='No destination is chosen for this title.', none_chosen='Tracking is set to None for this title.',
                mapping_missing='This title has no identity this service needs.', mapping_ambiguous='Which entry of this service this is, is not certain.',
                not_connected='This service is not connected in Accounts & Services.', accounts_off='Accounts & Services is off.',
@@ -110,7 +111,7 @@ class Policy(object):
                             connection=self.reader.connection(adapter), reason=reason))
         out.sort(key=lambda s: (not s['recommended'], not s['compatible'], s['label']))
         return dict(suggestions=out, current=self.destination(ref) if ref else None,
-                    note='Suggestions only: nothing is sent anywhere, and connecting a service does not turn tracking on.')
+                    note='Choosing a service sends nothing by itself: finished episodes go there only while its sync is on (Lists, Sync).')
 
     # ---- intents (never sent) ----------------------------------------------------------------------------------------
     def intent(self, ref, destination, completed):
@@ -133,7 +134,10 @@ class Policy(object):
         if connection not in ('connected', 'unknown'):   # unknown: stored, not verified since start (never sent anyway)
             reason = connection if connection in REASONS else 'not_connected'
             return dict(state='none', reason=reason, service=target, message=REASONS[reason])
-        return dict(state='held', service=target, action='completed' if completed else 'progress', mapping=mapping, message=HELD)
+        why = '%s sync is off (Lists, Sync).' % adapter.label if adapter.writes else 'Cinema cannot send progress to %s.' % adapter.label
+        if adapter.writes and not completed:
+            why = 'the episode was not finished.'
+        return dict(state='held', service=target, action='completed' if completed else 'progress', mapping=mapping, message=HELD % why)
 
     def keep(self, intent):
         log = [i for i in ((self.stored() or {}).get('intents') or []) if isinstance(i, dict)]

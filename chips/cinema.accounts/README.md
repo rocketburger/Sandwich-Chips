@@ -27,6 +27,8 @@ What the cases show:
 - AniList: `account.status` ok `connected`; `watchlist.read` ok with the whole page expected: romaji titles by the
   preference, the userPreferred fallback where no romaji exists, and `next_part` from the unaired sequel; failed
   `bad_response`, `service_error` (500), `network` (redirect), `rate_limited` (429, last: it starts the cool-down).
+  `progress.read` ok; `progress.write` for another account refused with `account_changed`, nothing sent. The write itself,
+  its lost answers, retries and account switches: core `tests/test_progress_sync.py` (a modelled AniList).
 - Service major 2: `status` ok; `debrid_availability` and `watchlist_read` ok; an unknown provider and an operation
   the provider does not offer refused `not_supported`; bad arguments refused `invalid_request`; a provider failure
   failed `rate_limited`; an already-cancelled call expected refused `cancelled`; `addon_grant` with its preference Off
@@ -42,7 +44,7 @@ problem; a redirect stands in for `network`).
 
 Account provider (templates/cinema.account-template):
 
-- [x] **Ids only.** Lists are read by media type, status and page; debrid by 40-hex hashes; AniList's account is the
+- [x] **Ids only.** Lists are read by media type, status and page; progress is read and raised by AniList's own media id; debrid by 40-hex hashes; AniList's account is the
       Viewer id from its answer, never a typed name.
 - [x] **Every fact has a source.** Values are what Premiumize and AniList state (booleans, files, list entries); each
       answer is attributed to its provider by Accounts.
@@ -51,7 +53,7 @@ Account provider (templates/cinema.account-template):
 - [ ] **Budget declared.** Requests are bounded (10 s, under the contract's 12/15/30 s budgets) and the providers check
       `cancelled` before asking; but the major 2 service does not check its caller's `cancelled` before asking the
       provider (backend.py:159-169), so an already-cancelled call still sends its request.
-- [ ] **Pace declared.** AniList honours a 429's Retry-After (cool-down, at most 120 s); Premiumize has no spacing and
+- [ ] **Pace declared.** AniList honours a 429's Retry-After (cool-down, at most an hour); Premiumize has no spacing and
       no cool-down after a 429.
 - [ ] **Nothing kept from a withdrawn activation.** List and debrid reads refuse when cancelled or stopped, but
       `account.status` of all three providers answers a value (`unknown`, or Real-Debrid's `not_connected`) to a

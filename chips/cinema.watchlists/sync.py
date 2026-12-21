@@ -1,0 +1,880 @@
+"""Watchlists progress sync (0.17.0, 2026-12-21): the user's opt-in, what the service last said, a durable queue of finished
+episodes, and the explicit catch-up of episodes finished earlier. Accounts & Services holds the token, the fixed requests
+and the verified viewer; this module decides WHETHER, WHAT and WHEN, and never sees a token or a user id.
+
+Consent. Nothing is written unless the user turned sync on for that service here (bound to the account connected at that
+moment) AND the title's destination is that service (their choice on the title, or their rule). The account is known by
+Accounts' opaque binding. Everything queued names it; while another account is connected nothing is queued or sent, and
+what waits for the first account stays for it.
+
+Identity. A title is the service's own id as the video extension stated it on the INSTALLMENT (a season or cour entry), with
+that installment's own episode numbers. A title without that id is never matched by name, nor by another catalogue's
+numbering.
+
+What may be written: the entry's progress raised along an unbroken run of episodes finished here. An episode finished out of
+order waits ("gap"): the ones between are never marked watched. A lower or equal number is never written. The status is
+left as the user has it; only "move to watching" for a planned, paused or dropped title, when the user chooses it.
+
+What the service said (`seen`), per account and title: [progress, updated, status, floor, reset]. `updated` is the service's
+time of its last change, so an older answer never replaces a newer one. A progress that went DOWN (or a rewatch begun, or
+an entry removed) is the user's own reset: `floor` is its time and only episodes finished after it count. The first time a
+title is seen, `floor` is its last change there: an episode finished before that edit is asked about, never assumed.
+
+Sending. Read first, always (one read for up to BATCH titles), then one write per title with what was read as its
+condition; the intent is saved BEFORE the write. An answer that never came is "unconfirmed": at least UNCONFIRMED_S later
+the title is read again, and written again only if the read shows it was not applied and nobody changed it meanwhile.
+
+`context` and `adapters` are given by backend.load()."""
+import json
+import threading
+import time
+
+BATCH, SPACING_S = 10, 2.1             # titles read at once; between two requests (AniList states 30 a minute when degraded)
+RETRY_S, RETRY_MAX_S, UNCONFIRMED_S = 60, 3600, 60
+GAP_S, AIRS_S, REFRESH_S = 6 * 3600, 3600, 300
+MAX_ITEMS, MAX_EPISODES, MAX_QUEUE = 300, 400, 36000        # the queue's own share of this module's 64 KB
+MAX_SEEN, MAX_RECENT, MAX_ROWS, MAX_LOOKUPS = 250, 12, 100, 20
+MOVES = ('planning', 'paused', 'dropped', 'completed')      # statuses a write would contradict: the user is asked
+# Refusals of a write that mean it was never applied. Anything else leaves the outcome unknown.
+NOT_APPLIED = ('rate_limited', 'network', 'not_connected', 'needs_attention', 'authentication_failed', 'permission_denied', 'token_expired',
+               'account_changed', 'changed_since_read', 'changed', 'not_found', 'rejected', 'service_error', 'bad_response', 'busy', 'stopped',
+               'not_supported', 'provider_unavailable', 'no_provider', 'unknown_operation', 'invalid_arguments')
+SIGN_IN = ('not_connected', 'needs_attention', 'authentication_failed', 'permission_denied', 'token_expired')
+
+
+def extend(base, episodes):
+    """The last episode of the unbroken run that continues `base` (base itself when the next one is not there)."""
+    while base + 1 in episodes:
+        base += 1
+    return base
+
+
+def place(have, episodes):
+    """The episode a series was watched up to on this device: continuing what is known (`have`); with nothing known, the
+    run from episode 1, or the latest finished one when the viewer began in the middle. None when nothing is known."""
+    if have:
+        return extend(have, episodes)
+    return extend(0, episodes) or (max(episodes) if episodes else None)
+
+
+class Sync(object):
+    def __init__(self, stored, store, reader, known, policy, history=lambda: None, resolver=None, clock=time.time, monotonic=time.monotonic):
+        """history(): Cinema's cinema.viewing-history entries, or None (an older Cinema). resolver(ids) -> the media
+        reference a video extension states for exactly these ids, or None."""
+        self.stored, self.store, self.reader, self.known, self.policy = stored, store, reader, known, policy
+        self.history, self.resolver, self.clock, self.monotonic = history, resolver, clock, monotonic
+        self.lock = threading.RLock()                 # memory and storage only: never held over a request
+        self.stopping, self.wait = threading.Event(), None
+        self.awake, self.due, self.last, self.busy = threading.Event(), 0.0, None, False
+        self.revision, self.problem, self.hold = 0, None, {}
+        self.wanted, self.read_at = {}, {}            # titles Home follows, to be read again now and then
+        self.preview, self.previews, self.asked = None, 0, None
+        data = self.stored() or {}
+        raw = data.get('queue')
+        self.queue = raw if isinstance(raw, dict) else {}
+        raw = data.get('seen')
+        self.seen = raw if isinstance(raw, dict) else {}
+        raw = data.get('synced')
+        self.recent = raw if isinstance(raw, list) else []
+        for item in [i for by in self.queue.values() for held in by.values() for i in held.values()]:
+            if item.get('sent'):                      # a write was under way when Cinema ended: read before anything
+                item.update(state='unconfirmed', next=max(item.get('next') or 0, item['sent'][1] + UNCONFIRMED_S))
+
+    # ---- the user's choice -------------------------------------------------------------------------------------------
+    def settings(self):
+        raw = (self.stored() or {}).get('sync')
+        return {k: v for k, v in raw.items() if isinstance(v, dict) and isinstance(v.get('account'), str)} if isinstance(raw, dict) else {}
+
+    def adapter(self, service):
+        """The service as Accounts declares it now, or (Accounts off, starting or signed out) as it was when turned on."""
+        found = self.known.get(service)
+        if found is not None and getattr(found, 'writes', False):
+            return found
+        kept = self.settings().get(service)
+        return adapters.Declared(service, kept['label'], dict(namespace=kept['ns'], media_types=[kept['kind']], writes=True)) if kept else None
+
+    def account(self, service, max_age=0):
+        adapter = self.adapter(service)
+        return self.reader.binding(adapter, max_age) if adapter is not None else (None, 'not_available')
+
+    def turn(self, service, on):
+        adapter = self.adapter(service)
+        if adapter is None:
+            raise ValueError('unknown_service')
+        settings = self.settings()
+        if on:
+            account, code = self.reader.binding(adapter)
+            if account is None:
+                raise ValueError(code)
+            settings[service] = dict(on=True, account=account, since=int(self.clock()), ns=adapter.namespaces[0], kind=adapter.kinds[0], label=adapter.label)
+        elif service in settings:
+            settings[service] = dict(settings[service], on=False)
+        self.store('sync', settings)
+        self.preview = None
+        self._changed(wake=True)
+
+    # ---- memory and storage --------------------------------------------------------------------------------------------
+    def _changed(self, wake=False):
+        self.revision += 1
+        if wake:
+            self.awake.set()
+
+    def items(self, service, account):
+        return self.queue.get(service, {}).get(account, {})
+
+    def _save_queue(self):
+        """Persist the queue; True when it is saved. A full store first gives up remembered answers (`seen`: a read brings
+        them back), never a waiting episode."""
+        with self.lock:
+            for service in list(self.queue):
+                self.queue[service] = {a: held for a, held in self.queue[service].items() if held}
+                if not self.queue[service]:
+                    del self.queue[service]
+            for attempt in (0, 1):
+                try:
+                    self.store('queue', self.queue)
+                    self.problem = None
+                    return True
+                except Exception:
+                    if attempt:
+                        break
+                    self._trim_seen(0)
+                    try:
+                        self.store('seen', self.seen)
+                    except Exception:
+                        break
+            self.problem = 'not_saved'
+            return False
+
+    def _trim_seen(self, limit):
+        for service, accounts in self.seen.items():
+            for account, rows in accounts.items():
+                held = self.items(service, account)
+                loose = [m for m in rows if m not in held and not rows[m][4]]       # a reset the user made is kept longest
+                for media in loose[:max(0, len(rows) - limit)]:
+                    del rows[media]
+                for media in [m for m in rows if m not in held][:max(0, len(rows) - max(limit, 60))]:
+                    del rows[media]
+
+    # ---- what the service said -----------------------------------------------------------------------------------------
+    def row(self, service, account, media):
+        with self.lock:
+            found = self.seen.get(service, {}).get(account, {}).get(str(media))
+            return list(found) if found else None
+
+    def observe(self, service, account, facts, save=True):
+        """One answer about one title ({media_id, listed, status, progress, updated}): the row that now stands. An answer
+        older than the last one changes nothing (the last one is returned)."""
+        media, updated = str(facts['media_id']), facts.get('updated') or 0
+        progress, status = facts['progress'], facts.get('status') or ''
+        with self.lock:
+            rows = self.seen.setdefault(service, {}).setdefault(account, {})
+            old = rows.get(media)
+            if old and status and old[2] and (updated < old[1] or (updated == old[1] and progress < old[0])):
+                return list(old)
+            if old is None:
+                new = [progress, updated, status, updated, 1 if status == 'repeating' else 0]
+            elif progress < old[0] or (status == 'repeating' and old[2] != 'repeating') or (not status and old[2]):
+                new = [progress, updated, status, updated or int(self.clock()), 1]
+            else:
+                new = [progress, updated, status, old[3], old[4]]
+            if new != old:
+                rows.pop(media, None)
+                rows[media] = new
+                self._changed()
+                if save:
+                    self.save_seen()
+            return list(new)
+
+    def save_seen(self):
+        with self.lock:
+            self._trim_seen(MAX_SEEN)
+            try:
+                self.store('seen', self.seen)
+            except Exception:
+                pass                                 # only remembered answers: the next read brings them back
+
+    # ---- finished here -------------------------------------------------------------------------------------------------
+    def finished(self):
+        """{"namespace:id": {episode: time (0: not recorded)}} of the episodes finished in Cinema, from its own viewing
+        history; {} when the user turned local progress off, None when this Cinema has no such history."""
+        entries = self.history()
+        if entries is None:
+            return None
+        out = {}
+        if (self.stored() or {}).get('local_progress', 'followed') != 'followed':
+            return out
+        for entry in entries:
+            if entry.get('state') == 'finished' and type(entry.get('episode')) is int:
+                for pair in entry['ids'].items():
+                    out.setdefault('%s:%s' % pair, {})[entry['episode']] = entry.get('at') or 0
+        return out
+
+    def _known(self, service, ids, finished):
+        """(row or None, {episode: time} that counts after it) for one installment on `service`."""
+        adapter = self.adapter(service)
+        media = (ids or {}).get(adapter.namespaces[0]) if adapter is not None else None
+        episodes = {}
+        for pair in (ids or {}).items():
+            episodes.update((finished or {}).get('%s:%s' % pair) or {})
+        if media is None:
+            return None, episodes
+        account = self.account(service, 1.0)[0] or (self.settings().get(service) or {}).get('account')
+        row = self.row(service, account, media) if account else None
+        with self.lock:
+            waiting = {n: at for n, at in (self.items(service, account).get(str(media)) or {}).get('e', [])} if account else {}
+        if row and row[4]:
+            episodes = {n: at for n, at in episodes.items() if at > row[3]}
+            waiting = {n: at for n, at in waiting.items() if at > row[3]}
+        episodes = dict(episodes)
+        episodes.update(waiting)
+        return row, episodes
+
+    def watched(self, ids, have, finished):
+        """How far one installment was watched, from what this device kept (`have`), its finished episodes and what the
+        service said, whichever is further; after a reset on the service, from that reset on."""
+        row, episodes = None, {}
+        for adapter in self.known.values():
+            if getattr(adapter, 'writes', False) and adapter.namespaces[0] in (ids or {}):
+                row, episodes = self._known(adapter.id, ids, finished)
+                break
+        else:
+            for pair in (ids or {}).items():
+                episodes.update((finished or {}).get('%s:%s' % pair) or {})
+        if row and row[4]:
+            have = None
+        return place(max(have or 0, row[0] if row else 0), episodes)
+
+    def run_of(self, ids, finished):
+        """The unbroken run of one installment: from what the service confirmed (or its start), nothing skipped."""
+        for adapter in self.known.values():
+            if getattr(adapter, 'writes', False) and adapter.namespaces[0] in (ids or {}):
+                row, episodes = self._known(adapter.id, ids, finished)
+                return extend(row[0] if row else 0, episodes)
+        return extend(0, (finished or {}).get(next(('%s:%s' % p for p in (ids or {}).items()), ''), {}))
+
+    def overlay(self, service, entry, finished):
+        """A list entry the service just answered -> (its progress, never an answer older than one already seen; that number
+        continued by the episodes finished here since; the waiting item's word or None)."""
+        progress, media = entry['progress'], str(entry['media_id'])
+        adapter = self.known.get(service)
+        if adapter is None:
+            return progress, progress, None
+        if getattr(adapter, 'writes', False):
+            account = self.account(service, 1.0)[0]
+            if account is not None:
+                row = self.observe(service, account, dict(entry, listed=True), save=False)
+                if row[2]:
+                    progress = row[0]
+                _, episodes = self._known(service, {adapter.namespaces[0]: media}, finished)
+                floor = row[3]
+                with self.lock:
+                    item = self.items(service, account).get(media)
+                    waiting = {n for n, _ in item['e']} if item else set()
+                    word = item['state'] if item else None
+                return progress, extend(progress, {n for n, at in episodes.items() if at > floor or n in waiting}), word
+        if type(entry.get('updated')) is not int:
+            return progress, progress, None          # without the service's own time an earlier viewing is not told from a later one
+        local = (finished or {}).get('%s:%s' % (adapter.namespaces[0], media)) or {}
+        return progress, extend(progress, {n for n, at in local.items() if at > entry['updated']}), None
+
+    # ---- the queue -----------------------------------------------------------------------------------------------------
+    def completed(self, ref, destination):
+        """An episode was watched through, in a session whose destination was `destination`. The intent kept to show when sync
+        is on for that service ({state: queued | held ...}), else None (Watchlists' policy says why nothing is sent)."""
+        service = (destination or {}).get('destination')
+        settings = self.settings().get(service) if isinstance(service, str) else None
+        if not ref or not settings or not settings.get('on'):
+            return None
+        mapping, _problem = self.adapter(service).map(ref)
+        if mapping is None:
+            return None
+        base = dict(service=service, action='completed', mapping=mapping)
+        film = mapping['episode'] is None and ref['kind'] == 'movie'
+        number = 1 if film else mapping['episode']
+        if not number or (ref.get('episode') or {}).get('special'):
+            return dict(base, state='held', reason='numbering', message=REASON['numbering'])
+        account = self.account(service)[0] or self.reader.last_account.get(service)
+        if account is not None and account != settings['account']:
+            return dict(base, state='held', reason='account_changed', message=REASON['account_changed'])
+        part = ref.get('installment') or {}
+        title = part.get('label') or (ref.get('work') or {}).get('label') or ref.get('label')
+        if not self._add(service, settings['account'], mapping['media_id'], {number: int(self.clock())}, title=title, film=film):
+            return dict(base, state='held', reason='queue_full', message=REASON['queue_full'])
+        return dict(base, state='queued', message='Waiting to be sent to %s.' % settings['label'])
+
+    def _add(self, service, account, media, episodes, title=None, film=False, **more):
+        with self.lock:
+            held = self.queue.setdefault(service, {}).setdefault(account, {})
+            old = held.get(str(media))
+            before = dict(old) if old else None
+            item = old if old is not None else dict(e=[], tries=0)      # the SAME item: a write of it may be under way
+            item.update(state='pending', reason=None, next=0)
+            merged = {n: at for n, at in item['e']}
+            for n, at in episodes.items():
+                merged[n] = max(at, merged.get(n) or 0)
+            item['e'] = [[n, merged[n]] for n in sorted(merged)]
+            if title:
+                item['t'] = title[:120]
+            if film:
+                item['film'] = True
+            item.update(more)
+            if item.get('sent'):
+                item.update(state='unconfirmed', next=item['sent'][1] + UNCONFIRMED_S)
+            total = sum(len(h) for by in self.queue.values() for h in by.values()) + (0 if old else 1)
+            held[str(media)] = item
+            if total > MAX_ITEMS or len(item['e']) > MAX_EPISODES or len(json.dumps(self.queue)) > MAX_QUEUE:
+                if before:
+                    item.clear()
+                    item.update(before)
+                else:
+                    del held[str(media)]
+                self.problem = 'queue_full'
+                self._changed()
+                return False
+            self._save_queue()                       # not saved: kept in memory, said (`problem`), saved with the next change
+            self._changed(wake=True)
+            return True
+
+    def act(self, service, media, action):
+        """The user's choice for one waiting title: retry | send (despite an edit there) | start (move it to watching) |
+        discard."""
+        with self.lock:
+            settings = self.settings().get(service) or {}
+            held = self.items(service, settings.get('account'))
+            item = held.get(str(media))
+            if item is None:
+                raise ValueError('not_found')
+            if action == 'discard':
+                del held[str(media)]
+            else:
+                item.update(state='pending', next=0, reason=None)
+                if item.get('sent') and action == 'retry':
+                    item.update(state='unconfirmed', next=item['sent'][1] + UNCONFIRMED_S)
+                if action in ('send', 'start'):
+                    item['force'] = True
+                    item.pop('expect', None)
+                    item.pop('sent', None)
+                if action == 'start':
+                    item['start'] = True
+            self.hold.pop(service, None)
+            self._save_queue()
+            self._changed(wake=True)
+
+    def discard_others(self, service):
+        """Forget what waits for accounts other than the one sync is on for (the user's own choice)."""
+        with self.lock:
+            mine = (self.settings().get(service) or {}).get('account')
+            by = self.queue.get(service, {})
+            for account in [a for a in by if a != mine]:
+                del by[account]
+            self._save_queue()
+            self._changed()
+
+    # ---- one title's decision (pure) ---------------------------------------------------------------------------------------
+    @staticmethod
+    def decide(item, remote, row):
+        """What to do for one waiting title, given the service's answer now and its row: (done | drop | wait | review |
+        write, reason or target)."""
+        episodes = {n: at for n, at in item['e']}
+        base = row[0]
+        if row[4]:
+            episodes = {n: at for n, at in episodes.items() if at > row[3]}
+            if not episodes:
+                return 'drop', 'reset'
+        ahead = {n: at for n, at in episodes.items() if n > base}
+        if not ahead:
+            return 'done', base
+        sent = item.get('sent')
+        if sent and (remote['updated'] or 0) != sent[2]:
+            return 'review', 'edited_after'          # the entry changed after our unanswered write, and not to what it asked
+        expect = item.get('expect')
+        if expect and expect != [remote['progress'], remote['updated'] or 0, remote['status'] or '']:
+            return 'review', 'changed'
+        if item.get('film') and remote['total'] not in (None, 1):
+            return 'review', 'numbering'
+        target = extend(base, ahead)
+        if target == base:
+            return 'wait', 'gap'
+        if not item.get('force') and any(at <= row[3] for n, at in ahead.items() if n <= target):
+            return 'review', 'edited_after'
+        if remote['total'] and max(ahead) > remote['total']:
+            return 'review', 'numbering'
+        if remote['aired'] is not None and target > remote['aired']:
+            return 'wait', 'not_aired'
+        if remote['status'] in MOVES and not item.get('start'):
+            return 'review', 'status'
+        return 'write', target
+
+    # ---- the worker --------------------------------------------------------------------------------------------------------
+    def run(self, stopping):
+        self.stopping = stopping
+        self.awake.set()
+        while not stopping.is_set():
+            if self.awake.is_set() or self.clock() >= self.due:
+                self.busy = True
+                self.awake.clear()
+                try:
+                    delay = self.step()
+                except Exception:                    # never the end of the worker: what waits is stored
+                    delay = RETRY_S
+                self.due = self.clock() + delay
+                self.busy = False
+            stopping.wait(0.25)
+
+    def working(self):
+        """A pass is running or about to."""
+        return self.busy or self.awake.is_set() or bool(self.asked)
+
+    def _pace(self):
+        """At least SPACING_S between two requests of this module. False when it is stopping."""
+        left = SPACING_S - (self.monotonic() - self.last) if self.last is not None else 0
+        if left > 0:
+            (self.wait or self.stopping.wait)(left)
+        self.last = self.monotonic()
+        return not self.stopping.is_set()
+
+    def step(self):
+        """One pass: an asked-for preview, what is due, then a refresh of what Home follows. Seconds until the next pass."""
+        if self.asked:
+            self._preview()
+        delay = 900.0
+        for service, settings in self.settings().items():
+            if settings.get('on'):
+                delay = min(delay, self._flush(service, settings))
+        self._refresh()
+        return max(1.0, delay)
+
+    def _held(self, service, reason, code):
+        """No request is of use now: say why, and when it is tried again."""
+        tries = (self.hold.get(service) or {}).get('tries', 0) + 1
+        wait = RETRY_S if reason == 'rate_limited' else min(RETRY_MAX_S, RETRY_S * 2 ** (tries - 1))
+        self.hold[service] = dict(reason=reason, code=code, until=self.clock() + wait, tries=tries)
+        self._changed()
+        return wait
+
+    def _flush(self, service, settings):
+        account = settings['account']
+        with self.lock:
+            if self.problem == 'not_saved':
+                self._save_queue()
+            items = self.items(service, account)
+            if not items:
+                return 900.0
+        now = self.clock()
+        hold = self.hold.get(service)
+        if hold and now < hold['until']:
+            return hold['until'] - now
+        adapter = self.adapter(service)
+        if self.reader.connection(adapter) not in adapters.USABLE:
+            return 15.0                              # signed out, or Accounts off: local questions only, nothing is sent
+        current, _code = self.reader.binding(adapter)
+        if current != account:
+            return 15.0                              # another account: its owner's episodes wait for it
+        with self.lock:
+            due = [m for m, i in items.items() if i['state'] != 'review' and (i.get('next') or 0) <= now][:BATCH]
+            later = [i.get('next') or 0 for m, i in items.items() if i['state'] != 'review' and m not in due]
+        if not due:
+            return max(1.0, min(later) - now) if later else 900.0
+        if not self._pace():
+            return 1.0
+        outcome, value = self.reader.progress(adapter, adapter.kinds[0], [int(m) for m in due], self.stopping.is_set)
+        if outcome != 'ok':
+            if value in SIGN_IN:
+                self._changed()
+                return 15.0                          # Accounts now says so itself (connection): kept, not retried
+            if value in adapters.LOCAL_BUSY:
+                return 5.0                           # Accounts itself is occupied: nothing was asked of the service
+            return self._held(service, 'rate_limited' if value == 'rate_limited' else 'network', value)
+        if value['account'] != account:
+            return 15.0
+        self.hold.pop(service, None)
+        found = {str(e['media_id']): e for e in value['entries']}
+        for media in due:
+            if self.stopping.is_set():
+                return 1.0
+            again = self._one(service, account, adapter, media, found.get(media))
+            if again is not None:
+                return again                         # the service or the connection stopped answering: the rest wait
+        return 1.0
+
+    def _mark(self, item, state, reason=None, wait=0):
+        item.update(state=state, reason=reason, next=int(self.clock() + wait) if wait else 0)
+        self._save_queue()
+        self._changed()
+
+    def _one(self, service, account, adapter, media, remote):
+        """One title of a read batch. None to go on, or the seconds to wait before anything else is sent."""
+        with self.lock:
+            item = self.items(service, account).get(media)
+            if item is None or item['state'] == 'review':
+                return None
+            if remote is None:
+                self._mark(item, 'review', 'not_found')
+                return None
+            row = self.observe(service, account, remote, save=False)
+            if not item.get('t') and remote.get('title'):
+                item['t'] = remote['title'][:120]
+            step, what = self.decide(item, remote, row)
+            if step in ('done', 'drop'):
+                self._settle(service, account, media, item, row, dropped=step == 'drop')
+                return None
+            if step == 'wait':
+                self._mark(item, 'gap' if what == 'gap' else 'waiting', what, GAP_S if what == 'gap' else AIRS_S)
+                return None
+            if step == 'review':
+                item.pop('sent', None)
+                self._mark(item, 'review', what)
+                return None
+            # Saved before it is sent: after a crash or a lost answer the title is read before it could be sent again.
+            item.update(state='sending', reason=None, sent=[what, int(self.clock()), remote['updated'] or 0])
+            if not self._save_queue():
+                item.pop('sent')
+                item['state'] = 'pending'
+                return RETRY_S
+            args = dict(account=account, media_type=adapter.kinds[0], media_id=int(media), progress=what, start=bool(item.get('start')) and remote['status'] in MOVES,
+                        expect={k: remote[k] for k in ('listed', 'status', 'progress', 'updated')})
+            self._changed()
+        if not self._pace():
+            with self.lock:
+                item.pop('sent', None)
+                self._mark(item, 'pending')
+            return 1.0
+        outcome, value = self.reader.write(adapter, args, self.stopping.is_set)
+        with self.lock:
+            if outcome == 'ok':
+                item.pop('sent', None)
+                row = self.observe(service, account, dict(value, listed=True), save=False)
+                self._settle(service, account, media, item, row)
+                return None
+            if value not in NOT_APPLIED:
+                item['tries'] = item.get('tries', 0) + 1
+                item['sent'] = [what, int(self.clock()), remote['updated'] or 0]
+                self._mark(item, 'unconfirmed', 'unconfirmed', min(RETRY_MAX_S, UNCONFIRMED_S * 2 ** (item['tries'] - 1)))
+                return None
+            item.pop('sent', None)
+            if value == 'rejected':
+                self._mark(item, 'review', 'rejected')
+                return None
+            if value == 'not_found':
+                self._mark(item, 'review', 'not_found')
+                return None
+            item['tries'] = item.get('tries', 0) + 1
+            if value == 'changed_since_read':
+                self._mark(item, 'retry', 'changed', 5)      # read again; if the user edited it, the next decision says so
+                return None
+            self._mark(item, 'pending')
+            if value in SIGN_IN + ('account_changed', 'changed'):
+                return 15.0
+            if value in adapters.LOCAL_BUSY:
+                return 5.0
+            item['state'] = 'retry'
+            return self._held(service, 'rate_limited' if value == 'rate_limited' else 'network', value)
+
+    def _settle(self, service, account, media, item, row, dropped=False):
+        """The service has this many now: what it covers is done (or the user's reset stands); a later run keeps waiting."""
+        floor = row[3] if row[4] else 0
+        left = [[n, at] for n, at in item['e'] if n > row[0] and (not row[4] or at > floor)]
+        if not dropped:
+            self.recent = ([dict(s=service, t=item.get('t'), p=row[0], at=int(self.clock()))] + self.recent)[:MAX_RECENT]
+            try:
+                self.store('synced', self.recent)
+            except Exception:
+                pass
+        for key in ('sent', 'expect', 'force', 'start'):
+            item.pop(key, None)
+        item.update(e=left, tries=0)
+        if left and extend(row[0], {n for n, _ in left}) > row[0]:
+            self._mark(item, 'pending')              # finished while the last one was being sent: next in turn
+        elif left:
+            self._mark(item, 'gap', 'gap', GAP_S)
+        else:
+            self.items(service, account).pop(media, None)
+            self._save_queue()
+            self._changed()
+        self.save_seen()
+
+    def want(self, ids_list):
+        """The installments of what Home follows: read again now and then, so progress made elsewhere moves Home too."""
+        for adapter in self.known.values():
+            if getattr(adapter, 'writes', False):
+                media = [i[adapter.namespaces[0]] for i in ids_list if (i.get(adapter.namespaces[0]) or '').isdigit()]
+                with self.lock:
+                    self.wanted.setdefault(adapter.id, {}).update((m, True) for m in media)
+                if any(self.clock() - self.read_at.get((adapter.id, m), 0) > REFRESH_S for m in media):
+                    self.awake.set()
+
+    def _refresh(self):
+        for service in list(self.wanted):
+            adapter = self.known.get(service)
+            with self.lock:
+                stale = [m for m in self.wanted[service] if self.clock() - self.read_at.get((service, m), 0) > REFRESH_S][:50]
+                self.wanted[service] = {}
+            hold = self.hold.get(service)
+            if not stale or adapter is None or (hold and self.clock() < hold['until']) or self.reader.connection(adapter) not in adapters.USABLE or not self._pace():
+                continue
+            for m in stale:
+                self.read_at[(service, m)] = self.clock()     # asked: not again for REFRESH_S, whatever the answer
+            outcome, value = self.reader.progress(adapter, adapter.kinds[0], [int(m) for m in stale], self.stopping.is_set)
+            if outcome == 'ok':
+                before = self.revision
+                for entry in value['entries']:
+                    self.observe(service, value['account'], entry, save=False)
+                if self.revision != before:
+                    self.save_seen()
+            elif value == 'rate_limited':
+                self._held(service, 'rate_limited', value)
+
+    # ---- catch-up: episodes finished earlier, previewed, then chosen ---------------------------------------------------------
+    def ask_preview(self, service):
+        settings = self.settings().get(service) or {}
+        if not settings.get('on'):
+            raise ValueError('sync_off')
+        with self.lock:
+            self.previews += 1
+            self.preview = dict(id='p%d' % self.previews, service=service, account=settings['account'], state='running', rows=[], skipped=[], code=None)
+            self.asked = self.preview
+            self._changed(wake=True)
+        return self.preview['id']
+
+    def _candidates(self, adapter):
+        """{media id: {e: {episode: time or 0}, works, title, unfinished}} of everything finished here that names a title of
+        this service, and [(title, reason)] of what does not. From Cinema's viewing history, Watchlists' own older record of
+        followed series (its highest finished episode, without a time) and older intents ("completed" only)."""
+        ns, out, skipped = adapter.namespaces[0], {}, {}
+        labels = {k: f.get('label') for k, f in ((self.stored() or {}).get('follows') or {}).items() if isinstance(f, dict)}
+        found = lambda media: out.setdefault(str(media), dict(e={}, works=set(), title=None, unfinished=False, film=False, ids={}))
+        for entry in self.history() or []:
+            label = labels.get(entry.get('work'))
+            if not (entry['ids'].get(ns) or '').isdigit():
+                key = entry.get('work') or context.key(entry['ids'])
+                if entry['state'] == 'finished':
+                    skipped[key] = (label or key, 'mapping')
+                continue
+            one = found(entry['ids'][ns])
+            one['ids'] = dict(entry['ids'])
+            one['title'] = one['title'] or label
+            if entry.get('work'):
+                one['works'].add(entry['work'])
+            if entry['state'] != 'finished':
+                one['unfinished'] = True
+            else:
+                one['film'] = entry['episode'] is None
+                one['e'][entry['episode'] or 1] = entry.get('at') or 0
+        for work, per in ((self.stored() or {}).get('progress') or {}).items():
+            for part, number in (per.items() if isinstance(per, dict) else ()):
+                ids = dict(p.split(':', 1) for p in str(part).split('|') if ':' in p)
+                if type(number) is not int or number < 1:
+                    continue
+                if not (ids.get(ns) or '').isdigit():
+                    skipped.setdefault(work, (labels.get(work) or work, 'mapping'))
+                    continue
+                one = found(ids[ns])
+                one['works'].add(work)
+                one['ids'] = one['ids'] or ids
+                one['title'] = one['title'] or labels.get(work)
+                one['e'].setdefault(number, 0)
+        for intent in (self.stored() or {}).get('intents') or []:
+            mapping = intent.get('mapping') if isinstance(intent, dict) and intent.get('state') == 'held' and intent.get('service') == adapter.id \
+                and intent.get('action') == 'completed' else None
+            if isinstance(mapping, dict) and str(mapping.get('media_id') or '').isdigit() and type(mapping.get('episode')) is int and mapping['episode'] > 0:
+                one = found(mapping['media_id'])
+                one['ids'] = one['ids'] or {ns: str(mapping['media_id'])}
+                one['e'].setdefault(mapping['episode'], 0)
+        return out, list(skipped.values())
+
+    def _allowed(self, adapter, one):
+        """None when the user's choices send this title here, else the reason: excluded | other_destination | no_opt_in |
+        series_unknown (a choice exists for some series, and which series this belongs to is not known)."""
+        bindings = self.policy.bindings()
+        keys = one['works'] | ({context.key(one['ids'])} if one['ids'] else set())
+        bound = {bindings[k] for k in keys if k in bindings}
+        if one.get('ref'):
+            bound |= {bindings[k] for k in (context.work_key(one['ref']),) if k in bindings}
+        if 'none' in bound:
+            return 'excluded'
+        if adapter.id in bound and len(bound) == 1:
+            return None
+        if bound:
+            return 'other_destination'
+        if not one['works'] and not one.get('ref') and bindings:
+            return 'series_unknown'
+        rules = [r['destination'] for r in self.policy.rules() if r['classification'] in adapter.kinds[:1]]   # read as that kind by its id: stated
+        return None if adapter.id in rules else 'excluded' if 'none' in rules else 'other_destination' if rules else 'no_opt_in'
+
+    def _preview(self):
+        job, self.asked = self.asked, None
+        adapter = self.adapter(job['service'])
+
+        def end(state, code=None):
+            with self.lock:
+                if self.preview is job:
+                    job.update(state=state, code=code)
+                    self._changed()
+        current, code = self.reader.binding(adapter)
+        if current != job['account']:
+            return end('failed', code or 'account_changed')
+        candidates, skipped = self._candidates(adapter)
+        skip = lambda one, reason: skipped.append((one['title'] or '%s #%s' % (adapter.label, one['media']), reason))
+        lookups, chosen = 0, []
+        for media, one in candidates.items():
+            one['media'] = media
+            if not one['e']:
+                skip(one, 'no_completion')
+                continue
+            reason = self._allowed(adapter, one)
+            if reason == 'series_unknown' and self.resolver is not None and lookups < MAX_LOOKUPS and not self.stopping.is_set():
+                lookups += 1
+                one['ref'] = self.resolver(one['ids'])
+                one['title'] = one['title'] or ((one['ref'] or {}).get('label'))
+                reason = self._allowed(adapter, one)
+            if reason:
+                skip(one, reason)
+            else:
+                chosen.append(one)
+        rows = []
+        for start in range(0, len(chosen), 50):
+            part = chosen[start:start + 50]
+            if self.stopping.is_set() or not self._pace():
+                return end('failed', 'stopped')
+            outcome, value = self.reader.progress(adapter, adapter.kinds[0], [int(o['media']) for o in part], self.stopping.is_set)
+            if outcome != 'ok' or value['account'] != job['account']:
+                if value == 'rate_limited':
+                    self._held(adapter.id, 'rate_limited', value)
+                return end('failed', value if outcome != 'ok' else 'account_changed')
+            found = {str(e['media_id']): e for e in value['entries']}
+            for one in part:
+                remote = found.get(one['media'])
+                if remote is None:
+                    skip(one, 'not_found')
+                    continue
+                one['title'] = remote['title'] or one['title']
+                row = self.observe(adapter.id, job['account'], remote, save=False)
+                made = self._row(one, remote, row)
+                if isinstance(made, str):
+                    skip(one, made)
+                else:
+                    rows.append(made)
+        self.save_seen()
+        rows.sort(key=lambda r: (bool(r['cautions']), (r['title'] or '').lower()))
+        with self.lock:
+            for index, made in enumerate(rows):
+                made['id'] = 'r%d' % index
+            job.update(rows=rows[:MAX_ROWS], more=max(0, len(rows) - MAX_ROWS), skipped=skipped)
+        end('ready')
+
+    def _row(self, one, remote, row):
+        """One previewed title, or why it is not offered."""
+        with self.lock:
+            waiting = {n for n, _ in (self.items(self.preview['service'], self.preview['account']).get(one['media']) or {}).get('e', [])}
+        episodes = {n: at for n, at in one['e'].items() if n not in waiting}
+        if not episodes:
+            return 'queued'
+        if row[4]:
+            episodes = {n: at for n, at in episodes.items() if at > row[3]}
+            if not episodes:
+                return 'reset'
+        base = row[0]
+        ahead = {n: at for n, at in episodes.items() if n > base}
+        if not ahead:
+            return 'up_to_date'
+        if remote['total'] and max(ahead) > remote['total'] or one['film'] and remote['total'] not in (None, 1):
+            return 'numbering'
+        target = extend(base, ahead)
+        if target == base:
+            return 'gap'
+        if remote['aired'] is not None and target > remote['aired']:
+            return 'numbering'
+        run = {n: at for n, at in ahead.items() if n <= target}
+        cautions = [c for c, on in (('status', remote['status'] in MOVES), ('edited_after', any(0 < at <= row[3] for at in run.values())),
+                                    ('no_date', any(not at for at in run.values()))) if on]
+        return dict(media=one['media'], title=one['title'] or 'Title %s' % one['media'], frm=base, to=target, status=remote['status'], listed=remote['listed'],
+                    total=remote['total'], cautions=cautions, later=len(ahead) - len(run), run=run, film=one['film'],
+                    expect=[remote['progress'], remote['updated'] or 0, remote['status'] or ''])
+
+    def apply(self, preview, picks):
+        """Queue exactly the rows the user chose, for the account the preview was made for and only while each title still is
+        as it was shown (the queue reads it again before it writes)."""
+        with self.lock:
+            job = self.preview
+            if job is None or job['id'] != preview or job['state'] != 'ready':
+                raise ValueError('preview_gone')
+            settings = self.settings().get(job['service']) or {}
+            if not settings.get('on') or settings.get('account') != job['account'] or self.account(job['service'])[0] != job['account']:
+                raise ValueError('account_changed')
+            rows = {r['id']: r for r in job['rows']}
+            if not picks or not all(p in rows for p in picks):
+                raise ValueError('invalid_request')
+            queued = 0
+            for pick in picks:
+                r = rows[pick]
+                if not self._add(job['service'], job['account'], r['media'], r['run'], title=r['title'], film=r['film'], force=True,
+                                 start='status' in r['cautions'], expect=r['expect']):
+                    break
+                queued += 1
+            self.preview = None
+            self._changed(wake=True)
+            return queued
+
+    # ---- what the page shows --------------------------------------------------------------------------------------------------
+    def view(self, service=None):
+        """The Sync screen's facts: words are the page's. No account binding, id of a person or token is in it."""
+        writers = [a for a in self.known.values() if getattr(a, 'writes', False)]
+        settings = self.settings()
+        ids = [a.id for a in writers] + [s for s in settings if s not in [a.id for a in writers]]
+        service = service if service in ids else (ids[0] if ids else None)
+        if service is None:
+            return dict(service=None, services=[], revision=self.revision)
+        adapter, mine = self.adapter(service), settings.get(service) or {}
+        account, code = self.reader.binding(adapter)
+        connection = self.reader.connection(adapter)
+        with self.lock:
+            held = self.items(service, mine.get('account')) if mine else {}
+            others = sum(len(h) for a, h in self.queue.get(service, {}).items() if a != mine.get('account'))
+            hold = self.hold.get(service)
+            waiting = [dict(media=m, title=i.get('t') or 'Title %s' % m, state=i['state'], reason=i.get('reason'), episodes=[n for n, _ in i['e']][:60],
+                            count=len(i['e'])) for m, i in list(held.items())[:100]]
+            job = self.preview if self.preview and self.preview['service'] == service else None
+            shown = dict(id=job['id'], state=job['state'], code=job['code'], more=job.get('more', 0),
+                         rows=[{k: r[k] for k in ('id', 'title', 'frm', 'to', 'status', 'listed', 'cautions', 'later')} for r in job['rows']],
+                         skipped=[dict(title=str(t)[:120], reason=r) for t, r in job['skipped'][:100]], skipped_total=len(job['skipped'])) if job else None
+            return dict(service=service, label=adapter.label, services=[dict(id=s, label=self.adapter(s).label) for s in ids], connection=connection, code=code,
+                        on=bool(mine.get('on')), since=mine.get('since'), other_account=bool(mine and account and account != mine['account']),
+                        waiting=waiting, total=len(held), others=others, problem=self.problem, preview=shown, revision=self.revision,
+                        hold=dict(reason=hold['reason'], until=int(hold['until'])) if hold and hold['until'] > self.clock() else None,
+                        recent=[dict(title=r.get('t'), progress=r.get('p'), at=r.get('at')) for r in self.recent if r.get('s') == service],
+                        working=self.working())
+
+    def read(self, args):
+        """The page's one named read, `sync`: {action, service?, media?, preview?, picks?} -> the view after it, or a fixed
+        refusal word."""
+        args = args if isinstance(args, dict) else {}
+        action, service, error, queued = args.get('action', 'state'), args.get('service'), None, None
+        try:
+            if action in ('on', 'off'):
+                self.turn(service, action == 'on')
+            elif action == 'preview':
+                self.ask_preview(service)
+            elif action == 'close_preview':
+                self.preview = None
+            elif action == 'apply':
+                queued = self.apply(args.get('preview'), args.get('picks') if isinstance(args.get('picks'), list) else [])
+            elif action in ('retry', 'send', 'start', 'discard'):
+                self.act(service, args.get('media'), action)
+            elif action == 'retry_all':
+                self.hold.pop(service, None)
+                self._changed(wake=True)
+            elif action == 'discard_others':
+                self.discard_others(service)
+            elif action == 'revision':
+                return dict(revision=self.revision, working=self.working())
+            elif action != 'state':
+                raise ValueError('invalid_request')
+        except ValueError as exc:
+            error = str(exc)
+        return dict(self.view(service), error=error, queued=queued)
+
+
+REASON = dict(numbering='This episode has no plain number of its own on the service.',
+              account_changed='Another account is connected than the one sync was turned on for.',
+              queue_full='Too many episodes are waiting; this one was not added.')

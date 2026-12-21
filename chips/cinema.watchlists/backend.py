@@ -5,8 +5,9 @@ It provides cinema.watchlists major 1 (service.Watchlists) and, from 0.10.0 (chi
 operations as one call each, answered with the envelope (the core's cinema_watchlists_contract.Over1 over this module's
 own implementation). Accounts & Services keeps every connection and secret (this module reads through cinema.accounts
 only); video providers stay watchlist-neutral (they state media references,
-this module never asks them to choose a service). Read-only: no write capability exists, so every tracking intent is
-held and shown, never sent. Independently enableable: without Accounts every service reads "accounts_off"; without
+this module never asks them to choose a service). 0.17.0: sync.py sends finished episodes to a service that takes
+progress (AniList), only after the user turned it on in Lists, Sync, and only for titles whose tracking goes there; every
+other intent is held and shown, never sent. Independently enableable: without Accounts every service reads "accounts_off"; without
 Cinema's selected-media service, suggest() needs its media passed in; Advanced Media is not needed.
 
 Turning it off removes its service and its playback subscription; its stored choices (bindings, rules, follows, local
@@ -16,8 +17,9 @@ import os
 
 CONTRACT, MAJOR, NAME = 'cinema.watchlists', 1, 'cinema.watchlists'
 SELECTED = ('cinema.selected-media', 1, 'cinema')
-ORDER = ('adapters', 'policy', 'service')
-NEEDS = dict(policy=('context', 'adapters'), service=('context', 'adapters', 'policy'))
+HISTORY = ('cinema.viewing-history', 1, 'cinema')
+ORDER = ('adapters', 'policy', 'sync', 'service')
+NEEDS = dict(policy=('context', 'adapters'), sync=('context', 'adapters'), service=('context', 'adapters', 'policy', 'sync'))
 
 _service = None
 
@@ -37,7 +39,7 @@ def load(folder=None):
     return loaded
 
 
-def build(services, stored, store, folder=None, clock=None, sleep=None):
+def build(services, stored, store, folder=None, clock=None, sleep=None, resolver=None, **timing):
     parts = load(folder)
     extra = {k: v for k, v in dict(clock=clock, sleep=sleep).items() if v is not None}
     reader = parts['adapters'].AccountsReader(services, **extra)
@@ -48,7 +50,40 @@ def build(services, stored, store, folder=None, clock=None, sleep=None):
             return selection.current()['media'] if selection is not None else None
         except Exception:
             return None
-    return parts['service'].Watchlists(stored, store, reader, chooser), parts
+
+    def history():
+        """Cinema's own viewing history (what was finished here, by ids), or None when this Cinema has none."""
+        try:
+            found = services.get_one(*HISTORY[:2]) if hasattr(services, 'get_one') else services.get(*HISTORY)
+            return found.entries() if found is not None else None
+        except Exception:
+            return None
+    return parts['service'].Watchlists(stored, store, reader, chooser, history, resolver, **timing), parts
+
+
+def series_of(services, clean, deadline=8.0):
+    """resolver(ids) for sync: the media reference (with its series) that a video extension states for exactly these ids:
+    its lookup by id, then its detail; never a title search."""
+    import cinema_media_providers
+    client = cinema_media_providers.Client(services)
+
+    def resolve(ids):
+        for entry in client.providers():
+            described = entry['descriptor']
+            if described['operations']['lookup']['state'] != 'supported' or not set(described['identities']) & set(ids):
+                continue
+            try:
+                found = client.lookup(entry['name'], ids, deadline=deadline)
+                items = [i for i in (found.get('items') or []) if i['locator']['browse']] if found.get('status') == 'ok' else []
+                answer = client.detail(entry['name'], items[0]['locator']['browse'], deadline=deadline) if items else {}
+            except Exception:
+                continue
+            ref = clean(answer.get('media')) if answer.get('status') == 'ok' else None
+            stated = ((ref or {}).get('installment') or ref or {}).get('ids') or {}
+            if ref and any(stated.get(k) == v for k, v in ids.items()) and all(stated.get(k, v) == v for k, v in ids.items()):
+                return ref
+        return None
+    return resolve
 
 
 class Announcer(object):
@@ -92,7 +127,10 @@ class Announcer(object):
 
 def start(ctx):
     global _service
-    _service, parts = build(ctx.services, ctx.storage.get, ctx.storage.set)
+    import cinema_media_context
+    _service, parts = build(ctx.services, ctx.storage.get, ctx.storage.set, resolver=series_of(ctx.services, cinema_media_context.clean))
+    if getattr(ctx, 'has', lambda capability: False)('cache'):
+        _service.cache = ctx.cache                         # the last list read, for when the service cannot be reached
     ctx.services.provide(CONTRACT, MAJOR, NAME, _service)
     try:
         import cinema_watchlists_contract as contract
@@ -103,7 +141,10 @@ def start(ctx):
     ctx.playback.subscribe(_service.on_playback)
     if getattr(ctx, 'has', lambda capability: False)('signals'):   # an older Cinema, or a host without signals
         ctx.playback.subscribe(Announcer(ctx, _service, parts['context'].clean).on_playback)
-    ctx.log('Watchlists started (read-only; tracking intents are held, never sent)')
+    if getattr(ctx, 'has', lambda capability: False)('backend.reads'):
+        ctx.reads.provide('sync', _service.sync.read)      # Lists, Sync: the user's switch, what waits, and the catch-up
+    ctx.spawn(_service.sync.run, ctx.stopping)
+    ctx.log('Watchlists started (progress is sent only where the user turned sync on)')
 
 
 def stop():

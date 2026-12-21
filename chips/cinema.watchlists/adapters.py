@@ -1,6 +1,7 @@
 """Watchlists service adapters: what each list/tracking service suits, which ids it needs, how a media reference maps to
-it, and (where Accounts offers it) reading a list. Connections and secrets stay in Accounts & Services: an adapter
-reads only through cinema.accounts/1 (submit/result/cancel), and none writes (no write capability exists).
+it, and (where Accounts offers it) reading a list. Connections and secrets stay in Accounts & Services: everything here
+goes through cinema.accounts/2. 0.17.0: a provider that also offers progress_read and progress_write can be sent the
+user's progress (`writes`); whether anything is sent is sync.py's, after the user turns it on.
 
 No list service is pinned here (2026-11-18, audit R4): a list service is any Accounts provider that DECLARES its list in
 cinema.accounts/1 (describe()["watchlist"]: the id namespace of its media ids, the kinds it lists, where its covers are),
@@ -11,10 +12,12 @@ service's id whatever is declared at the moment, and a choice of one not declare
 Trakt stays DECLARED only (no Accounts provider offers it): always "not available", so policy can name it, refuse it and
 explain why (an anime bound to AniList is never routed to Trakt), until a provider declares a list under that name."""
 import re
+import threading
 import time
 
 ACCOUNTS = ('cinema.accounts', 2, 'cinema.accounts')   # major 2 (0.9.0, chip standards step 6a-2): one call, the envelope
 STATUSES = ('current', 'planning', 'completed', 'dropped', 'paused', 'repeating')
+LOCAL_BUSY = ('busy', 'not_supported', 'provider_unavailable')   # Accounts' own calls are all in use, or its provider did not answer it in time
 USABLE = ('connected', 'unknown')   # connections a read may be tried with (unknown: stored, not verified since start)
 
 
@@ -24,10 +27,11 @@ class Adapter(object):
     suits = ()               # classifications it is built for (a recommendation reason, never an authorization)
     kinds = ()               # media kinds it lists
     accounts_provider = None  # the Accounts provider holding its connection, or None (no connection exists)
+    writes = False            # the user's progress can be read by title and raised there (never by itself: sync.py)
 
     def info(self):
         return dict(id=self.id, label=self.label, namespaces=list(self.namespaces), suits=list(self.suits), kinds=list(self.kinds),
-                    reads=self.accounts_provider is not None, writes=False)
+                    reads=self.accounts_provider is not None, writes=self.writes)
 
     def map(self, ref):
         """(mapping, None) or (None, reason): the service-specific identity a progress fact would need."""
@@ -60,6 +64,7 @@ class Declared(Adapter):
         self.id, self.label, self.accounts_provider = provider, label, provider
         self.namespaces = (scope['namespace'],)
         self.kinds = self.suits = tuple(scope['media_types'])
+        self.writes = scope.get('writes') is True
 
     def map(self, ref):
         ns = self.namespaces[0]
@@ -104,14 +109,26 @@ class Known(object):
     def __init__(self, reader, stored=None, store=None, clock=time.monotonic):
         self.reader, self.clock = reader, clock
         self.at, self.table, self.seen = None, {}, {}
+        self.lock = threading.Lock()
 
     def _now(self):
-        if self.at is not None and self.clock() - self.at < self.REFRESH:
+        with self.lock:                     # 0.17.0: the sync worker asks too; nobody is answered from a table being read
+            return self._read()
+
+    def _read(self):
+        # Nothing declared yet (Cinema is starting: Accounts' providers come one after another): asked again at once.
+        if self.at is not None and self.clock() - self.at < (self.REFRESH if self.seen else 0.1):
             return self.table
+        for _attempt in range(3):
+            silent = []            # 0.17.0: providers Accounts lists that did not answer it just now (busy): not known, not gone
+            declared = self.reader.declared(silent)
+            if declared is None or not [p for p in silent if p not in self.seen]:
+                break
+            self.reader.sleep(0.1)
         self.at = self.clock()
-        declared = self.reader.declared()
         if declared is not None:   # Accounts answered: what it declares now is what exists (a provider gone is forgotten)
-            self.seen = {p: dict(scope, label=label) for p, label, scope in declared[:MAX_SERVICES]}
+            kept = {p: self.seen[p] for p in silent if p in self.seen}
+            self.seen = dict(kept, **{p: dict(scope, label=label) for p, label, scope in declared[:MAX_SERVICES]})
         table = {p: Declared(p, info['label'], info) for p, info in self.seen.items()}
         if 'trakt' not in table:
             table['trakt'] = Trakt()
@@ -140,6 +157,8 @@ class AccountsReader(object):
 
     def __init__(self, services, clock=time.monotonic, sleep=time.sleep):
         self.services, self.clock, self.sleep = services, clock, sleep
+        self.bound = {}          # provider -> (when, binding answer): binding(max_age)
+        self.last_account = {}   # provider -> the last binding it stated in this run (None: it said nothing is connected)
 
     def _accounts(self):
         try:
@@ -149,9 +168,10 @@ class AccountsReader(object):
         except Exception:
             return None
 
-    def declared(self):
+    def declared(self, silent=None):
         """[(provider, label, {namespace, media_types})] for every Accounts provider declaring a list it reads, or None when
-        Accounts is off or does not answer (then nothing is concluded about what exists)."""
+        Accounts is off or does not answer (then nothing is concluded about what exists). `silent` (a list) is given the
+        providers that are there but did not answer Accounts just now."""
         accounts = self._accounts()
         if accounts is None:
             return None
@@ -160,11 +180,13 @@ class AccountsReader(object):
             return None
         out = []
         for entry in status.get('providers', []):
+            if silent is not None and isinstance(entry, dict) and entry.get('state', 'ok') != 'ok' and isinstance(entry.get('provider'), str):
+                silent.append(entry['provider'])
             if not isinstance(entry, dict) or entry.get('state', 'ok') != 'ok' or 'watchlist_read' not in (entry.get('operations') or ()):
                 continue
             provider, label, scope = entry.get('provider'), entry.get('label'), declaration(entry.get('watchlist'))
             if isinstance(provider, str) and PROVIDER.fullmatch(provider) and isinstance(label, str) and LABEL.fullmatch(label) and scope:
-                out.append((provider, label, scope))
+                out.append((provider, label, dict(scope, writes={'progress_read', 'progress_write'} <= set(entry['operations']))))
         return out
 
     @staticmethod
@@ -218,3 +240,49 @@ class AccountsReader(object):
         if got['state'] == 'refused' and got.get('code') == 'cancelled':
             return 'refused', 'cancelled' if cancelled() else 'timed_out'
         return 'refused', contract.v1_code(got)
+
+    # Progress (0.17.0) ---------------------------------------------------------------------------------------------------
+    def _progress(self, adapter, operation, args, cancelled, limit):
+        """('ok', value) | ('refused', the provider's own reason, else the contract's code)."""
+        accounts = self._accounts()
+        if adapter is None or adapter.accounts_provider is None or accounts is None:
+            return 'refused', 'accounts_off' if accounts is None else 'not_available'
+        import cinema_accounts_contract as contract
+        until = self.clock() + limit
+        try:
+            got = getattr(accounts, operation)(args, adapter.accounts_provider, lambda: cancelled() or self.clock() >= until)
+        except AttributeError:
+            return 'refused', 'not_supported'        # an older Accounts
+        except Exception:
+            return 'refused', 'accounts_off'
+        if not isinstance(got, dict) or got.get('state') not in ('ok', 'none', 'refused', 'failed'):
+            return 'refused', 'invalid_result'
+        if got['state'] == 'ok':
+            return 'ok', got.get('value')
+        return 'refused', contract.reason(got) or contract.v1_code(got)
+
+    def progress(self, adapter, media_type, media_ids, cancelled=lambda: False):
+        """The connected user's own entries for these titles: {account (an opaque binding), entries}."""
+        return self._progress(adapter, 'progress_read', dict(media_type=media_type, media_ids=media_ids), cancelled, 15.0)
+
+    def write(self, adapter, args, cancelled=lambda: False):
+        return self._progress(adapter, 'progress_write', args, cancelled, 30.0)
+
+    def binding(self, adapter, max_age=0):
+        """(the stored connection's opaque account binding, None) or (None, why not). Nothing is sent to the service.
+        max_age: an answer this many seconds old will do (drawing a list); a decision to queue or send always asks."""
+        kept = self.bound.get(adapter.id)
+        if kept and max_age and self.clock() - kept[0] < max_age:
+            return kept[1]
+        for _attempt in range(3):
+            outcome, value = self.progress(adapter, adapter.kinds[0], [])
+            if outcome == 'ok' or value not in LOCAL_BUSY:
+                break
+            self.sleep(0.1)
+        if outcome == 'ok':
+            self.last_account[adapter.id] = value['account']
+        elif value == 'not_connected':
+            self.last_account[adapter.id] = None
+        answer = (value['account'], None) if outcome == 'ok' else (None, value)
+        self.bound[adapter.id] = (self.clock(), answer)
+        return answer

@@ -1,10 +1,10 @@
 [
   {
-    "about": "Settings status: providers registered, never history writes.",
+    "about": "Settings status: providers registered; AniList can take progress (only Watchlists asks, after the user's opt-in).",
     "read": "status",
     "args": {},
-    "expect_keys": {"contract": "cinema.accounts/1", "state": "ready", "foundation_only": false, "history_writes": false,
-                    "operations": ["account.status", "debrid.availability", "debrid.resolve", "records.find", "records.read", "watchlist.read"]}
+    "expect_keys": {"contract": "cinema.accounts/1", "state": "ready", "foundation_only": false, "history_writes": true,
+                    "operations": ["account.status", "debrid.availability", "debrid.resolve", "progress.read", "progress.write", "records.find", "records.read", "watchlist.read"]}
   },
   {
     "about": "connect list: the two connectable providers; AniList offers Sign in (anilist-app.json holds Cinema's client id), Premiumize does not.",

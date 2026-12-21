@@ -1,13 +1,22 @@
 {
   "POST https://graphql.anilist.co": [
     {
+      "when": ["mediaListEntry"],
+      "body": {"data": {"Viewer": {"id": 1000001}, "Page": {"media": [
+        {"id": 900001, "type": "ANIME", "episodes": 12, "chapters": null, "status": "RELEASING",
+         "title": {"userPreferred": "Synthetic Show", "english": "Synthetic Show", "romaji": "Gousei Shou", "native": null},
+         "nextAiringEpisode": {"episode": 5, "airingAt": 1800000000},
+         "mediaListEntry": {"id": 700001, "userId": 1000001, "status": "CURRENT", "progress": 3, "updatedAt": 1790000000}}
+      ]}}}
+    },
+    {
       "when": ["Viewer"],
       "body": {"data": {"Viewer": {"id": 1000001, "name": "synthetic_viewer"}}}
     },
     {
       "when": ["mediaList(userId", "\"type\": \"ANIME\"", "\"status\": \"CURRENT\""],
       "body": {"data": {"Page": {"pageInfo": {"hasNextPage": false}, "mediaList": [
-        {"mediaId": 900001, "status": "CURRENT", "progress": 3, "media": {
+        {"mediaId": 900001, "status": "CURRENT", "progress": 3, "updatedAt": 1790000000, "media": {
           "id": 900001, "type": "ANIME", "episodes": 12, "chapters": null,
           "title": {"userPreferred": "Synthetic Show", "english": "Synthetic Show", "romaji": "Gousei Shou", "native": "合成ショー"},
           "format": "TV", "seasonYear": 2026,

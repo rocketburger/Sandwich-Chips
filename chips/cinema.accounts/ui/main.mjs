@@ -41,7 +41,7 @@ const CREDENTIALS = {
             lead: label => `Paste the ${label} access token: the one ${label} shows after you approve Cinema (Sign in with ${label}), or one you obtained yourself. Cinema checks it with ${label} (it asks only who the token belongs to), keeps it encrypted for your Windows account, and never shows it again. Tokens last about a year; Cinema asks you to sign in again when one stops working.`,
             invalid: 'That does not look like an AniList access token (three parts separated by dots).',
             expired: 'The saved token no longer works (it expired or was revoked). Connect again with a new token, or disconnect.',
-            usedBy: 'Cinema only: it can read your list, never change it. Your add-ons keep their own AniList login.',
+            usedBy: 'Cinema only: it reads your list, and raises your episode counts only while AniList sync is on (Lists, Sync). Your add-ons keep their own AniList login.',
             disconnect: label => `Cinema removes the token it keeps. The token itself stays valid at ${label} until it expires or you revoke it there; your add-ons keep their own login.`},
 };
 const API_KEY = {noun: 'API key', maxLength: 256, entitlement: true,
@@ -115,6 +115,7 @@ export function statusFacts(answer, failed = false) {
     facts.push({label: name, value: `${CONNECTION_TEXT[p.connection] || CONNECTION_TEXT.unknown} · ${ops.length ? `offers ${ops.join(', ')}` : 'offers nothing yet'}`});
   }
   if (s.history_writes === false) facts.push({label: 'History', value: 'Never written by this module'});
+  else if (s.history_writes === true) facts.push({label: 'History', value: 'Only episode counts, only while AniList sync is on (Lists, Sync)'});
   return facts;
 }
 export function actionProblem(answer) {
@@ -140,7 +141,7 @@ export function surfaceOf(s) {
     if (!w) return {title: `Your ${label} list`, sections: [{items: [act('back', 'Back')]}]};
     const where = `${typeLabel(w.media_type)} · ${statusLabel(w.status, w.media_type)} · page ${w.page}`;
     const lead = w.state === 'loading' ? `Reading ${where}…` : w.message ? `${w.message} (${where})` : w.state === 'empty' ? `Nothing here (${where}).`
-      : `${where}: ${w.entries.length} ${w.entries.length === 1 ? 'title' : 'titles'}${w.has_next ? ' on this page' : ''}. Read-only: Cinema never changes your list.${w.truncated ? ' Cinema shows the first 20 pages (1000 entries) only.' : ''}`;
+      : `${where}: ${w.entries.length} ${w.entries.length === 1 ? 'title' : 'titles'}${w.has_next ? ' on this page' : ''}. Shown only: nothing is changed here.${w.truncated ? ' Cinema shows the first 20 pages (1000 entries) only.' : ''}`;
     const items = [
       {kind: 'choice', id: 'type', label: 'Type', value: w.media_type, options: WATCH_TYPES.map(([value, l]) => ({value, label: l}))},
       {kind: 'choice', id: 'status', label: 'List', value: w.status, options: WATCH_STATUSES.map(([value]) => ({value, label: statusLabel(value, w.media_type)}))}];
@@ -169,7 +170,7 @@ export function surfaceOf(s) {
       items.push(act('key', view.connection === 'not_connected' ? `Connect with an ${cred.noun}` : `Use another ${cred.noun}`, entry?.sign_in ? 'If you already have one' : '',
         view.connection === 'not_connected' ? 'primary' : 'normal'));
     }
-    if (!connecting && usable(view.connection) && cred.watchlist) items.push(act('list', 'Your list', 'Read-only: Cinema never changes it'));
+    if (!connecting && usable(view.connection) && cred.watchlist) items.push(act('list', 'Your list', 'Shown only: nothing is changed here'));
     if (!connecting && view.connection !== 'not_connected') { items.push(act('refresh', view.checking ? 'Checking…' : 'Check now', `Asks ${label} again`));items.push(act('disconnect', 'Disconnect', 'Asks first')); }
     items.push(act('back', 'Back'));
     return {title: label, lead: lead || timedOut, sections: [{items}]};

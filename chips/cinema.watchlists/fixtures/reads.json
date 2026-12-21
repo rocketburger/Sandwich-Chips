@@ -1,0 +1,14 @@
+[
+  {
+    "about": "Lists, Sync with Accounts absent: no service that takes progress is known, so there is nothing to turn on.",
+    "read": "sync",
+    "args": {"action": "state"},
+    "expect_keys": {"service": null, "services": [], "error": null}
+  },
+  {
+    "about": "Turning sync on for a service nobody declares: refused with its word, nothing kept.",
+    "read": "sync",
+    "args": {"action": "on", "service": "anilist"},
+    "expect_keys": {"service": null, "error": "unknown_service"}
+  }
+]

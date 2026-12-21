@@ -24,16 +24,31 @@ What this provider does:
   only used to refuse, never to accept or identify).
 - Read: ONE read-only operation, watchlist.read: one page (50) of the connected user's list for one status, from ONE
   fixed query text (no consumer GraphQL), normalized to {media_id, media_type, status, progress, title, total, cover, format, year} (the last three, 0.10.4:
-  for title cards; None when absent or unexpected). No
-  mutation, history, scrobble, progress write or sync exists here.
+  for title cards; None when absent or unexpected).
+- Progress (0.16.0, 2026-12-21): progress.read, the connected user's own progress on up to 50 titles named by id, and
+  progress.write, raising ONE title's progress. These are the only mutations this provider can send: three fixed texts of
+  SaveMediaListEntry (below), never a status except "watching" (a new entry, or the viewer's explicit choice), never a
+  score, date, note or deletion. WHETHER anything is written is Watchlists' (the viewer turns it on there); this provider
+  only holds the token, the fixed texts and the verified viewer.
 - The stored connection is one bundle {"v": 1, "token": ..., "viewer": <int>} under ctx.secrets "anilist". The token is
   never in a URL, log, status, contract value or error; errors are fixed codes. The viewer id stays in this provider: it
-  is the userId of the fixed list query and is never returned to anyone.
+  is the userId of the fixed list query and is never returned to anyone. A consumer gets an opaque binding instead
+  (binding()): a keyed hash of the viewer id under a random key of this installation, kept as the secret
+  "anilist-binding". The same AniList user gives the same binding here (also after a reconnect), another user another.
+- Mutation authority (AniList's own documentation sources, github.com/AniList/docs, read 2026-12-21; docs.anilist.co
+  refused automated reads): SaveMediaListEntry(id "required for updating", mediaId, status, progress) -> MediaList;
+  "Create or update a media list entry"; an argument not given is not stated to change. Rate limit 90 a minute (30 while
+  degraded), 429 with Retry-After. NOT stated there: that repeating a call is harmless, or that a status changes by
+  itself at the last episode. So: an entry is read before it is written, the write is refused when the entry is no longer
+  what the consumer read, and after an answer that never came nothing is sent again (write_unconfirmed) until it is read.
 - Disconnect removes Cinema's copy only (AniList has no revoke for this; the token stays valid at AniList until it
   expires or the user revokes the app there).
 """
 import base64
+import hashlib
+import hmac
 import json
+import os
 import re
 import threading
 import time
@@ -41,10 +56,11 @@ import urllib.error
 import urllib.request
 
 API_URL = 'https://graphql.anilist.co'
-USER_AGENT = 'Cinema-Accounts/0.15.1'
+USER_AGENT = 'Cinema-Accounts/0.16.0'
 SECRET_NAME = 'anilist'
+BINDING_NAME = 'anilist-binding'      # 32 random bytes: the key of binding() (nothing of the account)
 TIMEOUT = 10.0
-MAX_RESPONSE = {'viewer': 4096, 'list': 262144, 'parts': 65536}   # list: 0.14.0 adds the related entries' bare facts
+MAX_RESPONSE = {'viewer': 4096, 'list': 262144, 'parts': 65536, 'progress': 65536, 'update': 4096, 'create': 4096, 'start': 4096}   # list: 0.14.0 adds the related entries' bare facts
 TOKEN = re.compile(r'[A-Za-z0-9_-]{8,1400}\.[A-Za-z0-9_-]{8,1400}\.[A-Za-z0-9_-]{8,1400}')
 MAX_TOKEN = 2048
 CLIENT = re.compile(r'[1-9][0-9]{0,9}')          # an AniList application id (Cinema's own registration; anilist-app.json)
@@ -62,11 +78,12 @@ MAX_ID = 2 ** 31 - 1
 STATUSES = ('CURRENT', 'PLANNING', 'COMPLETED', 'DROPPED', 'PAUSED', 'REPEATING')
 TYPES = ('ANIME', 'MANGA')
 TITLE = re.compile(r'[^\x00-\x1f\x7f-\x9f]{1,200}')
-COOLDOWN_MAX = 120.0
+COOLDOWN_MAX = 3600.0       # 0.16.0: AniList's stated Retry-After is kept in full (it was cut to 120 s)
+OWN_READ_S = 30.0           # how long this provider's own read of an entry may stand before a write reads it again
 CONNECT_CODES = ('authentication_failed', 'token_expired', 'rate_limited', 'network', 'service_error', 'bad_response',
                  'save_failed', 'write_unconfirmed', 'stopped', 'internal')
 
-# The only three query texts this provider ever sends.
+# The only query texts this provider ever sends (`update`, `create` and `start`: the only mutations).
 # 0.14.0 (2026-11-24, user report: "Upcoming should pick up new seasons too"): the list also reads each title's related
 # entries as bare facts (relation type, id, type, release status: a few bytes each), and `parts` then reads the stated
 # facts of only the sequels that have NOT aired yet, in one request for the page. No other sequel is read.
@@ -75,13 +92,25 @@ QUERIES = {
     'list': ('query ($userId: Int!, $type: MediaType!, $status: MediaListStatus!, $page: Int!, $perPage: Int!) '
              '{ Page(page: $page, perPage: $perPage) { pageInfo { hasNextPage } '
              'mediaList(userId: $userId, type: $type, status: $status, sort: [MEDIA_ID]) '
-             '{ mediaId status progress media { id type episodes chapters title { userPreferred english romaji native } '
+             '{ mediaId status progress updatedAt media { id type episodes chapters title { userPreferred english romaji native } '
              'format seasonYear coverImage { large } status nextAiringEpisode { episode airingAt } '
              'relations { edges { relationType node { id type status } } } } } } }'),
     'parts': ('query ($ids: [Int]) { Page(page: 1, perPage: 50) { media(id_in: $ids) { id type format status '
               'title { userPreferred english romaji native } coverImage { large } seasonYear startDate { year month day } '
               'nextAiringEpisode { episode airingAt } } } }'),
+    # 0.16.0: the user's own entry on titles named by id. Viewer in the SAME answer: whose entries these are.
+    'progress': ('query ($ids: [Int], $type: MediaType) { Viewer { id } Page(page: 1, perPage: 50) { media(id_in: $ids, type: $type) '
+                 '{ id type episodes chapters status title { userPreferred english romaji native } nextAiringEpisode { episode airingAt } '
+                 'mediaListEntry { id userId status progress updatedAt } } } }'),
+    # An entry is changed by ITS id and its progress only: the status is left as the user has it.
+    'update': ('mutation ($id: Int, $progress: Int) { SaveMediaListEntry(id: $id, progress: $progress) '
+               '{ id userId mediaId status progress updatedAt } }'),
+    'create': ('mutation ($mediaId: Int, $progress: Int) { SaveMediaListEntry(mediaId: $mediaId, progress: $progress, status: CURRENT) '
+               '{ id userId mediaId status progress updatedAt } }'),
+    'start': ('mutation ($id: Int, $progress: Int) { SaveMediaListEntry(id: $id, progress: $progress, status: CURRENT) '
+              '{ id userId mediaId status progress updatedAt } }'),
 }
+WRITES = ('update', 'create', 'start')
 MAX_PARTS = 50          # sequels read for one list page (one `parts` request)
 # 0.15.0 (2026-11-24, user report: list titles were a mix of Japanese and English): which of AniList's title forms is
 # the entry's `title`, by this module's preference `title_language`. AniList's userPreferred follows the account's own
@@ -149,6 +178,14 @@ def _variables(name, variables):
         ids = variables.get('ids') if isinstance(variables, dict) else None
         return (set(variables or {}) == {'ids'} and isinstance(ids, list) and 0 < len(ids) <= MAX_PARTS and len(set(ids)) == len(ids)
                 and all(type(i) is int and 0 < i <= MAX_ID for i in ids))
+    if name == 'progress':
+        ids = variables.get('ids') if isinstance(variables, dict) else None
+        return (isinstance(variables, dict) and set(variables) == {'ids', 'type'} and variables['type'] in TYPES and isinstance(ids, list)
+                and 0 < len(ids) <= PER_PAGE and len(set(ids)) == len(ids) and all(type(i) is int and 0 < i <= MAX_ID for i in ids))
+    if name in WRITES:
+        which = 'mediaId' if name == 'create' else 'id'
+        return (isinstance(variables, dict) and set(variables) == {which, 'progress'} and type(variables[which]) is int
+                and 0 < variables[which] <= 2 ** 53 and type(variables['progress']) is int and 0 < variables['progress'] <= 100000)
     return (isinstance(variables, dict) and set(variables) == {'userId', 'type', 'status', 'page', 'perPage'}
             and type(variables['userId']) is int and 0 < variables['userId'] <= MAX_ID and variables['type'] in TYPES
             and variables['status'] in STATUSES and type(variables['page']) is int and 1 <= variables['page'] <= MAX_PAGES
@@ -286,7 +323,7 @@ def viewer(status, data):
 class ReadRefused(Exception):
     """A list read that cannot be answered: a fixed code only (not_connected | needs_attention | invalid_arguments |
     cancelled | changed | stopped | authentication_failed | token_expired | rate_limited | network | service_error |
-    bad_response). Through the contract it becomes "provider_failed": never an empty list."""
+    bad_response; a write also: account_changed | changed_since_read | not_found | rejected | write_unconfirmed). Through the contract it becomes "provider_failed": never an empty list."""
 
     def __init__(self, code):
         Exception.__init__(self, code)
@@ -336,10 +373,72 @@ def page_entries(status, data, media_type, list_status, language=DEFAULT_TITLE_L
         next_airing = dict(episode=ep, at=at) if type(ep) is int and 0 < ep <= 100000 and type(at) is int and 0 < at < MAX_AT else None
         aired = next_airing['episode'] - 1 if next_airing else (total if release in ('finished', 'cancelled') and total else None)
         airing = None if release is None else release in ('releasing', 'not_yet_released', 'hiatus')
-        entries.append(dict(media_id=mid, media_type=media_type.lower(), status=list_status.lower(),
+        entries.append(dict(media_id=mid, media_type=media_type.lower(), status=list_status.lower(), updated=_time(item.get('updatedAt')),
                             progress=progress if progress is not None else 0, title=name, total=total,
                             cover=cover, format=form, year=year, aired=aired, airing=airing, next_airing=next_airing))
     return entries, info['hasNextPage']
+
+
+def _time(value):
+    """AniList's updatedAt (unix seconds) when it is one, else None."""
+    return value if type(value) is int and 0 < value < MAX_AT else None
+
+
+def progress_entries(status, data, media_type, viewer_id, language=DEFAULT_TITLE_LANGUAGE):
+    """A `progress` answer -> {media id: (the contract's entry, AniList's list-entry id or None)}. Raises ReadRefused:
+    account_changed when the answer is for another viewer than the connected one. An entry that is not plainly the
+    connected user's own refuses the answer: a wrong "not on your list" would create a second entry."""
+    if status != 200 or not isinstance(data, dict) or data.get('errors'):
+        raise ReadRefused(_failure(status, data))
+    found = data.get('data')
+    who = found.get('Viewer') if isinstance(found, dict) else None
+    media = (found.get('Page') or {}).get('media') if isinstance(found, dict) and isinstance(found.get('Page'), dict) else None
+    if not isinstance(who, dict) or type(who.get('id')) is not int or not isinstance(media, list) or len(media) > PER_PAGE:
+        raise ReadRefused('bad_response')
+    if who['id'] != viewer_id:
+        raise ReadRefused('account_changed')
+    out = {}
+    for m in media:
+        if not (isinstance(m, dict) and type(m.get('id')) is int and 0 < m['id'] <= MAX_ID and m.get('type') == media_type and m['id'] not in out
+                and 'mediaListEntry' in m):
+            raise ReadRefused('bad_response')
+        own = m['mediaListEntry']
+        total = m.get('episodes' if media_type == 'ANIME' else 'chapters')
+        total = total if type(total) is int and 0 < total <= 100000 else None
+        release = m['status'].lower() if isinstance(m.get('status'), str) and m['status'].lower() in RELEASES else None
+        upcoming = m.get('nextAiringEpisode') if isinstance(m.get('nextAiringEpisode'), dict) else {}
+        coming = upcoming.get('episode') if type(upcoming.get('episode')) is int and 0 < upcoming['episode'] <= 100000 else None
+        entry = dict(media_id=m['id'], listed=own is not None, status=None, progress=0, updated=None, total=total,
+                     aired=coming - 1 if coming else (total if release in ('finished', 'cancelled') else None),
+                     airing=None if release is None else release in ('releasing', 'not_yet_released', 'hiatus'), title=pick_title(m.get('title'), language))
+        if own is not None:
+            if not (isinstance(own, dict) and type(own.get('id')) is int and own['id'] > 0 and own.get('userId') == viewer_id
+                    and own.get('status') in STATUSES and (own.get('progress') is None or (type(own['progress']) is int and 0 <= own['progress'] <= 100000))):
+                raise ReadRefused('bad_response')
+            entry.update(status=own['status'].lower(), progress=own.get('progress') or 0, updated=_time(own.get('updatedAt')))
+        out[m['id']] = (entry, own['id'] if own is not None else None)
+    return out
+
+
+def saved_entry(status, data, viewer_id, media_id, progress):
+    """A mutation's answer -> the saved entry's {status, progress, updated}. Raises ReadRefused: a code that says it was NOT
+    applied (rate_limited, authentication_failed, rejected, service_error at the network's edge), else write_unconfirmed:
+    anything that does not plainly show this user's entry with this progress."""
+    code = None if status == 200 and isinstance(data, dict) and not data.get('errors') else _failure(status, data)
+    if code in ('rate_limited', 'authentication_failed'):
+        raise ReadRefused(code)
+    if code is not None:
+        statuses = [e.get('status') for e in data['errors'] if isinstance(e, dict)] if isinstance(data, dict) and isinstance(data.get('errors'), list) else []
+        if type(status) is int and status < 500 and edge_refused(data):
+            raise ReadRefused('service_error')               # answered before AniList's API: never reached it
+        if statuses and all(type(s) is int and 400 <= s < 500 for s in statuses) and not (data.get('data') or {}).get('SaveMediaListEntry'):
+            raise ReadRefused('rejected')                    # AniList's own validation: it refused these values
+        raise ReadRefused('write_unconfirmed')
+    saved = data['data'].get('SaveMediaListEntry') if isinstance(data.get('data'), dict) else None
+    if not (isinstance(saved, dict) and saved.get('userId') == viewer_id and saved.get('mediaId') == media_id
+            and saved.get('progress') == progress and saved.get('status') in STATUSES):
+        raise ReadRefused('write_unconfirmed')
+    return dict(status=saved['status'].lower(), progress=saved['progress'], updated=_time(saved.get('updatedAt')))
 
 
 def unaired_sequels(data, media_type):
@@ -466,6 +565,9 @@ class AniListProvider(object):
         self.cooldown = 0.0                  # monotonic time before which no request is sent (after a 429)
         self.stopped = False
         self.awaiting = None                 # monotonic deadline of an open browser sign-in step, or None
+        self.own = {}                        # media id -> (version, monotonic, entry, list-entry id): this provider's own reads
+        self.writing = threading.Lock()      # one progress.write at a time
+        self.key = None                      # binding()'s key, once read
 
     # Stored connection ----------------------------------------------------------------------------------------------
     def _load(self):
@@ -499,7 +601,7 @@ class AniListProvider(object):
     WATCHLIST = dict(namespace='anilist', media_types=['anime', 'manga'], art=['https://s4.anilist.co/file/anilistcdn/'])
 
     def describe(self):
-        return dict(label=self.LABEL, connection=self.connection_state()['connection'], operations=['account.status', 'watchlist.read'],
+        return dict(label=self.LABEL, connection=self.connection_state()['connection'], operations=['account.status', 'watchlist.read', 'progress.read', 'progress.write'],
                     watchlist=dict(self.WATCHLIST, media_types=list(self.WATCHLIST['media_types']), art=list(self.WATCHLIST['art'])))
 
     def perform(self, operation, args, cancelled):
@@ -513,6 +615,10 @@ class AniListProvider(object):
             return dict(connection=self.check(cancelled))
         if operation == 'watchlist.read' and isinstance(args, dict) and set(args) == {'media_type', 'status', 'page'}:
             return self.read(args['media_type'], args['status'], args['page'], cancelled)
+        if operation == 'progress.read' and isinstance(args, dict) and set(args) == {'media_type', 'media_ids'}:
+            return self.read_progress(args['media_type'], args['media_ids'], cancelled)
+        if operation == 'progress.write' and isinstance(args, dict) and set(args) == {'account', 'media_type', 'media_id', 'expect', 'progress', 'start'}:
+            return self.write_progress(cancelled=cancelled, **args)
         raise ValueError('not offered')
 
     def _send(self, name, token, variables, cancelled, admit, notes=None):
@@ -543,7 +649,7 @@ class AniListProvider(object):
             raise ReadRefused('network' if exc.code in ('network', 'redirect') else 'bad_response')
         finally:
             token = None
-        if status == 429:
+        if status == 429 or (isinstance(data, dict) and data.get('errors') and _failure(status, data) == 'rate_limited'):
             with self.lock:
                 self.cooldown = max(self.cooldown, self.monotonic() + (retry if retry is not None else 60.0))
         return status, data
@@ -600,6 +706,139 @@ class AniListProvider(object):
                 self.connection = 'connected'
         self._parts(entries, unaired_sequels(data, kind) if kind == 'ANIME' else {}, kind, version, cancelled, language)
         return dict(entries=entries, has_next=more and page < MAX_PAGES, truncated=more and page == MAX_PAGES)
+
+    # Progress (0.16.0, 2026-12-21) ------------------------------------------------------------------------------------
+    def _connected(self):
+        """(token, viewer, version) of the stored connection, taken together. Raises ReadRefused."""
+        self._load()
+        with self.lock:
+            if self.stopped:
+                raise ReadRefused('stopped')
+            if self.problem:
+                raise ReadRefused('needs_attention')
+            if self.bundle is None:
+                raise ReadRefused('not_connected')
+            return self.bundle['token'], self.bundle['viewer'], self.version
+
+    def binding(self, user):
+        """The opaque account binding of a viewer id: "a-" and a keyed hash. The key is made once and kept with this module's
+        secrets; when it can be neither read nor kept there is no binding (needs_attention): nothing is ever written for
+        an account Cinema could not recognise again."""
+        with self.lock:
+            key = self.key
+        if key is None:
+            try:
+                key = self.ctx.secrets.get(BINDING_NAME)
+                if key is None:
+                    self.ctx.secrets.set(BINDING_NAME, os.urandom(32))
+                    key = self.ctx.secrets.get(BINDING_NAME)
+            except Exception:
+                key = None
+            if not isinstance(key, bytes) or len(key) != 32:
+                raise ReadRefused('needs_attention')
+            with self.lock:
+                self.key = key
+        return 'a-' + hmac.new(key, ('anilist:%d' % user).encode('ascii'), hashlib.sha256).hexdigest()[:32]
+
+    def read_progress(self, media_type, media_ids, cancelled=None):
+        """progress.read: {account, entries}. No ids: the stored connection's binding only; nothing is sent."""
+        cancelled = cancelled or threading.Event()
+        kind = media_type.upper() if isinstance(media_type, str) else None
+        if kind not in TYPES or media_type != kind.lower() or not isinstance(media_ids, list) or (media_ids and not _variables('progress', dict(ids=media_ids, type=kind))):
+            raise ReadRefused('invalid_arguments')
+        token, user, version = self._connected()
+        account = self.binding(user)
+        if not media_ids:
+            return dict(account=account, entries=[])
+        found = self._entries(token, user, version, kind, media_ids, cancelled)
+        return dict(account=account, entries=[dict(found[i][0]) for i in media_ids if i in found])
+
+    def _entries(self, token, user, version, kind, media_ids, cancelled):
+        if token_expired(token, self.clock()):
+            self._record('needs_attention', version, cancelled)
+            raise ReadRefused('token_expired')
+        status, data = self._send('progress', token, dict(ids=list(media_ids), type=kind), cancelled, self._stored(version))
+        with self.lock:
+            if self.stopped:
+                raise ReadRefused('stopped')
+            if self.version != version:
+                raise ReadRefused('changed')
+        if cancelled.is_set():
+            raise ReadRefused('cancelled')
+        try:
+            found = progress_entries(status, data, kind, user, self.title_language())
+        except ReadRefused as refused:
+            if refused.code in ('authentication_failed', 'account_changed'):
+                self._record('needs_attention', version, cancelled)
+            raise
+        found = {i: v for i, v in found.items() if i in media_ids}
+        with self.lock:
+            if self.version == version and not self.stopped:
+                if self.connection == 'unknown':
+                    self.connection = 'connected'
+                now = self.monotonic()
+                self.own = {k: v for k, v in self.own.items() if v[0] == version and now - v[1] <= OWN_READ_S}
+                for i, (entry, ident) in found.items():
+                    self.own[i] = (version, now, entry, ident)
+        return found
+
+    def write_progress(self, account, media_type, media_id, expect, progress, start, cancelled=None):
+        """progress.write: raise one entry's progress. In order: the stored connection is the account named; this provider's
+        own recent read of the entry (or one made now) is exactly what the caller expects, else changed_since_read and
+        nothing is sent; one mutation; its answer shows this user's entry with this progress, else write_unconfirmed.
+        A stop, disconnect or cancel after the mutation went out is write_unconfirmed too: it cannot be recalled."""
+        cancelled = cancelled or threading.Event()
+        kind = media_type.upper() if isinstance(media_type, str) else None
+        if kind not in TYPES or not isinstance(expect, dict) or type(progress) is not int or progress <= expect.get('progress', 0):
+            raise ReadRefused('invalid_arguments')          # never the same or a lower number
+        with self.writing:
+            token, user, version = self._connected()
+            if self.binding(user) != account:
+                raise ReadRefused('account_changed')
+            state = lambda e: {k: e[k] for k in ('listed', 'status', 'progress', 'updated')}
+            with self.lock:
+                own = self.own.get(media_id)
+            if own is None or own[0] != version or self.monotonic() - own[1] > OWN_READ_S or state(own[2]) != expect:
+                found = self._entries(token, user, version, kind, [media_id], cancelled)
+                if media_id not in found:
+                    raise ReadRefused('not_found')
+                entry, ident = found[media_id]
+            else:
+                entry, ident = own[2], own[3]
+            if entry['listed'] and entry['progress'] >= progress:
+                return dict(account=account, media_id=media_id, status=entry['status'], progress=entry['progress'], updated=entry['updated'], outcome='already')
+            if state(entry) != expect:
+                raise ReadRefused('changed_since_read')
+            if token_expired(token, self.clock()):
+                self._record('needs_attention', version, cancelled)
+                raise ReadRefused('token_expired')
+            name = 'create' if ident is None else 'start' if start else 'update'
+            sent = []
+
+            def admit():
+                refused = self._stored(version)()
+                if refused is None and not cancelled.is_set() and self.monotonic() >= self.cooldown:
+                    sent.append(True)                        # from here on it may have reached AniList
+                    self.own.pop(media_id, None)
+                return refused
+            try:
+                status, data = self._send(name, token, {'mediaId' if ident is None else 'id': media_id if ident is None else ident, 'progress': progress}, cancelled, admit)
+            except ReadRefused:
+                if sent:
+                    raise ReadRefused('write_unconfirmed')
+                raise
+            finally:
+                token = None
+            try:
+                saved = saved_entry(status, data, user, media_id, progress)
+            except ReadRefused as refused:
+                if refused.code == 'authentication_failed':
+                    self._record('needs_attention', version, cancelled)
+                raise
+            with self.lock:
+                if self.stopped or self.version != version:
+                    raise ReadRefused('write_unconfirmed')
+            return dict(saved, account=account, media_id=media_id, outcome='written')
 
     def title_language(self):
         """This module's preference `title_language` (0.15.0), or the default when unset or unknown."""
