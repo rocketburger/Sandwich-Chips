@@ -40,6 +40,12 @@
 .card[data-kind=module-tile] .tile-badge{font-size:calc(20px*var(--text-scale,1));font-weight:600;letter-spacing:-.01em;color:var(--c-on-surface)}
 .card[data-kind=module-tile][data-tone=muted] .art{opacity:.6}
 .card[data-kind=module-tile][data-tone=muted] .tile-badge{font-weight:500;color:var(--c-on-surface-muted)}
+/* 2026-12-21: the plate names the entry (its picture, else its title); the badge is secondary: under the title, or a small label over the picture. */
+.card[data-kind=module-tile] .art{grid-auto-flow:row;align-content:center;gap:6px}
+.card[data-kind=module-tile] .tile-name{font-size:calc(19px*var(--text-scale,1));font-weight:600;letter-spacing:-.01em;line-height:1.15;color:var(--c-on-surface)}
+.card[data-kind=module-tile] .tile-name+.tile-badge{font-size:calc(13px*var(--text-scale,1));font-weight:500;color:var(--c-on-surface-muted)}
+.card[data-kind=module-tile] .art[data-picture] .tile-picture{position:absolute;inset:0}
+.card[data-kind=module-tile] .art[data-picture] .tile-badge{position:absolute;left:8px;bottom:8px;z-index:1;font-size:calc(12px*var(--text-scale,1));font-weight:600;padding:3px 8px;border-radius:999px;background:#000000b8;color:#fff}
 .card[data-kind=module-tile][aria-disabled=true]{cursor:default}
 .home-module{display:contents}
 /* The player's module surfaces (2026-11-17): Cinema's player look, from the skin's own tokens. */
