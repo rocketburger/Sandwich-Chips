@@ -1817,6 +1817,25 @@ function presentEpisode(title, {line, rated, play, inline}) {
   const facts = [title.runtime_minutes > 0 ? templateClock(title.runtime_minutes) : '', title.premiered ? templateDate(title.premiered) : '',
     rated && rated.length <= 10 ? rated : ''].filter(Boolean).join(' · ');
   const sections = [];
+  // 0.17.0 (2026-12-21, the shared episode view): below the episode, its season's episodes (this one current, Cinema's watch
+  // state as the note) and every season of the work (its season current), as the title states them; the show's
+  // overview stays one explicit card after them.
+  const e = title.episodes || {state: 'none', items: []};
+  if (e.state !== 'none') {
+    const clock = ms => { const s = Math.floor(ms / 1000), h = Math.floor(s / 3600), m = Math.floor(s / 60) % 60, r = String(s % 60).padStart(2, '0');
+      return h ? `${h}:${String(m).padStart(2, '0')}:${r}` : `${m}:${r}`; };
+    const cards = e.items.map(ep => ({ref: ep.ref, current: ep.current === true,
+      title: ep.name ? (Number.isInteger(ep.number) ? `${ep.number}. ${ep.name}` : ep.name) : ep.label,
+      note: [ep.current ? 'Now showing' : '', ep.special ? 'Special' : '', ep.watch?.state === 'finished' ? 'Watched'
+        : ep.watch?.state === 'resume' ? `Resume from ${clock(ep.watch.position_ms)}` : '', templateDate(ep.aired)].filter(Boolean).join(' · '),
+      art: ep.still ? 'still' : 'placeholder', mark: Number.isInteger(ep.number) ? `${ep.special ? 'SP' : 'E'}${ep.number}` : ''}));
+    if (e.more) cards.push({ref: e.more, title: 'More episodes', note: ''});
+    if (e.upcoming) cards.push({ref: 'upcoming', title: e.upcoming.label, note: e.upcoming.note});
+    sections.push({kind: 'shelf', heading: e.heading ? `Episodes · ${e.heading}` : 'Episodes', shape: 'wide', cards,
+      empty: e.state === 'loading' ? 'Loading episodes…' : !cards.length ? (e.message || 'No episode is listed yet.') : ''});
+  }
+  if (title.parts?.items?.length) sections.push({kind: 'shelf', heading: (title.parts.ordered ? 'Seasons' : 'Parts') + (title.parts.items.some(p => p.special) ? ' & specials' : ''), shape: 'poster',
+    cards: title.parts.items.map(p => ({ref: p.ref, title: p.order != null ? `${p.order}. ${p.label}` : p.label, note: p.facts, current: p.current}))});
   if (has('series')) sections.push({kind: 'block', ref: 'series'});
   const rows = [];
   const add = (label, value) => { if (value) rows.push({label, value: String(value)}); };

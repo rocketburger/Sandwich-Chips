@@ -97,6 +97,10 @@ export function intervalBasis(snap, pair, state, caps) {
   if (!Number.isFinite(caps.duration) || caps.duration <= 0) return null;
   let source = null, chapters = 'none';
   const known = snap.source_class === 'local_file' || snap.source_class === 'progressive_http';
+  // A ready list WITH a chapter after the start is the video's own chapters, even while chaptersFor cannot act on them
+  // yet (the player not reporting seekable at first, its duration still settling): never "no chapters" with generated
+  // points in their place (2026-12-21); refresh asks again soon instead (heldChapters).
+  if (heldChapters(snap)) return null;
   if (snap.state === 'ready' && Array.isArray(snap.chapters) && known) source = snap.source_class;
   // The core reads chapters only from Matroska and AVI (as Kodi does); any other container of a known class (an MP4)
   // answers origin_unsupported: its chapters, if any, are not read (defect closure, review of 5adb1d9).
@@ -140,6 +144,13 @@ export function intervalNote(basis, minutes) {
   return what + thumbs + (basis?.navigable ? go : ' ' + intervalRefusal(basis));
 }
 
+// Whether a ready snapshot states chapters of its own after the start (within its stated duration, when known),
+// whatever their titles or language. Pure.
+export function heldChapters(snap) {
+  if (!snap || snap.state !== 'ready' || !Array.isArray(snap.chapters)) return false;
+  const total = Number.isInteger(snap.duration_ms) && snap.duration_ms > 0 ? snap.duration_ms : Infinity;
+  return snap.chapters.some(c => Number.isInteger(c?.start_ms) && c.start_ms > 0 && c.start_ms < total);
+}
 // The chapters a snapshot makes actionable right now, or none with the reason. Pure.
 export function chaptersFor(snap, pair, state, caps) {
   const no = (reason) => ({entries: [], reason});
@@ -1009,7 +1020,8 @@ export function mount(cinema) {
         const basis = intervalBasis(snap, pair, state, caps);
         if (basis) showIntervals(basis, snap, caps); else clear();
       }
-      if (snap.state === 'loading' || snap.state === 'unknown') next = fast(`${pair.request}/${pair.generation}`);
+      // Still coming, or chapters stated but not actionable yet: asked again soon (bounded by FAST_TRIES).
+      if (snap.state === 'loading' || snap.state === 'unknown' || (!entries.length && heldChapters(snap))) next = fast(`${pair.request}/${pair.generation}`);
     } catch (error) {
       if (String(error?.message || error).includes('unloaded')) return;
       clear();

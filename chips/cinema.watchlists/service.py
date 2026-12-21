@@ -14,6 +14,18 @@ COMPLETED = ('ended',)
 TERMINAL = ('ended', 'stopped', 'failed', 'replaced', 'closed')
 
 
+def watched_through(event):
+    """Whether a terminal event finished the episode (2026-12-21). Cinema states `completed` (True/False/None) on the
+    end, a Stop and a replacement, from the observed position and duration: a Stop or Next Up in the credits counts, a
+    stream that ended early does not. A host that does not state it (None or absent): only the end counts, as before."""
+    stated = event.get('completed')
+    if stated is True and event.get('type') in ('ended', 'stopped', 'replaced'):
+        return True
+    if stated is False:
+        return False
+    return event.get('type') in COMPLETED
+
+
 # The account's "in progress" lists, in the order Next up reads them (0.5.0: moved here from Cinema's core, D2).
 IN_PROGRESS = ('current', 'repeating')
 
@@ -147,7 +159,7 @@ class Watchlists(object):
         if event.get('type') not in TERMINAL or session['done']:
             return None
         session['done'] = True
-        completed = event['type'] in COMPLETED
+        completed = watched_through(event)
         if completed:
             self._record(session['media'])
         intent = dict(self.policy.intent(session['media'], session['destination'], completed), request=event['request'])

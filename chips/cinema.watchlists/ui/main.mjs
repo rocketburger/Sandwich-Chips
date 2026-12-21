@@ -360,12 +360,22 @@ const UNREAD = {provider_unavailable: provider => `${provider || 'Its video exte
 export function markGone(items, providers) {
   const present = new Set(providers || []);
   return (items || []).map(item => present.has(item.provider) ? item
-    : {...item, state: 'unavailable', code: 'provider_unavailable', installment: undefined, ids: undefined, episode: undefined, stale: false});
+    : {...item, state: 'unavailable', code: 'provider_unavailable', installment: undefined, ids: undefined, episode: undefined, resume: undefined, stale: false});
 }
+// 0.16.0 (2026-12-21, the user's shared flow): Cinema states the episode in progress (`resume`: the latest thing watched
+// of this series was stopped inside it). That tile is in Continue, says Resume, and opens THAT episode; else the next.
+const inProgress = item => !!(item?.resume && typeof item.resume.installment === 'string' && Number.isInteger(item.resume.episode));
+const clockOf = ms => { const s = Math.floor(ms / 1000), h = Math.floor(s / 3600), m = Math.floor(s / 60) % 60;
+  return h ? `${h}:${String(m).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}` : `${m}:${String(s % 60).padStart(2, '0')}`; };
+export const resumeRow = item => ({...item, installment: item.resume.installment, ids: item.resume.ids || item.ids, episode: item.resume.episode,
+  episode_ids: undefined, episodeLocator: undefined});
 export function upNextText(item) {
   const part = item.part && item.part !== item.label ? ` · ${item.part}` : '';
   const from = item.stale ? ' (from earlier)' : '';
   const title = item.label || 'Untitled';
+  if (inProgress(item)) return {title, badge: `Episode ${item.resume.episode}`,
+    // A point only when Cinema states one (a Play starts there); else it is said as in progress, never "Resume".
+    line: `${Number.isInteger(item.resume.position_ms) ? 'Resume from ' + clockOf(item.resume.position_ms) : 'Episode in progress'}${from}`, action: 'resume'};
   if (item.state === 'next_aired') return {title, badge: `Episode ${item.episode}`, line: `Next to watch${part}${from}`, action: 'episode'};
   if (item.state === 'upcoming') return {title, badge: 'Upcoming', line: `Upcoming: episode ${item.episode}${part}${item.at ? ' · ' + new Date(item.at * 1000).toISOString().slice(0, 10) : ''}${from}`, action: 'title'};
   if (item.state === 'caught_up') return {title, badge: 'Caught up', line: `You are caught up${from}`, action: 'title'};
@@ -421,13 +431,15 @@ export class HomeRows {
       sections: [{heading: 'Continue', items: [{kind: 'text', text: st.error || 'Reading your followed series…', tone: st.error ? 'warning' : 'muted'}]},
         {heading: 'Following', items: [{kind: 'list', id: 'following', layout: 'tiles', items: [], ...manage}]}]};
     const tile = (item, i) => { const x = upNextText(item);
-      return {id: 'i' + i, title: x.title, badge: x.badge, subtitle: x.line, meta: item.provider_label || null, tone: item.state === 'next_aired' ? 'normal' : 'muted', disabled: !x.action}; };
+      return {id: 'i' + i, title: x.title, badge: x.badge, subtitle: x.line, meta: item.provider_label || null, tone: watchable(item) ? 'normal' : 'muted', disabled: !x.action}; };
+    // In Cinema's order (the latest watched first): every series with an episode to watch now, in progress or next.
+    const watchable = x => inProgress(x) || x.state === 'next_aired';
     const indexed = st.items.map((item, i) => [item, i]);
-    const next = indexed.filter(([x]) => x.state === 'next_aired'), other = indexed.filter(([x]) => x.state !== 'next_aired');
+    const next = indexed.filter(([x]) => watchable(x)), other = indexed.filter(([x]) => !watchable(x));
     const sections = [];
     if (next.length) sections.push({heading: 'Continue', items: [{kind: 'list', id: 'continue', layout: 'tiles', items: next.map(([x, i]) => tile(x, i))}]});
     const following = [{kind: 'list', id: 'following', layout: 'tiles', items: other.map(([x, i]) => tile(x, i)), ...manage}];
-    if (st.follows > st.shown) following.push({kind: 'text', text: `Showing the ${st.shown} series you followed most recently of ${st.follows}.`, tone: 'muted'});
+    if (st.follows > st.shown) following.push({kind: 'text', text: `Showing ${st.shown} of ${st.follows} series: the ones watched most recently, then the latest followed.`, tone: 'muted'});
     sections.push({heading: 'Following', items: following});
     return {sections};
   }
@@ -436,6 +448,7 @@ export class HomeRows {
     if (id === 'lists') return showLists?.();
     const row = item ? this.state.items?.[Number(item.slice(1))] : null;if (!row) return;
     const action = upNextText(row).action;
+    if (action === 'resume') return this.titles.open({next: resumeRow(row)});
     if (action === 'episode') return this.titles.open({next: row});
     if (action === 'title') return this.titles.open({title: row});
   }
