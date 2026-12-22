@@ -2,8 +2,13 @@
 one connection, since a provider's list has one id namespace: "trakt" (shows, tmdb_tv) and "trakt-movies" (films,
 tmdb_movie). Watchlists reads both through Accounts like any list provider.
 
-Reading is opt-in: until "Read my Trakt lists" is On (default Off), no list operation is offered or answered, also with
-an account connected. Nothing is ever written to Trakt: no such operation, method or path exists in this chip.
+Reading lists is opt-in: until "Read my Trakt lists" is On (default Off), no list operation is offered or answered, also with
+an account connected.
+
+It is also the tracker "trakt" (0.3.0), for the scopes tv and movie, each named by its own TMDB id: both registrations state
+that one tracker, each for its own scope. A finished film or episode is ADDED to the history as one play (history.py).
+Connecting is not a choice to report: Watchlists asks only where the user chose Trakt. "Reports to Trakt" set to Read-only,
+or an app or account Trakt allows only to read, makes the tracker say that it cannot be written.
 
 The account is this chip's own (connection.py), connected on its own Settings part. Accounts keeps owning who may ask:
 it validates each request and answer, and no consumer sees a token."""
@@ -14,8 +19,10 @@ CONTRACT, MAJOR = 'cinema.accounts.provider', 1
 PROVIDER = 'trakt'
 NAMES = dict(tv='trakt', movie='trakt-movies')
 PREFERENCE = 'read_lists'
-ORDER = ('transport', 'connection', 'lists')
-NEEDS = dict(connection=('transport',), lists=('connection',))
+REPORTS = 'accept_reports'
+TRACKER = 'trakt'
+ORDER = ('transport', 'connection', 'lists', 'history')
+NEEDS = dict(connection=('transport',), lists=('connection',), history=('connection',))
 
 _connection = _lists = None
 
@@ -38,7 +45,8 @@ class Provider(object):
     """One kind of Trakt list."""
     CONTRACT_OPERATIONS = ('describe', 'perform')
 
-    def __init__(self, kind, parts, connection, lists, stored):
+    def __init__(self, kind, parts, connection, lists, history, stored):
+        self.history, self.namespace = history, parts['history'].SCOPES[kind]['namespace']
         self.kind, self.facts, self.connection, self.lists, self.stored = kind, parts['lists'].KINDS[kind], connection, lists, stored
         self.refused = parts['connection'].Refused
 
@@ -49,8 +57,18 @@ class Provider(object):
         except Exception:
             return False
 
+    def reports(self):
+        """Why nothing can be written now (read_only | permission_denied), or None."""
+        try:
+            chosen = (self.stored() or {}).get(REPORTS, 'Allowed')
+        except Exception:
+            chosen = None
+        return 'read_only' if chosen != 'Allowed' else None if self.connection.may_write() else 'permission_denied'
+
     def describe(self):
-        out = dict(label=self.facts['label'], connection=self.connection.state(), operations=['account.status'])
+        why = self.reports()
+        out = dict(label=self.facts['label'], connection=self.connection.state(), operations=['account.status', 'history.read', 'history.write'],
+                   tracker=dict(id=TRACKER, scopes={self.kind: dict(model='history', ids=[self.namespace], writes=why is None, reason=why)}))
         if self.allowed():
             out['operations'].append('watchlist.read')
             out['watchlist'] = dict(namespace=self.facts['namespace'], media_types=[self.kind], art=[])
@@ -63,6 +81,12 @@ class Provider(object):
             if not self.allowed():
                 raise self.refused('permission_denied')          # turned off since it was described
             return self.lists.page(self.kind, args['status'], args['page'], cancelled)
+        if operation == 'history.read' and isinstance(args, dict) and args.get('scope') == self.kind:
+            return self.history.plays(self.kind, args['item'], args['since'], args['until'], cancelled)
+        if operation == 'history.write' and isinstance(args, dict) and args.get('scope') == self.kind:
+            if self.reports() is not None:
+                raise self.refused('permission_denied')          # set to read-only since it was described
+            return self.history.add(args['account'], self.kind, args['item'], args['at'], cancelled)
         raise ValueError('not offered')
 
 
@@ -100,9 +124,10 @@ def start(ctx):
     _lists = parts['lists'].Lists(_connection)
     ctx.reads.provide('connect', settings)                       # reached only through Settings' action route
     ctx.reads.provide('device', lambda args: _connection.waiting())
+    history = parts['history'].History(_connection)
     for kind, name in NAMES.items():
-        ctx.services.provide(CONTRACT, MAJOR, name, Provider(kind, parts, _connection, _lists, ctx.storage.get))
-    ctx.log('Trakt started (read-only; lists are read only when that is turned on)')
+        ctx.services.provide(CONTRACT, MAJOR, name, Provider(kind, parts, _connection, _lists, history, ctx.storage.get))
+    ctx.log('Trakt started (lists are read, and plays added, only where the user chose that)')
 
 
 def stop():

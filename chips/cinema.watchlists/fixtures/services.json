@@ -1,6 +1,6 @@
 [
   {
-    "about": "The list services it knows. Accounts is absent here, so only the declared-only Trakt is listed (not_available): still an ok answer.",
+    "about": "The list services it knows. Accounts is absent here and this chip names no service itself, so there is none: still an ok answer.",
     "contract": "cinema.watchlists", "major": 2, "operation": "services", "args": [{}],
     "expect": {"state": "ok"}
   },
@@ -13,12 +13,6 @@
     "about": "Page 1 of the follows, latest first. Local only.",
     "contract": "cinema.watchlists", "major": 2, "operation": "following", "args": [{"page": 1}],
     "expect": {"state": "ok"}
-  },
-  {
-    "about": "A list page of Trakt with Accounts absent: no Accounts provider holds a Trakt connection, so it is not_available, refused/not_supported (2.json codes). accounts_off/not_connected cannot arise with Accounts absent: a service that reads through Accounts is known only from Accounts' own declaration.",
-    "contract": "cinema.watchlists", "major": 2, "operation": "lists",
-    "args": [{"service": "trakt", "kind": "shows", "status": "current", "page": 1}],
-    "expect": {"state": "refused", "code": "not_supported", "detail": "not_available"}
   },
   {
     "about": "A list page of a service nobody declares (Accounts absent, so anilist is unknown): refused/invalid_request.",

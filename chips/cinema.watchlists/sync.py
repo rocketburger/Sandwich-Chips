@@ -24,7 +24,10 @@ Sending. Read first, always (one read for up to BATCH titles), then one write pe
 condition; the intent is saved BEFORE the write. An answer that never came is "unconfirmed": at least UNCONFIRMED_S later
 the title is read again, and written again only if the read shows it was not applied and nobody changed it meanwhile.
 
-`context` and `adapters` are given by backend.load()."""
+0.18.0: `service` here is a TRACKER's id (adapters.Known.writer: the list service whose progress it takes). A tracker that keeps
+plays instead of a number has its queue in plays.py; the switch, the worker, the clock and the page's read are shared here.
+
+`context`, `adapters` and `plays` are given by backend.load()."""
 import json
 import threading
 import time
@@ -40,6 +43,11 @@ NOT_APPLIED = ('rate_limited', 'network', 'not_connected', 'needs_attention', 'a
                'account_changed', 'changed_since_read', 'changed', 'not_found', 'rejected', 'service_error', 'bad_response', 'busy', 'stopped',
                'not_supported', 'provider_unavailable', 'no_provider', 'unknown_operation', 'invalid_arguments')
 SIGN_IN = ('not_connected', 'needs_attention', 'authentication_failed', 'permission_denied', 'token_expired')
+
+
+class SignIn(object):
+    """The refusal words plays.py shares."""
+    SIGN_IN, NOT_APPLIED = SIGN_IN, NOT_APPLIED
 
 
 def extend(base, episodes):
@@ -69,6 +77,8 @@ class Sync(object):
         self.revision, self.problem, self.hold = 0, None, {}
         self.wanted, self.read_at = {}, {}            # titles Home follows, to be read again now and then
         self.preview, self.previews, self.asked = None, 0, None
+        plays.sync_words = SignIn
+        self.plays = plays.Plays(self)
         data = self.stored() or {}
         raw = data.get('queue')
         self.queue = raw if isinstance(raw, dict) else {}
@@ -87,31 +97,56 @@ class Sync(object):
 
     def adapter(self, service):
         """The service as Accounts declares it now, or (Accounts off, starting or signed out) as it was when turned on."""
-        found = self.known.get(service)
-        if found is not None and getattr(found, 'writes', False):
+        found = self.known.writer(service)
+        if found is not None:
             return found
         kept = self.settings().get(service)
         return adapters.Declared(service, kept['label'], dict(namespace=kept['ns'], media_types=[kept['kind']], writes=True)) if kept else None
 
-    def account(self, service, max_age=0):
+    def keeps_plays(self, service, scope=None):
+        """Whether this tracker (for this scope) keeps plays: as it states now, else as when it was turned on."""
+        scopes = (self.policy.trackers.table()['rows'].get(service) or {}).get('scopes') or {}
+        facts = scopes.get(scope) or next(iter(scopes.values()), None)
+        return facts['model'] == 'history' if facts else service in self.plays.settings() and service not in self.settings()
+
+    def consent(self, service, scope=None):
+        """{on, account, ...} of the user's switch for this tracker, or None: never turned on."""
+        return (self.plays.settings() if self.keeps_plays(service, scope) else self.settings()).get(service)
+
+    def rechosen(self):
+        """The user changed where a scope goes: what waits is looked at again."""
+        self.preview = None
+        self._changed(wake=True)
+
+    def account(self, service, max_age=0, scope=None):
+        if self.keeps_plays(service, scope):
+            return self.plays.account(service, max_age, scope)
         adapter = self.adapter(service)
         return self.reader.binding(adapter, max_age) if adapter is not None else (None, 'not_available')
 
-    def turn(self, service, on):
+    def turn(self, service, on, scope=None, account=None):
+        """The switch. With `scope`, from the choice for that scope (`account`: the one it was made with); without, from Lists,
+        Sync: then every scope this tracker was chosen for goes with the account connected now."""
+        if on and account is None:
+            if self.consent(service) is None and service not in self.policy.trackers.table()['rows']:
+                raise ValueError('unknown_service')
+            account, code = self.account(service, 0, scope)
+            if account is None:
+                raise ValueError(code)
+            self.policy.renew(service, account)
+        if self.keeps_plays(service, scope):
+            self.plays.turn(service, on, account)
+            return self.rechosen()
         adapter = self.adapter(service)
         if adapter is None:
             raise ValueError('unknown_service')
         settings = self.settings()
         if on:
-            account, code = self.reader.binding(adapter)
-            if account is None:
-                raise ValueError(code)
-            settings[service] = dict(on=True, account=account, since=int(self.clock()), ns=adapter.namespaces[0], kind=adapter.kinds[0], label=adapter.label)
+            settings[service] = dict(on=True, account=account, since=int(self.clock()), ns=adapter.namespaces[0], kind=adapter.kind, label=adapter.label)
         elif service in settings:
             settings[service] = dict(settings[service], on=False)
         self.store('sync', settings)
-        self.preview = None
-        self._changed(wake=True)
+        self.rechosen()
 
     # ---- memory and storage --------------------------------------------------------------------------------------------
     def _changed(self, wake=False):
@@ -236,7 +271,7 @@ class Sync(object):
         row, episodes = None, {}
         for adapter in self.known.values():
             if getattr(adapter, 'writes', False) and adapter.namespaces[0] in (ids or {}):
-                row, episodes = self._known(adapter.id, ids, finished)
+                row, episodes = self._known(adapter.tracker, ids, finished)
                 break
         else:
             for pair in (ids or {}).items():
@@ -249,7 +284,7 @@ class Sync(object):
         """The unbroken run of one installment: from what the service confirmed (or its start), nothing skipped."""
         for adapter in self.known.values():
             if getattr(adapter, 'writes', False) and adapter.namespaces[0] in (ids or {}):
-                row, episodes = self._known(adapter.id, ids, finished)
+                row, episodes = self._known(adapter.tracker, ids, finished)
                 return extend(row[0] if row else 0, episodes)
         return extend(0, (finished or {}).get(next(('%s:%s' % p for p in (ids or {}).items()), ''), {}))
 
@@ -261,6 +296,7 @@ class Sync(object):
         if adapter is None:
             return progress, progress, None
         if getattr(adapter, 'writes', False):
+            service = adapter.tracker                # asked by the list service's name; kept under its tracker's
             account = self.account(service, 1.0)[0]
             if account is not None:
                 row = self.observe(service, account, dict(entry, listed=True), save=False)
@@ -280,11 +316,15 @@ class Sync(object):
 
     # ---- the queue -----------------------------------------------------------------------------------------------------
     def completed(self, ref, destination):
-        """An episode was watched through, in a session whose destination was `destination`. The intent kept to show when sync
-        is on for that service ({state: queued | held ...}), else None (Watchlists' policy says why nothing is sent)."""
+        """An episode was watched through, in a session whose destination was the tracker `destination`["destination"]. The intent
+        kept to show when reporting to it is on ({state: queued | held ...}), else None (the policy says why nothing is sent)."""
         service = (destination or {}).get('destination')
-        settings = self.settings().get(service) if isinstance(service, str) else None
-        if not ref or not settings or not settings.get('on'):
+        if not isinstance(service, str) or service == 'none' or not ref:
+            return None
+        if self.keeps_plays(service, context.scope_of(ref)):
+            return self.plays.completed(ref, service)
+        settings = self.settings().get(service)
+        if not settings or not settings.get('on') or self.policy.trackers.blocked(service, settings['kind']):
             return None
         mapping, _problem = self.adapter(service).map(ref)
         if mapping is None:
@@ -294,12 +334,15 @@ class Sync(object):
         number = 1 if film else mapping['episode']
         if not number or (ref.get('episode') or {}).get('special'):
             return dict(base, state='held', reason='numbering', message=REASON['numbering'])
-        account = self.account(service)[0] or self.reader.last_account.get(service)
-        if account is not None and account != settings['account']:
+        account = self.account(service)[0] or self.reader.last_account.get(self.adapter(service).id)
+        chosen = self.policy.account_of(service, ref)
+        if (account or settings['account']) != settings['account'] or (chosen or settings['account']) != settings['account']:
             return dict(base, state='held', reason='account_changed', message=REASON['account_changed'])
         part = ref.get('installment') or {}
         title = part.get('label') or (ref.get('work') or {}).get('label') or ref.get('label')
-        if not self._add(service, settings['account'], mapping['media_id'], {number: int(self.clock())}, title=title, film=film):
+        # w, s: the title and scope it was finished in, so a choice the user makes since is respected before it is sent
+        asked = {k: v for k, v in dict(w=context.work_key(ref), s=context.scope_of(ref)).items() if v}
+        if not self._add(service, settings['account'], mapping['media_id'], {number: int(self.clock())}, title=title, film=film, **asked):
             return dict(base, state='held', reason='queue_full', message=REASON['queue_full'])
         return dict(base, state='queued', message='Waiting to be sent to %s.' % settings['label'])
 
@@ -438,7 +481,7 @@ class Sync(object):
         """One pass: an asked-for preview, what is due, then a refresh of what Home follows. Seconds until the next pass."""
         if self.asked:
             self._preview()
-        delay = 900.0
+        delay = self.plays.step()
         for service, settings in self.settings().items():
             if settings.get('on'):
                 delay = min(delay, self._flush(service, settings))
@@ -453,8 +496,13 @@ class Sync(object):
         self._changed()
         return wait
 
+    def _stands(self, service, item):
+        return self.policy.stands(service, item.get('w'), item.get('s'))
+
     def _flush(self, service, settings):
         account = settings['account']
+        if self.policy.trackers.blocked(service, settings['kind']):
+            return 15.0                              # turned off, removed, or two that claim to be it: kept, not sent
         with self.lock:
             if self.problem == 'not_saved':
                 self._save_queue()
@@ -472,13 +520,14 @@ class Sync(object):
         if current != account:
             return 15.0                              # another account: its owner's episodes wait for it
         with self.lock:
-            due = [m for m, i in items.items() if i['state'] != 'review' and (i.get('next') or 0) <= now][:BATCH]
-            later = [i.get('next') or 0 for m, i in items.items() if i['state'] != 'review' and m not in due]
+            open_ = {m: i for m, i in items.items() if i['state'] != 'review' and self._stands(service, i)}
+            due = [m for m, i in open_.items() if (i.get('next') or 0) <= now][:BATCH]
+            later = [i.get('next') or 0 for m, i in open_.items() if m not in due]
         if not due:
             return max(1.0, min(later) - now) if later else 900.0
         if not self._pace():
             return 1.0
-        outcome, value = self.reader.progress(adapter, adapter.kinds[0], [int(m) for m in due], self.stopping.is_set)
+        outcome, value = self.reader.progress(adapter, adapter.kind, [int(m) for m in due], self.stopping.is_set)
         if outcome != 'ok':
             if value in SIGN_IN:
                 self._changed()
@@ -526,13 +575,15 @@ class Sync(object):
                 item.pop('sent', None)
                 self._mark(item, 'review', what)
                 return None
+            if not self._stands(service, item) or not (self.settings().get(service) or {}).get('on'):
+                return None                          # chosen otherwise, or turned off, while it was read
             # Saved before it is sent: after a crash or a lost answer the title is read before it could be sent again.
             item.update(state='sending', reason=None, sent=[what, int(self.clock()), remote['updated'] or 0])
             if not self._save_queue():
                 item.pop('sent')
                 item['state'] = 'pending'
                 return RETRY_S
-            args = dict(account=account, media_type=adapter.kinds[0], media_id=int(media), progress=what, start=bool(item.get('start')) and remote['status'] in MOVES,
+            args = dict(account=account, media_type=adapter.kind, media_id=int(media), progress=what, start=bool(item.get('start')) and remote['status'] in MOVES,
                         expect={k: remote[k] for k in ('listed', 'status', 'progress', 'updated')})
             self._changed()
         if not self._pace():
@@ -600,13 +651,13 @@ class Sync(object):
             if getattr(adapter, 'writes', False):
                 media = [i[adapter.namespaces[0]] for i in ids_list if (i.get(adapter.namespaces[0]) or '').isdigit()]
                 with self.lock:
-                    self.wanted.setdefault(adapter.id, {}).update((m, True) for m in media)
-                if any(self.clock() - self.read_at.get((adapter.id, m), 0) > REFRESH_S for m in media):
+                    self.wanted.setdefault(adapter.tracker, {}).update((m, True) for m in media)
+                if any(self.clock() - self.read_at.get((adapter.tracker, m), 0) > REFRESH_S for m in media):
                     self.awake.set()
 
     def _refresh(self):
         for service in list(self.wanted):
-            adapter = self.known.get(service)
+            adapter = self.known.writer(service)
             with self.lock:
                 stale = [m for m in self.wanted[service] if self.clock() - self.read_at.get((service, m), 0) > REFRESH_S][:50]
                 self.wanted[service] = {}
@@ -615,7 +666,7 @@ class Sync(object):
                 continue
             for m in stale:
                 self.read_at[(service, m)] = self.clock()     # asked: not again for REFRESH_S, whatever the answer
-            outcome, value = self.reader.progress(adapter, adapter.kinds[0], [int(m) for m in stale], self.stopping.is_set)
+            outcome, value = self.reader.progress(adapter, adapter.kind, [int(m) for m in stale], self.stopping.is_set)
             if outcome == 'ok':
                 before = self.revision
                 for entry in value['entries']:
@@ -675,7 +726,7 @@ class Sync(object):
                 one['title'] = one['title'] or labels.get(work)
                 one['e'].setdefault(number, 0)
         for intent in (self.stored() or {}).get('intents') or []:
-            mapping = intent.get('mapping') if isinstance(intent, dict) and intent.get('state') == 'held' and intent.get('service') == adapter.id \
+            mapping = intent.get('mapping') if isinstance(intent, dict) and intent.get('state') == 'held' and intent.get('service') == adapter.tracker \
                 and intent.get('action') == 'completed' else None
             if isinstance(mapping, dict) and str(mapping.get('media_id') or '').isdigit() and type(mapping.get('episode')) is int and mapping['episode'] > 0:
                 one = found(mapping['media_id'])
@@ -688,19 +739,20 @@ class Sync(object):
         series_unknown (a choice exists for some series, and which series this belongs to is not known)."""
         bindings = self.policy.bindings()
         keys = one['works'] | ({context.key(one['ids'])} if one['ids'] else set())
-        bound = {bindings[k] for k in keys if k in bindings}
         if one.get('ref'):
-            bound |= {bindings[k] for k in (context.work_key(one['ref']),) if k in bindings}
-        if 'none' in bound:
+            keys = keys | {context.work_key(one['ref'])}
+        bound = [self.policy.several(bindings[k]) for k in keys if k in bindings]
+        if [] in bound:
             return 'excluded'
-        if adapter.id in bound and len(bound) == 1:
-            return None
         if bound:
-            return 'other_destination'
+            return None if all(adapter.tracker in b for b in bound) else 'other_destination'
         if not one['works'] and not one.get('ref') and bindings:
             return 'series_unknown'
-        rules = [r['destination'] for r in self.policy.rules() if r['classification'] in adapter.kinds[:1]]   # read as that kind by its id: stated
-        return None if adapter.id in rules else 'excluded' if 'none' in rules else 'other_destination' if rules else 'no_opt_in'
+        made = self.policy.tracking().get(adapter.kind)                    # read as that kind by its id: that scope's choice
+        if made is not None:
+            return None if adapter.tracker in made else 'other_destination' if made else 'excluded'
+        rules = [r['destination'] for r in self.policy.rules() if r['classification'] == adapter.kind]
+        return None if adapter.tracker in rules else 'excluded' if 'none' in rules else 'other_destination' if rules else 'no_opt_in'
 
     def _preview(self):
         job, self.asked = self.asked, None
@@ -737,10 +789,10 @@ class Sync(object):
             part = chosen[start:start + 50]
             if self.stopping.is_set() or not self._pace():
                 return end('failed', 'stopped')
-            outcome, value = self.reader.progress(adapter, adapter.kinds[0], [int(o['media']) for o in part], self.stopping.is_set)
+            outcome, value = self.reader.progress(adapter, adapter.kind, [int(o['media']) for o in part], self.stopping.is_set)
             if outcome != 'ok' or value['account'] != job['account']:
                 if value == 'rate_limited':
-                    self._held(adapter.id, 'rate_limited', value)
+                    self._held(job['service'], 'rate_limited', value)
                 return end('failed', value if outcome != 'ok' else 'account_changed')
             found = {str(e['media_id']): e for e in value['entries']}
             for one in part:
@@ -749,7 +801,7 @@ class Sync(object):
                     skip(one, 'not_found')
                     continue
                 one['title'] = remote['title'] or one['title']
-                row = self.observe(adapter.id, job['account'], remote, save=False)
+                row = self.observe(job['service'], job['account'], remote, save=False)
                 made = self._row(one, remote, row)
                 if isinstance(made, str):
                     skip(one, made)
@@ -819,12 +871,20 @@ class Sync(object):
     # ---- what the page shows --------------------------------------------------------------------------------------------------
     def view(self, service=None):
         """The Sync screen's facts: words are the page's. No account binding, id of a person or token is in it."""
-        writers = [a for a in self.known.values() if getattr(a, 'writes', False)]
-        settings = self.settings()
-        ids = [a.id for a in writers] + [s for s in settings if s not in [a.id for a in writers]]
-        service = service if service in ids else (ids[0] if ids else None)
+        settings, reports = self.settings(), self.plays.settings()
+        rows = self.policy.trackers.table()['rows']
+        running = [i for i, t in rows.items() if any(f['writes'] for f in t['scopes'].values())]
+        ids = running + [s for s in list(settings) + list(reports) if s not in running]
+        named = self.known.get(service)              # asked by a list service's name: its tracker
+        service = named.tracker if named is not None and service not in ids else service
+        first = [s for s in ids if (self.consent(s) or {}).get('on')] + ids
+        service = service if service in ids else (first[0] if first else None)
         if service is None:
             return dict(service=None, services=[], revision=self.revision)
+        label = lambda s: (settings.get(s) or reports.get(s) or {}).get('label') or self.policy.trackers.label(s)
+        services = [dict(id=s, label=label(s), on=bool((self.consent(s) or {}).get('on'))) for s in ids]
+        if self.keeps_plays(service):
+            return dict(self.plays.view(service), services=services, revision=self.revision, working=self.working())
         adapter, mine = self.adapter(service), settings.get(service) or {}
         account, code = self.reader.binding(adapter)
         connection = self.reader.connection(adapter)
@@ -832,13 +892,15 @@ class Sync(object):
             held = self.items(service, mine.get('account')) if mine else {}
             others = sum(len(h) for a, h in self.queue.get(service, {}).items() if a != mine.get('account'))
             hold = self.hold.get(service)
-            waiting = [dict(media=m, title=i.get('t') or 'Title %s' % m, state=i['state'], reason=i.get('reason'), episodes=[n for n, _ in i['e']][:60],
+            stands = {m: self._stands(service, i) for m, i in held.items()}
+            waiting = [dict(media=m, title=i.get('t') or 'Title %s' % m, state=i['state'] if stands[m] else 'held', reason=i.get('reason') if stands[m] else 'not_chosen', episodes=[n for n, _ in i['e']][:60],
                             count=len(i['e'])) for m, i in list(held.items())[:100]]
             job = self.preview if self.preview and self.preview['service'] == service else None
             shown = dict(id=job['id'], state=job['state'], code=job['code'], more=job.get('more', 0),
                          rows=[{k: r[k] for k in ('id', 'title', 'frm', 'to', 'status', 'listed', 'cautions', 'later')} for r in job['rows']],
                          skipped=[dict(title=str(t)[:120], reason=r) for t, r in job['skipped'][:100]], skipped_total=len(job['skipped'])) if job else None
-            return dict(service=service, label=adapter.label, services=[dict(id=s, label=self.adapter(s).label) for s in ids], connection=connection, code=code,
+            return dict(service=service, model='progress', label=adapter.label, services=services, connection=connection, code=code,
+                        standing=self.policy.trackers.state(service, adapter.kind),
                         on=bool(mine.get('on')), since=mine.get('since'), other_account=bool(mine and account and account != mine['account']),
                         waiting=waiting, total=len(held), others=others, problem=self.problem, preview=shown, revision=self.revision,
                         hold=dict(reason=hold['reason'], until=int(hold['until'])) if hold and hold['until'] > self.clock() else None,
@@ -860,12 +922,13 @@ class Sync(object):
             elif action == 'apply':
                 queued = self.apply(args.get('preview'), args.get('picks') if isinstance(args.get('picks'), list) else [])
             elif action in ('retry', 'send', 'start', 'discard'):
-                self.act(service, args.get('media'), action)
+                (self.plays if self.keeps_plays(service) else self).act(service, args.get('media'), action)
             elif action == 'retry_all':
                 self.hold.pop(service, None)
+                self.plays.hold.pop(service, None)
                 self._changed(wake=True)
             elif action == 'discard_others':
-                self.discard_others(service)
+                (self.plays if self.keeps_plays(service) else self).discard_others(service)
             elif action == 'revision':
                 return dict(revision=self.revision, working=self.working())
             elif action != 'state':

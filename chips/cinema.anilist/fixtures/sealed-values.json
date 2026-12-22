@@ -1,0 +1,12 @@
+{
+  "about": "An invented sign-in in this chip's own bundle shape (three dot-separated parts, a viewer id, an account binding). Never a real token or account.",
+  "synthetic": true,
+  "values": {
+    "anilist": {
+      "v": 2,
+      "token": "synthetic-header.synthetic-payload.synthetic-signature",
+      "viewer": 1000001,
+      "account": "a-11111111111111111111111111111111"
+    }
+  }
+}

@@ -2,6 +2,7 @@
 Movies & TV through the chips' real code and core's contracts. Only the network is substituted; all values are invented.
 
     SANDWICH_CORE=<core checkout> python -m unittest discover -s tests -p test_trakt.py"""
+import calendar
 import json
 import os
 import pathlib
@@ -38,19 +39,26 @@ def manifest(chip):
 
 class Store(object):
     def __init__(self, value=None):
-        self.raw, self.broken = json.dumps(value).encode('utf-8') if value else None, False
+        self.raws, self.broken = {'trakt': json.dumps(value).encode('utf-8')} if value else {}, False
+
+    @property
+    def raw(self):
+        return self.raws.get('trakt')
+
+    @raw.setter
+    def raw(self, value):
+        self.raws['trakt'] = value
 
     def get(self, name):
-        return self.raw
+        return self.raws.get(name)
 
     def set(self, name, raw):
         if self.broken:
             raise RuntimeError('synthetic')
-        self.raw = raw
+        self.raws[name] = raw
 
     def delete(self, name):
-        had, self.raw = self.raw is not None, None
-        return had
+        return self.raws.pop(name, None) is not None
 
 
 class Ctx(object):
@@ -216,7 +224,7 @@ class Mapping(unittest.TestCase):
             got = LISTS.Lists(c).page('tv', 'planning', page)
             self.assertEqual((got['has_next'], got['truncated']), want)
 
-    def test_nothing_can_be_written(self):
+    def test_reading_and_signing_in_reach_nothing_else(self):
         sent = []
 
         class Opener(object):
@@ -224,7 +232,7 @@ class Mapping(unittest.TestCase):
                 sent.append((request.get_method(), request.full_url, dict(request.header_items())))
                 raise OSError('offline')
         net = TRANSPORT.Transport(Opener())
-        for path in ('sync/history', 'scrobble/start', 'sync/watchlist', 'sync/ratings', 'users/me', 'sync/watched/movies/../../x'):
+        for path in ('sync/history', 'sync/history/shows/1', 'sync/history/movies', 'scrobble/start', 'sync/watchlist', 'sync/ratings', 'users/me', 'sync/watched/movies/../../x'):
             with self.assertRaises(TRANSPORT.TransportError) as caught:
                 net.read(path, CLIENT, 'synthetic-access-one')
             self.assertEqual(caught.exception.code, 'bad_request')
@@ -236,6 +244,164 @@ class Mapping(unittest.TestCase):
             net.read('sync/last_activities', CLIENT, 'synthetic-access-one')
         self.assertEqual(sent[0][:2], ('GET', 'https://api.trakt.tv/sync/last_activities'))
         self.assertEqual(sent[0][2]['Authorization'], 'Bearer synthetic-access-one')
+
+    def test_the_one_write_is_exactly_one_film_or_one_episode(self):
+        sent = []
+
+        class Opener(object):
+            def open(self, request, timeout=None):
+                sent.append((request.get_method(), request.full_url, json.loads(request.data.decode('utf-8'))))
+                raise OSError('offline')
+        net = TRANSPORT.Transport(Opener())
+        for kind, ident, at in (('shows', 5, AT), ('seasons', 5, AT), ('movies', 0, AT), ('movies', '5', AT), ('movies', True, AT), ('movies', [5, 6], AT),
+                                ('episodes', None, AT), ('episodes', 5, 'released'), ('episodes', 5, None), ('episodes', 5, '2026-12-21')):
+            with self.assertRaises(TRANSPORT.TransportError) as caught:
+                net.add_play(CLIENT, 'synthetic-access-one', kind, ident, at)
+            self.assertEqual(caught.exception.code, 'bad_request', (kind, ident, at))
+        self.assertEqual(sent, [], 'refused before anything was sent')
+        with self.assertRaises(TRANSPORT.TransportError):
+            net.add_play(CLIENT, 'synthetic-access-one', 'episodes', 5, AT)
+        self.assertEqual(sent, [('POST', 'https://api.trakt.tv/sync/history', {'episodes': [{'ids': {'trakt': 5}, 'watched_at': AT}]})])
+
+
+AT, UNIX = '2026-12-21T20:00:00.000Z', calendar.timegm((2026, 12, 21, 20, 0, 0))
+EPISODE = dict(namespace='tmdb_episode', id='9900501')
+ADDED = (201, dict(added=dict(movies=0, episodes=1), not_found=dict(movies=[], shows=[], seasons=[], episodes=[], ids=[])), NONE)
+
+
+class Web(Net):
+    """Net with answers by path, and the one write (a list, its last repeated)."""
+
+    def __init__(self, writes=(ADDED,), user='synthetic-uuid-0001', found=((9900501, 71),), history=(), **signs):
+        Net.__init__(self, **signs)
+        self.writes, self.user, self.found, self.history, self.sent = list(writes), user, found, list(history), []
+
+    def read(self, path, client_id, token, params=()):
+        self.asked.append(path)
+        if path == 'users/settings':
+            return 200, dict(user=dict(username='synthetic', ids=dict(slug='synthetic', uuid=self.user))), NONE
+        if path.startswith('search/'):
+            return 200, [dict(type='episode', episode=dict(season=1, number=2, title='x', ids=dict(tmdb=tmdb, trakt=trakt))) for tmdb, trakt in self.found], NONE
+        if path.startswith('sync/history/'):
+            return 200, self.history, NONE
+        return self.on_read(token)
+
+    def add_play(self, client_id, token, kind, ident, watched_at):
+        self.sent.append((token, kind, ident, watched_at))
+        row = self.writes.pop(0) if len(self.writes) > 1 else self.writes[0]
+        if isinstance(row, Exception):
+            raise row
+        return row
+
+
+class Plays(unittest.TestCase):
+    """Adding one play (history.py, connection.py)."""
+
+    def ready(self, net, value=BUNDLE, **more):
+        c, ctx = connection(net, value, **more)
+        return PARTS['history'].History(c), c, ctx
+
+    def refused(self, code, fn, *args):
+        with self.assertRaises(CONNECTION.Refused) as caught:
+            fn(*args)
+        self.assertEqual(caught.exception.code, code)
+
+    def test_one_finished_episode_is_one_play_of_that_episode_alone(self):
+        net = Web()
+        h, c, ctx = self.ready(net)
+        account = h.plays('tv', None, 0, 0)['account']
+        self.assertEqual(h.add(account, 'tv', EPISODE, UNIX), dict(account=account, outcome='written'))
+        self.assertEqual(net.sent, [('synthetic-access-one', 'episodes', 71, AT)])
+        self.assertEqual(net.asked.count('users/settings'), 1)
+
+    def test_the_account_is_an_opaque_binding_that_outlives_a_new_sign_in(self):
+        net = Web()
+        h, c, ctx = self.ready(net)
+        first = c.binding()
+        self.assertRegex(first, r'^a-[0-9a-f]{32}$')
+        self.assertNotIn('synthetic-uuid', first)
+        self.assertEqual(json.loads(ctx.secrets.raws['trakt'])['viewer'], 'synthetic-uuid-0001', 'a 0.2.0 sign-in learns whose it is, sealed')
+        for user, same in (('synthetic-uuid-0001', True), ('synthetic-uuid-0002', False)):
+            other = Web(user=user)
+            again, _ = connection(other, BUNDLE)
+            again.ctx.secrets.raws['trakt-binding'] = ctx.secrets.raws['trakt-binding']
+            self.assertEqual(again.binding() == first, same)
+
+    def test_another_account_gets_nothing(self):
+        net = Web()
+        h, c, _ = self.ready(net)
+        self.refused('account_changed', h.add, 'a-' + '0' * 32, 'tv', EPISODE, UNIX)
+        self.assertEqual(net.sent, [])
+
+    def test_a_lost_answer_is_said_and_never_sent_again(self):
+        for lost in (TRANSPORT.TransportError('network'), TRANSPORT.TransportError('bad_response'), (502, None, NONE), (201, dict(), NONE)):
+            net = Web(writes=[lost, ADDED])
+            h, c, _ = self.ready(net)
+            self.refused('write_unconfirmed', h.add, c.binding(), 'tv', EPISODE, UNIX)
+            self.assertEqual(len(net.sent), 1)
+
+    def test_an_ended_token_is_refreshed_once(self):
+        net = Web(writes=[(401, None, NONE), ADDED], oauth_token=[(200, tokens('two'), NONE)])
+        h, c, _ = self.ready(net)
+        self.assertEqual(h.add(c.binding(), 'tv', EPISODE, UNIX)['outcome'], 'written')
+        self.assertEqual([t for t, _, _, _ in net.sent], ['synthetic-access-one', 'synthetic-access-two'])
+        net = Web(writes=[(401, None, NONE)], oauth_token=[(200, tokens('two'), NONE)])
+        h, c, _ = self.ready(net)
+        self.refused('needs_attention', h.add, c.binding(), 'tv', EPISODE, UNIX)
+        self.assertEqual(len(net.sent), 2)
+
+    def test_an_app_or_account_that_may_only_read_says_so_from_then_on(self):
+        for status in (403, 423):
+            net = Web(writes=[(status, None, NONE)])
+            h, c, _ = self.ready(net)
+            provider = backend().Provider('tv', PARTS, c, None, h, dict)
+            self.assertEqual(provider.describe()['tracker'], dict(id='trakt', scopes=dict(tv=dict(model='history', ids=['tmdb_episode'], writes=True, reason=None))))
+            self.refused('permission_denied', h.add, c.binding(), 'tv', EPISODE, UNIX)
+            stated = provider.describe()['tracker']['scopes']['tv']
+            self.assertEqual((stated['writes'], stated['reason']), (False, 'permission_denied'))
+            args = dict(account=c.binding(), scope='tv', item=EPISODE, at=UNIX)
+            self.refused('permission_denied', provider.perform, 'history.write', args, threading.Event())
+            self.assertEqual(len(net.sent), 1)
+
+    def test_read_only_by_preference_writes_nothing(self):
+        for kept in (dict(accept_reports='Read-only'), dict(accept_reports='something else')):
+            net = Web()
+            h, c, _ = self.ready(net)
+            provider = backend().Provider('tv', PARTS, c, None, h, lambda: kept)
+            self.assertEqual(provider.describe()['tracker']['scopes']['tv']['reason'], 'read_only')
+            self.refused('permission_denied', provider.perform, 'history.write', dict(account=c.binding(), scope='tv', item=EPISODE, at=UNIX), threading.Event())
+            self.assertEqual(net.sent, [])
+
+    def test_asked_to_wait_nothing_more_is_sent(self):
+        net = Web(writes=[(429, None, dict(pages=None, retry=30.0))])
+        h, c, _ = self.ready(net)
+        account = c.binding()
+        for _ in range(2):
+            self.refused('rate_limited', h.add, account, 'tv', EPISODE, UNIX)
+        self.assertEqual(len(net.sent), 1)
+
+    def test_only_the_very_id_is_an_answer(self):
+        for found in ((), ((9900501, 71), (9900501, 72)), ((9900502, 71),), ((None, 71),), ((9900501, None),)):
+            net = Web(found=found)
+            h, c, _ = self.ready(net)
+            self.refused('not_found', h.add, c.binding(), 'tv', EPISODE, UNIX)
+            self.assertEqual(net.sent, [], found)
+        net = Web()
+        h, c, _ = self.ready(net)
+        for item in (dict(namespace='anilist', id='9900501'), dict(namespace='tmdb_tv', id='9900501'), dict(namespace='tmdb_episode', id='S01E02'), None):
+            self.refused('rejected', h.add, c.binding(), 'tv', item, UNIX)
+        self.assertEqual((net.sent, [a for a in net.asked if a.startswith('search/')]), ([], []))
+
+    def test_an_unreadable_play_is_never_read_as_not_there(self):
+        net = Web(history=[dict(id=1, watched_at='2026-12-21T20:00:05.000Z'), dict(id=2, watched_at='2026-12-20T20:00:00.000Z')])
+        h, c, _ = self.ready(net)
+        self.assertEqual(h.plays('tv', EPISODE, UNIX - 60, UNIX + 60)['plays'], [UNIX + 5])
+        net.history.append(dict(id=3, watched_at='a while ago'))
+        self.refused('bad_response', h.plays, 'tv', EPISODE, UNIX - 60, UNIX + 60)
+
+
+def backend():
+    return cc._load(CHIPS / 'cinema.trakt' / 'backend.py', 'trakt_backend_for_plays')
 
 
 class Together(unittest.TestCase):
@@ -346,7 +512,8 @@ class TogetherOff(Together):
     def test_off_reads_nothing(self):
         lists = self.lists()
         self.assertFalse([s for s in lists.services() if s['id'].startswith('trakt') and s['reads']])
-        self.assertEqual(lists.lists('trakt', 'tv', 'planning', 1)['state'], 'refused')
+        with self.assertRaises(ValueError):                      # no list is offered, so there is none by that name
+            lists.lists('trakt', 'tv', 'planning', 1)
         provider = next(i for c, m, n, i in self.runs['cinema.trakt'].ctx.services.provided if n == 'trakt')
         with self.assertRaises(Exception) as caught:
             provider.perform('watchlist.read', dict(media_type='tv', status='planning', page=1), threading.Event())

@@ -1,50 +1,120 @@
 [
   {
-    "about": "Settings status: providers registered; AniList can take progress (only Watchlists asks, after the user's opt-in).",
+    "about": "Settings status: this module's own two providers; none of them can take what was watched.",
     "read": "status",
     "args": {},
-    "expect_keys": {"contract": "cinema.accounts/1", "state": "ready", "foundation_only": false, "history_writes": true,
-                    "operations": ["account.status", "debrid.availability", "debrid.resolve", "progress.read", "progress.write", "records.find", "records.read", "watchlist.read"]}
+    "expect_keys": {
+      "contract": "cinema.accounts/1",
+      "state": "ready",
+      "foundation_only": false,
+      "history_writes": false,
+      "operations": [
+        "account.status",
+        "debrid.availability",
+        "debrid.resolve",
+        "history.read",
+        "history.write",
+        "progress.read",
+        "progress.write",
+        "records.find",
+        "records.read",
+        "watchlist.read"
+      ]
+    }
   },
   {
-    "about": "connect list: the two connectable providers; AniList offers Sign in (anilist-app.json holds Cinema's client id), Premiumize does not.",
+    "about": "connect list: Premiumize, and the earlier AniList sign-in while it is still kept.",
     "read": "connect",
-    "args": {"action": "list"},
-    "expect": {"providers": [
-      {"provider": "anilist", "label": "AniList", "sign_in": true},
-      {"provider": "premiumize", "label": "Premiumize", "sign_in": false}
-    ]}
+    "args": {
+      "action": "list"
+    },
+    "expect": {
+      "providers": [
+        {
+          "provider": "anilist-earlier",
+          "label": "AniList (earlier sign-in)",
+          "sign_in": false
+        },
+        {
+          "provider": "premiumize",
+          "label": "Premiumize",
+          "sign_in": false
+        }
+      ]
+    }
   },
   {
     "about": "connect state for Premiumize: a stored key not yet verified since start is unknown (never connected without a check); no attempt; never the key.",
     "read": "connect",
-    "args": {"action": "state", "provider": "premiumize"},
-    "expect": {"provider": "premiumize", "label": "Premiumize", "connection": "unknown", "entitlement": "unknown", "checking": false,
-               "attempt": {"state": "idle", "code": null}, "outcome": null}
+    "args": {
+      "action": "state",
+      "provider": "premiumize"
+    },
+    "expect": {
+      "provider": "premiumize",
+      "label": "Premiumize",
+      "connection": "unknown",
+      "entitlement": "unknown",
+      "checking": false,
+      "attempt": {
+        "state": "idle",
+        "code": null
+      },
+      "outcome": null
+    }
   },
   {
-    "about": "connect state for AniList: the same, for the stored token.",
+    "about": "The earlier sign-in: kept, and it can only be removed.",
     "read": "connect",
-    "args": {"action": "state", "provider": "anilist"},
-    "expect": {"provider": "anilist", "label": "AniList", "connection": "unknown", "entitlement": "unknown", "checking": false,
-               "attempt": {"state": "idle", "code": null}, "outcome": null}
+    "args": {
+      "action": "state",
+      "provider": "anilist-earlier"
+    },
+    "expect": {
+      "provider": "anilist-earlier",
+      "label": "AniList (earlier sign-in)",
+      "connection": "needs_attention",
+      "entitlement": "unknown",
+      "checking": false,
+      "attempt": {
+        "state": "idle",
+        "code": null
+      },
+      "outcome": null
+    }
   },
   {
     "about": "Settings' own list read for a provider that offers none: not_supported, nothing started.",
     "read": "connect",
-    "args": {"action": "watchlist", "provider": "premiumize", "media_type": "anime", "status": "current", "page": 1},
-    "expect": {"provider": "premiumize", "request": null, "outcome": "not_supported"}
+    "args": {
+      "action": "watchlist",
+      "provider": "premiumize",
+      "media_type": "anime",
+      "status": "current",
+      "page": 1
+    },
+    "expect": {
+      "provider": "premiumize",
+      "request": null,
+      "outcome": "not_supported"
+    }
   },
   {
     "about": "Not an action: refused (ValueError; the host answers invalid_request).",
     "read": "connect",
-    "args": {"action": "erase_everything", "provider": "premiumize"},
+    "args": {
+      "action": "erase_everything",
+      "provider": "premiumize"
+    },
     "refused": true
   },
   {
     "about": "Real-Debrid is not connectable from Settings: refused.",
     "read": "connect",
-    "args": {"action": "state", "provider": "real-debrid"},
+    "args": {
+      "action": "state",
+      "provider": "real-debrid"
+    },
     "refused": true
   }
 ]

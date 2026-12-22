@@ -11,7 +11,11 @@ Where a series was watched up to (0.17.0, Continue): the service's confirmed num
 episodes finished here after it (offline too: Cinema's own viewing history), never by a lone episode further on, and from
 the user's own reset on when they set the service back. What the service itself said is always shown apart.
 
-`context`, `adapters`, `policy` and `sync` are given by backend.load()."""
+0.18.0: a title may go to several trackers; each is told once. A session's trackers are those chosen when it started; one the
+user has dropped since (or None) is not told at the end, and one chosen since is not added. trackers(), track(): the choice per
+media scope, made in the media extensions' settings.
+
+`context`, `adapters`, `trackers`, `policy` and `sync` are given by backend.load()."""
 import threading
 
 MAX_FOLLOWS, MAX_SESSIONS = 200, 16
@@ -41,19 +45,20 @@ class Watchlists(object):
     # cinema.watchlists major 1 as this implementation provides it (0.5.0, D2/D4): its minor (see Cinema's
     # cinema_watchlists_contract.OPERATION_MINOR) and the operations a consumer may call through its handle; nothing else
     # of this object is reachable.
-    contract_minor = 4
+    contract_minor = 5
     CONTRACT_OPERATIONS = ('contract_minor', 'services', 'lists', 'account_lists', 'suggest', 'destination', 'bind', 'set_rule',
                            'follows', 'follow', 'unfollow', 'following', 'progress', 'continuing', 'continuity', 'account_next',
-                           'session', 'intents', 'on_playback')
+                           'session', 'intents', 'on_playback', 'trackers', 'track')
 
-    def __init__(self, stored, store, reader, chooser=None, history=lambda: None, resolver=None, **timing):
-        """chooser(): the current selected media reference (cinema.selected-media), or None. history, resolver, timing: Sync's."""
+    def __init__(self, stored, store, reader, chooser=None, history=lambda: None, resolver=None, installed=lambda: None, **timing):
+        """installed(): Cinema's tracking directory (trackers.Trackers). chooser(): the current selected media reference (cinema.selected-media), or None. history, resolver, timing: Sync's."""
         self.stored, self.store, self.reader = stored, store, reader
         # The list services: whatever Accounts providers declare (audit R4), never a pinned one.
         self.known = adapters.Known(reader)
-        self.policy = policy.Policy(stored, store, reader, self.known)
+        self.policy = policy.Policy(stored, store, reader, self.known, trackers.Trackers(reader, installed))
         self.chooser = chooser or (lambda: None)
         self.sync = sync.Sync(stored, store, reader, self.known, self.policy, history, resolver, **timing)
+        self.choices = policy.Choices(self.policy, self.sync)
         self.lock = threading.Lock()
         self.sessions = {}
         self.cache, self.away = None, {}      # ctx.cache (disposable) for the last list read; service -> until when it is not asked again
@@ -67,7 +72,7 @@ class Watchlists(object):
         account), and answers, with `kept` = when it was read, while the service cannot be reached: so what Continue
         shows still follows what is finished here. Never for another account, nor after the sign-in stopped working."""
         writes = getattr(adapter, 'writes', False)
-        whose = self.sync.account(adapter.id)[0] if writes else None          # asked now, never a remembered answer
+        whose = self.sync.account(adapter.tracker)[0] if writes else None          # asked now, never a remembered answer
         account = whose if self.cache is not None and page == 1 and status in IN_PROGRESS else None
         key = 'list.%s.%s.%s' % (adapter.id, kind, status)
 
@@ -82,7 +87,7 @@ class Watchlists(object):
             if held is not None:
                 return 'ok', held
         outcome, value = self.reader.read_list(adapter, kind, status, page, cancelled)
-        if writes and self.sync.account(adapter.id)[0] != whose:
+        if writes and self.sync.account(adapter.tracker)[0] != whose:
             return 'refused', 'provider_failed'      # the account changed meanwhile: whose page this is is not certain
         if account and outcome == 'ok':
             self.away.pop(adapter.id, None)
@@ -192,10 +197,17 @@ class Watchlists(object):
     def set_rule(self, classification, destination):
         return self.policy.set_rule(classification, destination)
 
+    def trackers(self, scopes):
+        """Per media scope: the installed trackers that take it, what each is now, and which the user chose (contract minor 5)."""
+        return self.choices.rows(scopes)
+
+    def track(self, scope, wanted, renew=None):
+        return self.choices.track(scope, wanted, renew)
+
     # ---- playback facts -----------------------------------------------------------------------------------------------
     def on_playback(self, event):
-        """A lifecycle event (its `media_ref`: the Play's selected-media reference). Returns the intent it produced (also
-        kept), or None."""
+        """A lifecycle event (its `media_ref`: the Play's selected-media reference). Returns the (first) intent it produced
+        (each is kept), or None."""
         if not isinstance(event, dict) or not isinstance(event.get('request'), str):
             return None
         with self.lock:
@@ -210,16 +222,29 @@ class Watchlists(object):
             return None
         session['done'] = True
         completed = watched_through(event)
-        queued = self.sync.completed(session['media'], session['destination']) if completed else None    # first: nothing below may lose it
+        ref, chosen = session['media'], session['destination']
+        goes = (chosen or {}).get('destinations') or []
+        now = self.policy.destination(ref)['destinations'] if completed and goes else goes
+        # First what is queued: nothing below may lose it. Each tracker once; one's trouble never stops another's.
+        intents = []
+        for target in goes:
+            if target not in now:
+                intents.append(dict(state='none', reason='no_longer_chosen', service=target, message=policy.REASONS['no_longer_chosen']))
+                continue
+            one = dict(destination=target)
+            try:
+                intents.append((self.sync.completed(ref, one) if completed else None) or self.policy.intent(ref, one, completed))
+            except Exception as exc:
+                intents.append(dict(state='none', reason='error', service=target, message='It could not be handled just now (%s).' % type(exc).__name__))
         if completed:
             try:
                 self._record(session['media'])
             except Exception:
                 pass                                 # Cinema's own viewing history has the episode; only this copy was not saved
-        intent = queued or self.policy.intent(session['media'], session['destination'], completed)
-        intent = dict(intent, request=event['request'])
-        self.policy.keep(intent)
-        return intent
+        intents = [dict(i, request=event['request']) for i in intents or [self.policy.intent(ref, chosen, completed)]]
+        for intent in intents:
+            self.policy.keep(intent)
+        return intents[0]
 
     def session(self, request):
         with self.lock:

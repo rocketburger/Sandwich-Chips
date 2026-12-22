@@ -2,9 +2,9 @@
   "id": "cinema.trakt",
   "type": "extension",
   "api": 2,
-  "version": "0.2.0",
+  "version": "0.3.0",
   "name": "Trakt",
-  "description": "Trakt for Accounts & Services: connect your Trakt account here, and Lists can show your watchlist, the shows you are watching and what you have watched. Read-only: Cinema never changes your lists, history or ratings, and does not report what you play. Reading your lists is a separate choice and is Off until you turn it on. You sign in by typing a code at Trakt's own page; Cinema never sees your password. The sign-in is kept encrypted for your Windows account and sent only to Trakt. Cinema has no Trakt app of its own yet, so you need your own Trakt client ID (free, from your Trakt settings). Add-ons keep their own Trakt sign-in and do not use this one. Cinema uses Trakt but is not endorsed or certified by Trakt. Off by default.",
+  "description": "Trakt for Accounts & Services: connect your Trakt account here, and Lists can show your watchlist, the shows you are watching and what you have watched. It is also a tracker: when you choose Trakt for Movies or TV shows (Settings, Extensions, Movies & TV, Tracking) or for a title, Cinema adds each film or episode you finish to your Trakt history, as one play at the time you watched it. Connecting alone reports nothing. Cinema never removes a play and never changes your lists or ratings, and it reports only a title Trakt knows by the exact TMDB id. Reading your lists is a separate choice and is Off until you turn it on. You sign in by typing a code at Trakt's own page; Cinema never sees your password. The sign-in is kept encrypted for your Windows account and sent only to Trakt. Cinema has no Trakt app of its own yet, so you need your own Trakt client ID (free, from your Trakt settings). Add-ons keep their own Trakt sign-in and do not use this one. Cinema uses Trakt but is not endorsed or certified by Trakt. Off by default.",
   "backend": "backend.py",
   "ui": "ui/main.mjs",
   "capabilities": [
@@ -22,13 +22,24 @@
     {
       "key": "read_lists",
       "label": "Read my Trakt lists",
-      "help": "Lets Lists show your Trakt watchlist, progress and watched titles. Read-only. While it is Off, no list is asked for, also with an account connected.",
+      "help": "Lets Lists show your Trakt watchlist, progress and watched titles. While it is Off, no list is asked for, also with an account connected.",
       "kind": "choice",
       "choices": [
         "Off",
         "On"
       ],
       "default": "Off"
+    },
+    {
+      "key": "accept_reports",
+      "label": "Reports to Trakt",
+      "help": "Allowed: what you finish is added to your Trakt history where you chose Trakt under Tracking (nothing is until you do). Read-only: nothing is ever added, whatever is chosen there.",
+      "kind": "choice",
+      "choices": [
+        "Allowed",
+        "Read-only"
+      ],
+      "default": "Allowed"
     }
   ],
   "provides": [
@@ -44,7 +55,7 @@
     "publisher": "rocketburger",
     "category": "accounts",
     "requires": {
-      "host": ">=1.12.0 <2",
+      "host": ">=1.15.0 <2",
       "apis": {
         "extension": [
           2
@@ -54,6 +65,18 @@
     "network": [
       "api.trakt.tv",
       "auth.trakt.tv"
+    ]
+  },
+  "tracking": {
+    "trackers": [
+      {
+        "id": "trakt",
+        "label": "Trakt",
+        "scopes": [
+          "tv",
+          "movie"
+        ]
+      }
     ]
   }
 }

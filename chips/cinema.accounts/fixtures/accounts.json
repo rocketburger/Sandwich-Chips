@@ -4,131 +4,138 @@
     "provider": "real-debrid",
     "operation": "account.status",
     "args": {},
-    "expect": {"state": "ok", "value": {"connection": "not_connected"}}
+    "expect": {
+      "state": "ok",
+      "value": {
+        "connection": "not_connected"
+      }
+    }
   },
   {
     "about": "Premiumize: the synthetic stored key verified with account/info (success envelope) is connected.",
     "provider": "premiumize",
     "operation": "account.status",
     "args": {},
-    "expect": {"state": "ok", "value": {"connection": "connected"}}
+    "expect": {
+      "state": "ok",
+      "value": {
+        "connection": "connected"
+      }
+    }
   },
   {
     "about": "Premiumize cache check: one cached and one uncached hash, by position, as booleans only.",
     "provider": "premiumize",
     "operation": "debrid.availability",
-    "args": {"hashes": ["aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa1", "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb2"]},
-    "expect": {"state": "ok", "value": {"available": {"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa1": true, "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb2": false}}}
+    "args": {
+      "hashes": [
+        "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa1",
+        "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb2"
+      ]
+    },
+    "expect": {
+      "state": "ok",
+      "value": {
+        "available": {
+          "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa1": true,
+          "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb2": false
+        }
+      }
+    }
   },
   {
     "about": "Premiumize throttles (HTTP 429, rate_limit_reached): failed rate_limited, never all-false.",
     "provider": "premiumize",
     "operation": "debrid.availability",
-    "args": {"hashes": ["cccccccccccccccccccccccccccccccccccccccc"]},
-    "expect": {"state": "failed", "code": "rate_limited"}
+    "args": {
+      "hashes": [
+        "cccccccccccccccccccccccccccccccccccccccc"
+      ]
+    },
+    "expect": {
+      "state": "failed",
+      "code": "rate_limited"
+    }
   },
   {
     "about": "Premiumize answers a business error (HTTP 200, status error, an unknown code): failed, service_error.",
     "provider": "premiumize",
     "operation": "debrid.availability",
-    "args": {"hashes": ["dddddddddddddddddddddddddddddddddddddddd"]},
-    "expect": {"state": "failed", "code": "provider_failed", "detail": "service_error"}
+    "args": {
+      "hashes": [
+        "dddddddddddddddddddddddddddddddddddddddd"
+      ]
+    },
+    "expect": {
+      "state": "failed",
+      "code": "provider_failed",
+      "detail": "service_error"
+    }
   },
   {
     "about": "Premiumize answers a body that is not JSON: failed, bad_response.",
     "provider": "premiumize",
     "operation": "debrid.availability",
-    "args": {"hashes": ["eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"]},
-    "expect": {"state": "failed", "code": "provider_failed", "detail": "bad_response"}
+    "args": {
+      "hashes": [
+        "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+      ]
+    },
+    "expect": {
+      "state": "failed",
+      "code": "provider_failed",
+      "detail": "bad_response"
+    }
   },
   {
     "about": "Premiumize answers a redirect: never followed (the key goes nowhere else); failed, network.",
     "provider": "premiumize",
     "operation": "debrid.availability",
-    "args": {"hashes": ["ffffffffffffffffffffffffffffffffffffffff"]},
-    "expect": {"state": "failed", "code": "network"}
+    "args": {
+      "hashes": [
+        "ffffffffffffffffffffffffffffffffffffffff"
+      ]
+    },
+    "expect": {
+      "state": "failed",
+      "code": "network"
+    }
   },
   {
     "about": "Premiumize resolve of a cached torrent: each file's path, size and https link (deprecated fields ignored).",
     "provider": "premiumize",
     "operation": "debrid.resolve",
-    "args": {"hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa1"},
-    "expect": {"state": "ok", "value": {"files": [
-      {"path": "Synthetic Pack/episode01.mkv", "size": 1000, "link": "https://dl.example.com/synthetic/episode01.mkv"},
-      {"path": "Synthetic Pack/notes.txt", "size": 10, "link": "https://dl.example.com/synthetic/notes.txt"}
-    ]}}
+    "args": {
+      "hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa1"
+    },
+    "expect": {
+      "state": "ok",
+      "value": {
+        "files": [
+          {
+            "path": "Synthetic Pack/episode01.mkv",
+            "size": 1000,
+            "link": "https://dl.example.com/synthetic/episode01.mkv"
+          },
+          {
+            "path": "Synthetic Pack/notes.txt",
+            "size": 10,
+            "link": "https://dl.example.com/synthetic/notes.txt"
+          }
+        ]
+      }
+    }
   },
   {
     "about": "Premiumize states the torrent is not there (error code not_found): a stated absence, none.",
     "provider": "premiumize",
     "operation": "debrid.resolve",
-    "args": {"hash": "0000000000000000000000000000000000000009"},
-    "expect": {"state": "none", "code": "not_found"}
-  },
-  {
-    "about": "AniList: the synthetic stored token, verified with Viewer for the same viewer id, is connected.",
-    "provider": "anilist",
-    "operation": "account.status",
-    "args": {},
-    "expect": {"state": "ok", "value": {"connection": "connected"}}
-  },
-  {
-    "about": "AniList list page with title_language = romaji (storage.json): entry 1 shows its romaji title (not the English one), entry 2 has no romaji and falls back to userPreferred (not English); entry 1's unaired sequel is its next_part (romaji title, start 2027-04); airing facts in neutral terms.",
-    "provider": "anilist",
-    "operation": "watchlist.read",
-    "args": {"media_type": "anime", "status": "current", "page": 1},
-    "expect": {"state": "ok", "value": {"has_next": false, "truncated": false, "entries": [
-      {"media_id": 900001, "media_type": "anime", "status": "current", "updated": 1790000000, "progress": 3, "title": "Gousei Shou", "total": 12,
-       "cover": "https://s4.anilist.co/file/anilistcdn/media/anime/cover/large/bx900001-synthetic.jpg", "format": "tv", "year": 2026,
-       "aired": 4, "airing": true, "next_airing": {"episode": 5, "at": 1800000000},
-       "next_part": {"media_id": 900003, "title": "Gousei Shou 2",
-                     "cover": "https://s4.anilist.co/file/anilistcdn/media/anime/cover/large/bx900003-synthetic.jpg",
-                     "format": "tv", "year": 2027, "next_airing": null, "starts": "2027-04"}},
-      {"media_id": 900002, "media_type": "anime", "status": "current", "updated": null, "progress": 0, "title": "Synthetic Second (preferred)", "total": null,
-       "cover": null, "format": "movie", "year": null, "aired": null, "airing": false, "next_airing": null}
-    ]}}
-  },
-  {
-    "about": "AniList: the user's own entry on one title named by id (the account binding is random per installation, so the value is not compared here).",
-    "provider": "anilist",
-    "operation": "progress.read",
-    "args": {"media_type": "anime", "media_ids": [900001]},
-    "expect": {"state": "ok"}
-  },
-  {
-    "about": "A write for another account than the connected one: refused before anything is sent.",
-    "provider": "anilist",
-    "operation": "progress.write",
-    "args": {"account": "a-00000000000000000000000000000000", "media_type": "anime", "media_id": 900001, "progress": 4, "start": false,
-             "expect": {"listed": true, "status": "current", "progress": 3, "updated": 1790000000}},
-    "expect": {"state": "failed", "code": "provider_failed", "detail": "account_changed"}
-  },
-  {
-    "about": "AniList answers a body that is not JSON: failed, bad_response (never an empty list).",
-    "provider": "anilist",
-    "operation": "watchlist.read",
-    "args": {"media_type": "anime", "status": "paused", "page": 1},
-    "expect": {"state": "failed", "code": "provider_failed", "detail": "bad_response"}
-  },
-  {
-    "about": "AniList answers HTTP 500: failed, service_error.",
-    "provider": "anilist",
-    "operation": "watchlist.read",
-    "args": {"media_type": "anime", "status": "planning", "page": 1},
-    "expect": {"state": "failed", "code": "provider_failed", "detail": "service_error"}
-  },
-  {
-    "about": "AniList answers a redirect: never followed (the token goes nowhere else); failed, network.",
-    "provider": "anilist",
-    "operation": "watchlist.read",
-    "args": {"media_type": "anime", "status": "dropped", "page": 1},
-    "expect": {"state": "failed", "code": "network"}
-  },
-  {
-    "about": "AniList throttles (HTTP 429, Retry-After 60): failed rate_limited. Last of AniList's cases: it starts AniList's cool-down, during which nothing more is sent.",
-    "provider": "anilist",
-    "operation": "watchlist.read",
-    "args": {"media_type": "manga", "status": "current", "page": 1},
-    "expect": {"state": "failed", "code": "rate_limited"}
+    "args": {
+      "hash": "0000000000000000000000000000000000000009"
+    },
+    "expect": {
+      "state": "none",
+      "code": "not_found"
+    }
   }
 ]

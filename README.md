@@ -33,10 +33,11 @@ them from here, and the running app knows only installed packages.
 | `cinema.trailers.kinocheck` | trailers (KinoCheck; metadata api 2) | 2.0.0 |
 | `cinema.advanced-playlist` | page extension: Next Up, continuation, playlists | 0.11.0 |
 | `cinema.controller` | page extension: controller layouts and pointer (core keeps the controller host) | 0.4.4 |
-| `cinema.accounts` | extension: Accounts & Services (Real-Debrid, Premiumize, AniList); sealed secrets, read-only list reads | 0.15.1 |
-| `cinema.watchlists` | extension: lists, tracking policy (read-only), follows, next episodes, the Lists page | 0.15.0 |
-| `cinema.movie-tv` | video extension: Movies & TV (TMDB catalogue with the viewer's own token, sealed; the viewer's own video files; openly licensed copies at the Internet Archive); needs host 1.12.0; `docs/movie-tv-trakt-parity.md` | 0.2.0 |
-| `cinema.trakt` | Accounts provider: Trakt lists and the exact next episode, read-only and opt-in; its own sign-in; needs host 1.12.0 | 0.2.0 |
+| `cinema.accounts` | extension: Accounts & Services (Real-Debrid, Premiumize); sealed secrets, and the checks between account providers and who asks | 0.17.0 |
+| `cinema.anilist` | Accounts provider and tracker: AniList lists and anime progress; its own sign-in; needs host 1.15.0 | 0.1.0 |
+| `cinema.watchlists` | extension: lists, the choice of trackers and the queues to them, follows, next episodes, the Lists page; needs host 1.15.0 | 0.18.0 |
+| `cinema.movie-tv` | video extension: Movies & TV (TMDB catalogue with the viewer's own token, sealed; the viewer's own video files; openly licensed copies at the Internet Archive); needs host 1.15.0; `docs/movie-tv-trakt-parity.md` | 0.5.0 |
+| `cinema.trakt` | Accounts provider and tracker: Trakt lists and the exact next episode (opt-in), and one play per finished film or episode where the user chose Trakt; its own sign-in; needs host 1.15.0 | 0.3.0 |
 | `cinema.advanced-media` | extension: curated manifests, library information, trailers, chapter imports, source editions, Cadrame editions | 0.15.1 |
 | `cinema.kodi-provider-bridge` | source: search and browse over the installed Kodi add-ons (consumes the platform listing service) | 1.0.0 |
 | `cinema.skin.cinema` | skin (pilot) | 1.1.0 |

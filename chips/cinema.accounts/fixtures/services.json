@@ -1,63 +1,152 @@
 [
   {
     "about": "status: the registered providers and what each offers.",
-    "contract": "cinema.accounts", "major": 2, "operation": "status",
+    "contract": "cinema.accounts",
+    "major": 2,
+    "operation": "status",
     "args": [],
-    "expect": {"state": "ok"}
+    "expect": {
+      "state": "ok"
+    }
   },
   {
     "about": "A debrid cache check through Premiumize (the synthetic stored key).",
-    "contract": "cinema.accounts", "major": 2, "operation": "debrid_availability",
-    "args": [{"hashes": ["aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa1", "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb2"]}, "premiumize"],
-    "expect": {"state": "ok"}
-  },
-  {
-    "about": "One page of the AniList list through the service (the synthetic stored token).",
-    "contract": "cinema.accounts", "major": 2, "operation": "watchlist_read",
-    "args": [{"media_type": "anime", "status": "current", "page": 1}, "anilist"],
-    "expect": {"state": "ok"}
+    "contract": "cinema.accounts",
+    "major": 2,
+    "operation": "debrid_availability",
+    "args": [
+      {
+        "hashes": [
+          "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa1",
+          "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb2"
+        ]
+      },
+      "premiumize"
+    ],
+    "expect": {
+      "state": "ok"
+    }
   },
   {
     "about": "A provider that is not registered: refused, not_supported.",
-    "contract": "cinema.accounts", "major": 2, "operation": "debrid_availability",
-    "args": [{"hashes": ["aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa1"]}, "no-such-provider"],
-    "expect": {"state": "refused", "code": "not_supported"}
+    "contract": "cinema.accounts",
+    "major": 2,
+    "operation": "debrid_availability",
+    "args": [
+      {
+        "hashes": [
+          "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa1"
+        ]
+      },
+      "no-such-provider"
+    ],
+    "expect": {
+      "state": "refused",
+      "code": "not_supported"
+    }
   },
   {
     "about": "An operation the named provider does not offer (Real-Debrid has no cache check): refused, not_supported.",
-    "contract": "cinema.accounts", "major": 2, "operation": "debrid_availability",
-    "args": [{"hashes": ["aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa1"]}, "real-debrid"],
-    "expect": {"state": "refused", "code": "not_supported"}
+    "contract": "cinema.accounts",
+    "major": 2,
+    "operation": "debrid_availability",
+    "args": [
+      {
+        "hashes": [
+          "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa1"
+        ]
+      },
+      "real-debrid"
+    ],
+    "expect": {
+      "state": "refused",
+      "code": "not_supported"
+    }
   },
   {
     "about": "Arguments the contract does not accept (not a 40-hex hash): refused, invalid_request; the provider is not asked.",
-    "contract": "cinema.accounts", "major": 2, "operation": "debrid_availability",
-    "args": [{"hashes": ["not-a-hash"]}, "premiumize"],
-    "expect": {"state": "refused", "code": "invalid_request"}
+    "contract": "cinema.accounts",
+    "major": 2,
+    "operation": "debrid_availability",
+    "args": [
+      {
+        "hashes": [
+          "not-a-hash"
+        ]
+      },
+      "premiumize"
+    ],
+    "expect": {
+      "state": "refused",
+      "code": "invalid_request"
+    }
   },
   {
     "about": "Premiumize throttles: the provider's failure passes through as failed, rate_limited.",
-    "contract": "cinema.accounts", "major": 2, "operation": "debrid_availability",
-    "args": [{"hashes": ["cccccccccccccccccccccccccccccccccccccccc"]}, "premiumize"],
-    "expect": {"state": "failed", "code": "rate_limited"}
+    "contract": "cinema.accounts",
+    "major": 2,
+    "operation": "debrid_availability",
+    "args": [
+      {
+        "hashes": [
+          "cccccccccccccccccccccccccccccccccccccccc"
+        ]
+      },
+      "premiumize"
+    ],
+    "expect": {
+      "state": "failed",
+      "code": "rate_limited"
+    }
   },
   {
     "about": "Real-Debrid's status through the service: a value (not connected), not a refusal.",
-    "contract": "cinema.accounts", "major": 2, "operation": "account_status",
-    "args": [{}, "real-debrid"],
-    "expect": {"state": "ok"}
+    "contract": "cinema.accounts",
+    "major": 2,
+    "operation": "account_status",
+    "args": [
+      {},
+      "real-debrid"
+    ],
+    "expect": {
+      "state": "ok"
+    }
   },
   {
     "about": "A call made already cancelled must not answer ok (and should not reach Premiumize): refused, cancelled.",
-    "contract": "cinema.accounts", "major": 2, "operation": "debrid_availability",
-    "args": [{"hashes": ["aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa1", "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb2"]}, "premiumize"],
+    "contract": "cinema.accounts",
+    "major": 2,
+    "operation": "debrid_availability",
+    "args": [
+      {
+        "hashes": [
+          "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa1",
+          "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb2"
+        ]
+      },
+      "premiumize"
+    ],
     "cancelled": true,
-    "expect": {"state": "refused", "code": "cancelled"}
+    "expect": {
+      "state": "refused",
+      "code": "cancelled"
+    }
   },
   {
     "about": "addon_grant for POV at its checked version while its preference is Off (the default; storage.json does not set it): refused, not_supported (not_offered).",
-    "contract": "cinema.accounts", "major": 2, "operation": "addon_grant",
-    "args": [{"addon": "plugin.video.pov", "version": "6.10.23"}],
-    "expect": {"state": "refused", "code": "not_supported", "detail": "not_offered"}
+    "contract": "cinema.accounts",
+    "major": 2,
+    "operation": "addon_grant",
+    "args": [
+      {
+        "addon": "plugin.video.pov",
+        "version": "6.10.23"
+      }
+    ],
+    "expect": {
+      "state": "refused",
+      "code": "not_supported",
+      "detail": "not_offered"
+    }
   }
 ]

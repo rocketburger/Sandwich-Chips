@@ -1,0 +1,240 @@
+{
+  "POST https://graphql.anilist.co": [
+    {
+      "when": [
+        "mediaListEntry"
+      ],
+      "body": {
+        "data": {
+          "Viewer": {
+            "id": 1000001
+          },
+          "Page": {
+            "media": [
+              {
+                "id": 900001,
+                "type": "ANIME",
+                "episodes": 12,
+                "chapters": null,
+                "status": "RELEASING",
+                "title": {
+                  "userPreferred": "Synthetic Show",
+                  "english": "Synthetic Show",
+                  "romaji": "Gousei Shou",
+                  "native": null
+                },
+                "nextAiringEpisode": {
+                  "episode": 5,
+                  "airingAt": 1800000000
+                },
+                "mediaListEntry": {
+                  "id": 700001,
+                  "userId": 1000001,
+                  "status": "CURRENT",
+                  "progress": 3,
+                  "updatedAt": 1790000000
+                }
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "when": [
+        "Viewer"
+      ],
+      "body": {
+        "data": {
+          "Viewer": {
+            "id": 1000001,
+            "name": "synthetic_viewer"
+          }
+        }
+      }
+    },
+    {
+      "when": [
+        "mediaList(userId",
+        "\"type\": \"ANIME\"",
+        "\"status\": \"CURRENT\""
+      ],
+      "body": {
+        "data": {
+          "Page": {
+            "pageInfo": {
+              "hasNextPage": false
+            },
+            "mediaList": [
+              {
+                "mediaId": 900001,
+                "status": "CURRENT",
+                "progress": 3,
+                "updatedAt": 1790000000,
+                "media": {
+                  "id": 900001,
+                  "type": "ANIME",
+                  "episodes": 12,
+                  "chapters": null,
+                  "title": {
+                    "userPreferred": "Synthetic Show",
+                    "english": "Synthetic Show",
+                    "romaji": "Gousei Shou",
+                    "native": "合成ショー"
+                  },
+                  "format": "TV",
+                  "seasonYear": 2026,
+                  "coverImage": {
+                    "large": "https://s4.anilist.co/file/anilistcdn/media/anime/cover/large/bx900001-synthetic.jpg"
+                  },
+                  "status": "RELEASING",
+                  "nextAiringEpisode": {
+                    "episode": 5,
+                    "airingAt": 1800000000
+                  },
+                  "relations": {
+                    "edges": [
+                      {
+                        "relationType": "SEQUEL",
+                        "node": {
+                          "id": 900003,
+                          "type": "ANIME",
+                          "status": "NOT_YET_RELEASED"
+                        }
+                      },
+                      {
+                        "relationType": "PREQUEL",
+                        "node": {
+                          "id": 900000,
+                          "type": "ANIME",
+                          "status": "FINISHED"
+                        }
+                      }
+                    ]
+                  }
+                }
+              },
+              {
+                "mediaId": 900002,
+                "status": "CURRENT",
+                "progress": 0,
+                "media": {
+                  "id": 900002,
+                  "type": "ANIME",
+                  "episodes": null,
+                  "chapters": null,
+                  "title": {
+                    "userPreferred": "Synthetic Second (preferred)",
+                    "english": "Synthetic Second (English)",
+                    "romaji": null,
+                    "native": null
+                  },
+                  "format": "MOVIE",
+                  "seasonYear": null,
+                  "coverImage": {
+                    "large": null
+                  },
+                  "status": "FINISHED",
+                  "nextAiringEpisode": null,
+                  "relations": {
+                    "edges": []
+                  }
+                }
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "when": [
+        "id_in"
+      ],
+      "body": {
+        "data": {
+          "Page": {
+            "media": [
+              {
+                "id": 900003,
+                "type": "ANIME",
+                "format": "TV",
+                "status": "NOT_YET_RELEASED",
+                "title": {
+                  "userPreferred": "Synthetic Show Season 2",
+                  "english": "Synthetic Show Season 2",
+                  "romaji": "Gousei Shou 2",
+                  "native": null
+                },
+                "coverImage": {
+                  "large": "https://s4.anilist.co/file/anilistcdn/media/anime/cover/large/bx900003-synthetic.jpg"
+                },
+                "seasonYear": 2027,
+                "startDate": {
+                  "year": 2027,
+                  "month": 4,
+                  "day": null
+                },
+                "nextAiringEpisode": null
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "when": [
+        "mediaList(userId",
+        "\"status\": \"PAUSED\""
+      ],
+      "headers": {
+        "Content-Type": "text/html"
+      },
+      "text": "synthetic gateway page, not JSON {"
+    },
+    {
+      "when": [
+        "mediaList(userId",
+        "\"status\": \"PLANNING\""
+      ],
+      "status": 500,
+      "body": {
+        "errors": [
+          {
+            "status": 500,
+            "message": "Internal Server Error"
+          }
+        ],
+        "data": null
+      }
+    },
+    {
+      "when": [
+        "mediaList(userId",
+        "\"status\": \"DROPPED\""
+      ],
+      "status": 302,
+      "headers": {
+        "Location": "https://example.invalid/elsewhere"
+      }
+    },
+    {
+      "when": [
+        "mediaList(userId",
+        "\"type\": \"MANGA\""
+      ],
+      "status": 429,
+      "headers": {
+        "Retry-After": "60"
+      },
+      "body": {
+        "errors": [
+          {
+            "status": 429,
+            "message": "Too Many Requests."
+          }
+        ],
+        "data": null
+      }
+    }
+  ]
+}

@@ -5,9 +5,9 @@ It provides cinema.watchlists major 1 (service.Watchlists) and, from 0.10.0 (chi
 operations as one call each, answered with the envelope (the core's cinema_watchlists_contract.Over1 over this module's
 own implementation). Accounts & Services keeps every connection and secret (this module reads through cinema.accounts
 only); video providers stay watchlist-neutral (they state media references,
-this module never asks them to choose a service). 0.17.0: sync.py sends finished episodes to a service that takes
-progress (AniList), only after the user turned it on in Lists, Sync, and only for titles whose tracking goes there; every
-other intent is held and shown, never sent. Independently enableable: without Accounts every service reads "accounts_off"; without
+this module never asks them to choose a service). What the user finishes is reported only to the trackers they chose, on the
+title or for its media scope in that extension's settings (0.18.0, policy.py): sync.py raises a tracker's count, plays.py adds
+a play to one that keeps a history. Every other intent is held and shown, never sent. Independently enableable: without Accounts every service reads "accounts_off"; without
 Cinema's selected-media service, suggest() needs its media passed in; Advanced Media is not needed.
 
 Turning it off removes its service and its playback subscription; its stored choices (bindings, rules, follows, local
@@ -18,8 +18,10 @@ import os
 CONTRACT, MAJOR, NAME = 'cinema.watchlists', 1, 'cinema.watchlists'
 SELECTED = ('cinema.selected-media', 1, 'cinema')
 HISTORY = ('cinema.viewing-history', 1, 'cinema')
-ORDER = ('adapters', 'policy', 'sync', 'service')
-NEEDS = dict(policy=('context', 'adapters'), sync=('context', 'adapters'), service=('context', 'adapters', 'policy', 'sync'))
+DIRECTORY = ('cinema.tracking-directory', 1, 'cinema')
+ORDER = ('adapters', 'trackers', 'policy', 'plays', 'sync', 'service')
+NEEDS = dict(trackers=('context', 'adapters'), policy=('context', 'adapters', 'trackers'), plays=('context', 'adapters', 'trackers'),
+             sync=('context', 'adapters', 'plays'), service=('context', 'adapters', 'trackers', 'policy', 'sync'))
 
 _service = None
 
@@ -58,7 +60,15 @@ def build(services, stored, store, folder=None, clock=None, sleep=None, resolver
             return found.entries() if found is not None else None
         except Exception:
             return None
-    return parts['service'].Watchlists(stored, store, reader, chooser, history, resolver, **timing), parts
+
+    def installed():
+        """The trackers the installed extensions declare, or None when this Cinema does not say."""
+        try:
+            found = services.get_one(*DIRECTORY[:2]) if hasattr(services, 'get_one') else services.get(*DIRECTORY)
+            return found.installed()['trackers'] if found is not None else None
+        except Exception:
+            return None
+    return parts['service'].Watchlists(stored, store, reader, chooser, history, resolver, installed, **timing), parts
 
 
 def series_of(services, clean, deadline=8.0):

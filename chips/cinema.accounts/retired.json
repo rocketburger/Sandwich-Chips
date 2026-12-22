@@ -1,0 +1,3 @@
+{
+  "anilist": {"label": "AniList", "secret": "anilist", "key": "anilist-binding", "subject": "anilist:%s", "settings": ["title_language"]}
+}

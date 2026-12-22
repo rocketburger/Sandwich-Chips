@@ -50,7 +50,7 @@ export function surfaceOf(s) {
       if (view.connection !== 'not_connected') items.push(act('refresh', 'Check now', 'Asks Trakt whether the sign-in still works'), act('disconnect', 'Disconnect', 'Asks first'));
     }
   }
-  items.push(text('Cinema only reads: it never changes your lists, history or ratings. Lists are read only while "Read my Trakt lists" is On.'), text(CREDIT));
+  items.push(text('Connecting reports nothing by itself. Choose Trakt under Tracking in the settings of the extension you watch with; what you finish is then added to your Trakt history. Lists are read only while "Read my Trakt lists" is On.'), text(CREDIT));
   return {sections: [{heading: 'Trakt', items}]};
 }
 

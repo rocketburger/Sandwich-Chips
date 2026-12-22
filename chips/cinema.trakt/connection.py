@@ -1,15 +1,21 @@
-"""The Trakt connection: device sign-in, the sealed tokens, their refresh, and one authorized read at a time.
+"""The Trakt connection: device sign-in, the sealed tokens, their refresh, authorized reads, and adding one play.
 
 Sign-in is Trakt's device flow, which needs a client id and no secret: Cinema shows a code, the viewer enters it at
 Trakt's own page, and Trakt gives Cinema a token. The client id is Cinema's own registration (trakt-app.json; none is
 registered yet) or one the viewer made at Trakt and pastes in Settings. No client secret is ever asked for, kept or sent.
 
-One sealed bundle (ctx.secrets "trakt"): {v, client_id, access_token, refresh_token, expires_at, redirect_uri}. Tokens
+One sealed bundle (ctx.secrets "trakt"): {v, client_id, access_token, refresh_token, expires_at, redirect_uri, viewer}. Tokens
 are never logged, returned, put in a URL or shown. The device code stays here; only the short user code is shown.
 
 Refresh tokens are single-use, so: one refresh at a time; the new pair is kept in memory at once and sealed before it is
 used; if sealing fails, it is tried again at the next use. A refresh already sent is always taken, even when the read
-that needed it was cancelled, since dropping its answer would lose the account."""
+that needed it was cancelled, since dropping its answer would lose the account.
+
+Whose account (0.3.0): `viewer` is the uuid Trakt itself states for the signed-in user (users/settings), read once and kept in
+the bundle; Trakt documents it as unique. It never leaves this chip: a consumer gets binding(), a keyed hash of it under a
+random key of this installation (secret "trakt-binding")."""
+import hashlib
+import hmac
 import json
 import os
 import re
@@ -22,7 +28,10 @@ TOKEN = re.compile(r'[\x21-\x7e]{16,4096}')
 USER_CODE = re.compile(r'[A-Za-z0-9-]{4,16}')
 VERIFY = re.compile(r'https://(?:[a-z]+\.)?trakt\.tv/[A-Za-z0-9/_-]{1,60}')
 REDIRECT = re.compile(r'[a-z][a-z0-9+.-]{1,30}:[A-Za-z0-9:/._-]{1,200}')
-KEYS = {'v', 'client_id', 'access_token', 'refresh_token', 'expires_at', 'redirect_uri'}
+KEYS = {'v', 'client_id', 'access_token', 'refresh_token', 'expires_at', 'redirect_uri', 'viewer'}      # v 2; v 1 (0.2.0) had no viewer
+BINDING_NAME = 'trakt-binding'
+VIEWER = re.compile(r'[A-Za-z0-9-]{8,64}')
+APART = 1.1                          # seconds between two writes (Trakt: one a second)
 EARLY = 3600.0                       # refreshed this long before it ends (Trakt's tokens last 7 days)
 MAX_WAIT = 900.0                     # the longest a sign-in is waited for
 COOLDOWN, MAX_COOLDOWN = 60.0, 300.0
@@ -31,7 +40,8 @@ PENDING = ('verifying', 'saving', 'awaiting_token')
 
 class Refused(Exception):
     """not_connected | needs_attention | permission_denied | rate_limited | network | service_error | bad_response |
-    too_large | redirect | changed | cancelled | stopped"""
+    too_large | redirect | changed | cancelled | stopped; a write also: account_changed | not_found | rejected |
+    write_unconfirmed (Trakt may or may not have it)"""
 
     def __init__(self, code):
         Exception.__init__(self, code)
@@ -58,13 +68,17 @@ def granted(value, app, now):
     access, refresh, lasts = value.get('access_token'), value.get('refresh_token'), value.get('expires_in')
     if not all(isinstance(t, str) and TOKEN.fullmatch(t) for t in (access, refresh)) or type(lasts) is not int or not 0 < lasts < 10 ** 9:
         return None
-    return dict(v=1, client_id=app['client_id'], access_token=access, refresh_token=refresh, expires_at=int(now) + lasts, redirect_uri=app.get('redirect_uri'))
+    return dict(v=2, client_id=app['client_id'], access_token=access, refresh_token=refresh, expires_at=int(now) + lasts, redirect_uri=app.get('redirect_uri'),
+                viewer=app.get('viewer'))         # a refresh keeps the user; a sign-in does not know them yet
 
 
 def opened(raw):
     """The sealed bytes as a bundle. Raises ValueError."""
     value = json.loads(raw.decode('utf-8'))
-    if not (isinstance(value, dict) and set(value) == KEYS and value['v'] == 1 and type(value['expires_at']) is int
+    if isinstance(value, dict) and value.get('v') == 1 and 'viewer' not in value:
+        value.update(v=2, viewer=None)
+    if not (isinstance(value, dict) and set(value) == KEYS and value['v'] == 2 and (value['viewer'] is None or isinstance(value['viewer'], str)
+            and VIEWER.fullmatch(value['viewer'])) and type(value['expires_at']) is int
             and isinstance(value['client_id'], str) and CLIENT.fullmatch(value['client_id'])
             and all(isinstance(value[k], str) and TOKEN.fullmatch(value[k]) for k in ('access_token', 'refresh_token'))
             and (value['redirect_uri'] is None or isinstance(value['redirect_uri'], str) and REDIRECT.fullmatch(value['redirect_uri']))):
@@ -91,6 +105,7 @@ class Connection(object):
         self.bundle, self.problem, self.loaded, self.unsaved, self.version = None, None, False, False, 0
         self.verified = 'unknown'            # unknown after a start until Trakt answered once
         self.attempt, self.checks, self.cooldown, self.stopped = None, 0, 0.0, False
+        self.key, self.writing, self.wrote, self.denied = None, threading.Lock(), None, None      # denied: the version Trakt refused a write of
 
     # ---- the sealed bundle ------------------------------------------------------------------------------------------
     def _load(self):
@@ -216,6 +231,83 @@ class Connection(object):
             self._record(version, 'needs_attention')
             raise Refused('needs_attention')
         raise Refused('permission_denied' if status in (403, 423) else 'service_error')      # 423: the account is locked
+
+    def binding(self, cancelled=None):
+        """The opaque account binding of the signed-in user: "a-" and a keyed hash. Trakt is asked who that is once per
+        sign-in. Raises Refused: without a sure answer there is no binding."""
+        bundle, version = self.admit(cancelled)
+        viewer = bundle['viewer']
+        if viewer is None:
+            value, _ = self.read('users/settings', cancelled=cancelled)
+            user = value.get('user') if isinstance(value, dict) else None
+            ids = user.get('ids') if isinstance(user, dict) else None
+            viewer = ids.get('uuid') if isinstance(ids, dict) else None
+            if not isinstance(viewer, str) or not VIEWER.fullmatch(viewer):
+                raise Refused('bad_response')
+            with self.lock:
+                if self.version != version or self.bundle is None:
+                    raise Refused('changed')
+                self.bundle, self.unsaved = dict(self.bundle, viewer=viewer), True
+                self._resave()
+        if self.key is None:
+            try:
+                key = self.ctx.secrets.get(BINDING_NAME)
+                if key is None:
+                    self.ctx.secrets.set(BINDING_NAME, os.urandom(32))
+                    key = self.ctx.secrets.get(BINDING_NAME)
+            except Exception:
+                key = None
+            if not isinstance(key, bytes) or len(key) != 32:
+                raise Refused('needs_attention')         # nothing is written for an account not recognisable again
+            self.key = key
+        return 'a-' + hmac.new(self.key, ('trakt:' + viewer).encode('ascii'), hashlib.sha256).hexdigest()[:32]
+
+    def may_write(self):
+        """False once Trakt refused this sign-in a write (an app or account allowed to read only), until signed in again."""
+        with self.lock:
+            return self.denied is None or self.denied != self.version
+
+    def add_play(self, account, kind, ident, watched_at, cancelled=None):
+        """Add one play for `account`. Trakt's answer (a dict). Raises Refused; "write_unconfirmed" whenever the request went out
+        and no plain answer came back: it is never sent a second time here."""
+        with self.writing:
+            if self.wrote is not None:
+                left = APART - (self.monotonic() - self.wrote)
+                if left > 0 and cancelled is not None and cancelled.wait(left):
+                    raise Refused('cancelled')
+            if self.binding(cancelled) != account:
+                raise Refused('account_changed')
+            bundle, version = self.admit(cancelled)
+            if bundle['expires_at'] - self.clock() < EARLY:
+                bundle, version = self._refresh(bundle, cancelled)
+            for again in (False, True):
+                now, at = self.admit(cancelled)
+                if at != version or now['viewer'] != bundle['viewer']:
+                    raise Refused('changed')
+                self.wrote = self.monotonic()
+                try:
+                    status, value, more = self.net.add_play(bundle['client_id'], bundle['access_token'], kind, ident, watched_at)
+                except transport.TransportError as exc:
+                    raise Refused('rejected' if exc.code == 'bad_request' else 'write_unconfirmed')
+                if status != 401 or again:
+                    break
+                bundle, version = self._refresh(bundle, cancelled)      # 401: Trakt took nothing; once more with a new token
+        if status in (200, 201) and isinstance(value, dict):
+            self._record(version, 'connected')
+            return value
+        if status == 429:
+            self._limited(more['retry'])
+            raise Refused('rate_limited')
+        if status == 401:
+            self._record(version, 'needs_attention')
+            raise Refused('needs_attention')
+        if status in (403, 423):
+            with self.lock:
+                self.denied = version
+            raise Refused('permission_denied')
+        if status == 404:
+            raise Refused('not_found')
+        raise Refused('rejected' if status in (400, 409, 412, 420, 422, 426) else 'write_unconfirmed')
 
     def check(self, cancelled=None):
         """connected | not_connected | needs_attention | unknown, asked of Trakt now (its activity times; nothing is kept).

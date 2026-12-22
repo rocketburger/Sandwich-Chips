@@ -5,12 +5,13 @@ user's progress (`writes`); whether anything is sent is sync.py's, after the use
 
 No list service is pinned here (2026-11-18, audit R4): a list service is any Accounts provider that DECLARES its list in
 cinema.accounts/1 (describe()["watchlist"]: the id namespace of its media ids, the kinds it lists, where its covers are),
-and Watchlists reads it through the same contract. AniList is such a provider (Accounts' own); a second one needs no
+and Watchlists reads it through the same contract. Each such provider is a chip's own; a second one needs no
 Watchlists code. Nothing is written to know them (reading writes nothing): the user's bindings and rules keep the
 service's id whatever is declared at the moment, and a choice of one not declared now gives no intent, honestly
 ("accounts_off" or "not_available"), and is never dropped.
-Trakt stays DECLARED only (no Accounts provider offers it): always "not available", so policy can name it, refuse it and
-explain why (an anime bound to AniList is never routed to Trakt), until a provider declares a list under that name."""
+
+0.18.0: what can be REPORTED to is a tracker (trackers.py), stated by the provider beside its lists: a list service whose
+tracker takes progress carries that tracker's id (`tracker`) and scope (`kind`); sync.py keeps its queue under that id."""
 import re
 import threading
 import time
@@ -28,6 +29,7 @@ class Adapter(object):
     kinds = ()               # media kinds it lists
     accounts_provider = None  # the Accounts provider holding its connection, or None (no connection exists)
     writes = False            # the user's progress can be read by title and raised there (never by itself: sync.py)
+    tracker = kind = None     # the tracker it reports to as, and the one kind whose progress it takes
 
     def info(self):
         return dict(id=self.id, label=self.label, namespaces=list(self.namespaces), suits=list(self.suits), kinds=list(self.kinds),
@@ -41,7 +43,7 @@ class Adapter(object):
 TOKEN = re.compile(r'[a-z][a-z0-9_]{0,23}')
 PROVIDER = re.compile(r'[a-z][a-z0-9_.-]{0,39}')
 LABEL = re.compile(r'[A-Za-z0-9][A-Za-z0-9 ._&()+-]{0,59}')
-MAX_SERVICES = 8
+MAX_SERVICES = 16
 
 
 def declaration(raw):
@@ -65,6 +67,7 @@ class Declared(Adapter):
         self.namespaces = (scope['namespace'],)
         self.kinds = self.suits = tuple(scope['media_types'])
         self.writes = scope.get('writes') is True
+        self.tracker, self.kind = scope.get('tracker') or provider, scope.get('kind') or self.kinds[0]
 
     def map(self, ref):
         ns = self.namespaces[0]
@@ -73,7 +76,7 @@ class Declared(Adapter):
         media = inst.get(ns) or (own.get(ns) if ref['kind'] != 'episode' else None)
         if media is None:
             if (ref.get('work') or {}).get('ids'):
-                return None, 'mapping_ambiguous'    # only the series is known: which AniList entry is not
+                return None, 'mapping_ambiguous'    # only the series is known: which of its entries is not
             return None, 'mapping_missing'
         if ref['kind'] == 'episode':
             if not ref.get('episode') or ref['episode']['number'] is None:
@@ -82,28 +85,21 @@ class Declared(Adapter):
         return dict(media_id=media, episode=None), None
 
 
-class Trakt(Adapter):
-    id, label = 'trakt', 'Trakt'
-    namespaces = ('trakt', 'tmdb', 'imdb', 'tvdb')
-    suits = ('movie', 'tv')
-    kinds = ('movies', 'shows')
-    accounts_provider = None
-
-    def map(self, ref):
-        own = ref.get('ids') or {}
-        show = dict(((ref.get('work') or {}).get('ids') or {}), **((ref.get('installment') or {}).get('ids') or {}))
-        usable = {k: v for k, v in (show if ref['kind'] == 'episode' else own).items() if k in self.namespaces}
-        if not usable:
-            return None, 'mapping_missing'      # e.g. an AniList-only anime: no Trakt identity is stated
-        if ref['kind'] == 'episode' and (not ref.get('episode') or ref['episode'].get('season') is None):
-            return None, 'mapping_ambiguous'    # Trakt needs a season number this reference does not state
-        return dict(ids=usable, season=(ref.get('episode') or {}).get('season'), episode=(ref.get('episode') or {}).get('number')), None
+def stated(entry):
+    """The tracker one provider row of Accounts' status is, as {id, scopes}, or None. One that offers progress for its list
+    without stating a tracker (an Accounts & Services before 0.17.0) is the tracker of its own name, for its first kind."""
+    operations, found = set(entry.get('operations') or ()), entry.get('tracker')
+    if isinstance(found, dict) and isinstance(found.get('id'), str) and isinstance(found.get('scopes'), dict):
+        return found
+    scope = declaration(entry.get('watchlist'))
+    if scope is None or not {'progress_read', 'progress_write'} <= operations:
+        return None
+    return dict(id=entry['provider'], scopes={scope['media_types'][0]: dict(model='progress', ids=[scope['namespace']], writes=True, reason=None)})
 
 
 class Known(object):
     """The list services Watchlists knows NOW: every Accounts provider declaring a list (refreshed at most every REFRESH
-    seconds; while Accounts does not answer, the ones it declared earlier in this run), and the declared-only Trakt unless
-    a provider declares a list under that name. In memory only: nothing is written. Read like a dict: id -> adapter."""
+    seconds; while Accounts does not answer, the ones it declared earlier in this run). In memory only: nothing is written. Read like a dict: id -> adapter."""
     REFRESH = 2.0
 
     def __init__(self, reader, stored=None, store=None, clock=time.monotonic):
@@ -130,8 +126,6 @@ class Known(object):
             kept = {p: self.seen[p] for p in silent if p in self.seen}
             self.seen = dict(kept, **{p: dict(scope, label=label) for p, label, scope in declared[:MAX_SERVICES]})
         table = {p: Declared(p, info['label'], info) for p, info in self.seen.items()}
-        if 'trakt' not in table:
-            table['trakt'] = Trakt()
         self.table = table
         return table
 
@@ -147,8 +141,20 @@ class Known(object):
     def values(self):
         return list(self._now().values())
 
+    def writer(self, tracker):
+        """The list service whose progress the tracker of this id takes now, or None."""
+        return next((a for a in self.values() if getattr(a, 'writes', False) and a.tracker == tracker), None)
+
     def __iter__(self):
         return iter(list(self._now()))
+
+
+class Provider(object):
+    """One Accounts provider asked for plays (history.read, history.write) of one scope."""
+
+    def __init__(self, provider, scope=None):
+        self.id = self.accounts_provider = provider
+        self.kind = scope
 
 
 class AccountsReader(object):
@@ -186,7 +192,30 @@ class AccountsReader(object):
                 continue
             provider, label, scope = entry.get('provider'), entry.get('label'), declaration(entry.get('watchlist'))
             if isinstance(provider, str) and PROVIDER.fullmatch(provider) and isinstance(label, str) and LABEL.fullmatch(label) and scope:
-                out.append((provider, label, dict(scope, writes={'progress_read', 'progress_write'} <= set(entry['operations']))))
+                said = stated(entry)
+                kind = next((k for k in scope['media_types'] if ((said or {}).get('scopes') or {}).get(k, {}).get('model') == 'progress'), None)
+                out.append((provider, label, dict(scope, writes=kind is not None and said['scopes'][kind].get('writes') is True, tracker=said and said['id'], kind=kind)))
+        return out
+
+    def trackers(self):
+        """[(tracker id, its chip or None, provider, label, connection, {scope: facts})] of what Accounts' providers state now, or
+        None when Accounts is off or does not answer. A provider that did not answer just now (occupied, slow) is not one that
+        is gone: (None, its chip, ...), so nothing is concluded from what it did not say."""
+        accounts = self._accounts()
+        status = self._status(accounts) if accounts is not None else None
+        if status is None:
+            return None
+        out = []
+        for entry in status.get('providers', []):
+            if not isinstance(entry, dict) or not isinstance(entry.get('provider'), str):
+                continue
+            if entry.get('state', 'ok') != 'ok':
+                out.append((None, entry.get('chip'), entry['provider'], None, None, {}))
+                continue
+            said = stated(entry)
+            if said is not None:
+                out.append((said['id'], entry.get('chip') if isinstance(entry.get('chip'), str) else None, entry['provider'], entry.get('label'),
+                            entry.get('connection'), said['scopes']))
         return out
 
     @staticmethod
@@ -261,6 +290,13 @@ class AccountsReader(object):
             return 'ok', got.get('value')
         return 'refused', contract.reason(got) or contract.v1_code(got)
 
+    def plays(self, provider, args, cancelled=lambda: False):
+        """When one exact item was played, for the connected user: {account (an opaque binding), plays}. No item: the account."""
+        return self._progress(Provider(provider), 'history_read', args, cancelled, 20.0)
+
+    def add_play(self, provider, args, cancelled=lambda: False):
+        return self._progress(Provider(provider), 'history_write', args, cancelled, 30.0)
+
     def progress(self, adapter, media_type, media_ids, cancelled=lambda: False):
         """The connected user's own entries for these titles: {account (an opaque binding), entries}."""
         return self._progress(adapter, 'progress_read', dict(media_type=media_type, media_ids=media_ids), cancelled, 15.0)
@@ -275,7 +311,11 @@ class AccountsReader(object):
         if kept and max_age and self.clock() - kept[0] < max_age:
             return kept[1]
         for _attempt in range(3):
-            outcome, value = self.progress(adapter, adapter.kinds[0], [])
+            if isinstance(adapter, Provider):
+                now = max(1, int(time.time()))
+                outcome, value = self.plays(adapter.id, dict(scope=adapter.kind, item=None, since=now, until=now))
+            else:
+                outcome, value = self.progress(adapter, adapter.kind, [])
             if outcome == 'ok' or value not in LOCAL_BUSY:
                 break
             self.sleep(0.1)

@@ -1,0 +1,170 @@
+[
+  {
+    "about": "AniList: the synthetic stored token, verified with Viewer for the same viewer id, is connected.",
+    "provider": "anilist",
+    "operation": "account.status",
+    "args": {},
+    "expect": {
+      "state": "ok",
+      "value": {
+        "connection": "connected"
+      }
+    }
+  },
+  {
+    "about": "AniList list page with title_language = romaji (storage.json): entry 1 shows its romaji title (not the English one), entry 2 has no romaji and falls back to userPreferred (not English); entry 1's unaired sequel is its next_part (romaji title, start 2027-04); airing facts in neutral terms.",
+    "provider": "anilist",
+    "operation": "watchlist.read",
+    "args": {
+      "media_type": "anime",
+      "status": "current",
+      "page": 1
+    },
+    "expect": {
+      "state": "ok",
+      "value": {
+        "has_next": false,
+        "truncated": false,
+        "entries": [
+          {
+            "media_id": 900001,
+            "media_type": "anime",
+            "status": "current",
+            "updated": 1790000000,
+            "progress": 3,
+            "title": "Gousei Shou",
+            "total": 12,
+            "cover": "https://s4.anilist.co/file/anilistcdn/media/anime/cover/large/bx900001-synthetic.jpg",
+            "format": "tv",
+            "year": 2026,
+            "aired": 4,
+            "airing": true,
+            "next_airing": {
+              "episode": 5,
+              "at": 1800000000
+            },
+            "next_part": {
+              "media_id": 900003,
+              "title": "Gousei Shou 2",
+              "cover": "https://s4.anilist.co/file/anilistcdn/media/anime/cover/large/bx900003-synthetic.jpg",
+              "format": "tv",
+              "year": 2027,
+              "next_airing": null,
+              "starts": "2027-04"
+            }
+          },
+          {
+            "media_id": 900002,
+            "media_type": "anime",
+            "status": "current",
+            "updated": null,
+            "progress": 0,
+            "title": "Synthetic Second (preferred)",
+            "total": null,
+            "cover": null,
+            "format": "movie",
+            "year": null,
+            "aired": null,
+            "airing": false,
+            "next_airing": null
+          }
+        ]
+      }
+    }
+  },
+  {
+    "about": "AniList: the user's own entry on one title named by id (the account binding is random per installation, so the value is not compared here).",
+    "provider": "anilist",
+    "operation": "progress.read",
+    "args": {
+      "media_type": "anime",
+      "media_ids": [
+        900001
+      ]
+    },
+    "expect": {
+      "state": "ok"
+    }
+  },
+  {
+    "about": "A write for another account than the connected one: refused before anything is sent.",
+    "provider": "anilist",
+    "operation": "progress.write",
+    "args": {
+      "account": "a-00000000000000000000000000000000",
+      "media_type": "anime",
+      "media_id": 900001,
+      "progress": 4,
+      "start": false,
+      "expect": {
+        "listed": true,
+        "status": "current",
+        "progress": 3,
+        "updated": 1790000000
+      }
+    },
+    "expect": {
+      "state": "failed",
+      "code": "provider_failed",
+      "detail": "account_changed"
+    }
+  },
+  {
+    "about": "AniList answers a body that is not JSON: failed, bad_response (never an empty list).",
+    "provider": "anilist",
+    "operation": "watchlist.read",
+    "args": {
+      "media_type": "anime",
+      "status": "paused",
+      "page": 1
+    },
+    "expect": {
+      "state": "failed",
+      "code": "provider_failed",
+      "detail": "bad_response"
+    }
+  },
+  {
+    "about": "AniList answers HTTP 500: failed, service_error.",
+    "provider": "anilist",
+    "operation": "watchlist.read",
+    "args": {
+      "media_type": "anime",
+      "status": "planning",
+      "page": 1
+    },
+    "expect": {
+      "state": "failed",
+      "code": "provider_failed",
+      "detail": "service_error"
+    }
+  },
+  {
+    "about": "AniList answers a redirect: never followed (the token goes nowhere else); failed, network.",
+    "provider": "anilist",
+    "operation": "watchlist.read",
+    "args": {
+      "media_type": "anime",
+      "status": "dropped",
+      "page": 1
+    },
+    "expect": {
+      "state": "failed",
+      "code": "network"
+    }
+  },
+  {
+    "about": "AniList throttles (HTTP 429, Retry-After 60): failed rate_limited. Last of AniList's cases: it starts AniList's cool-down, during which nothing more is sent.",
+    "provider": "anilist",
+    "operation": "watchlist.read",
+    "args": {
+      "media_type": "manga",
+      "status": "current",
+      "page": 1
+    },
+    "expect": {
+      "state": "failed",
+      "code": "rate_limited"
+    }
+  }
+]

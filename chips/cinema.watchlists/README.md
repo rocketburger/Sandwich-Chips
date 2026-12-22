@@ -1,14 +1,32 @@
 # Watchlists (cinema.watchlists)
 
 Browse your lists from services connected in Accounts & Services, follow a series, see which list service suits a
-title, send the episodes you finish to that service when you turn sync on (Lists, Sync; Off by default), and, when an episode of a followed series starts, announce what comes next (signal
+title, report what you finish to the trackers you choose (none until you do), and, when an episode of a followed series starts, announce what comes next (signal
 `cinema.next-episode` 1). It provides `cinema.watchlists` majors 1 and 2 (major 2 through the core's
 `cinema_watchlists_contract.Over1`).
 
-## Progress sync (`sync.py`)
+## Where it is reported (`trackers.py`, `policy.py`, 0.18.0)
 
-- **Opt-in:** per service, bound to the account connected when it is turned on, and only titles whose destination is that
-  service. Accounts holds the token and the requests; this chip sees an opaque account binding.
+- **Discovery:** the installed trackers come from Cinema's `cinema.tracking-directory` 1, what each takes now from its running
+  account provider. This chip names no tracker, service or scope. Core's `docs/sdk/TRACKERS.md` has the contract and the states.
+- **Choice:** per scope, in the settings of the extension that presents it: one tracker, several, or None. One title can have
+  its own. Bound to the account connected then. Finding or connecting a tracker chooses nothing.
+- **A chosen tracker that cannot be used** keeps its choice and says why. Off, removed, read-only: nothing is queued for it.
+  Signed out or unreachable: what is finished waits for that account. Nothing is ever sent to another tracker instead.
+- **Rules from before 0.18.0** still apply, shown as "Your earlier rule", until a choice is made for that scope. They
+  reach no other tracker or account than they did.
+
+## Plays (`plays.py`, 0.18.0)
+
+- For a tracker that keeps a history: one play per viewing, one film or episode at a time, named by its exact id.
+- The same item finished again within 4 hours is the same viewing. The history is read before a write.
+- A lost answer is never sent again by itself: the history is read after 1, 5, 30 and 120 minutes, then Lists, Sync asks.
+- No catch-up: nothing finished before the tracker was chosen is sent.
+
+## Progress (`sync.py`)
+
+- **Opt-in:** per tracker, bound to the account connected when it is chosen, and only titles whose destination is that
+  tracker. Accounts holds the token and the requests; this chip sees an opaque account binding.
 - **What is sent:** the entry's progress, raised along an unbroken run of finished episodes. Never lowered, never another
   status by itself except Watching for a title not on the list. An episode finished out of order waits.
 - **Queue:** kept in this chip's storage (`queue`), one item per title, saved before each write. Titles are read together
@@ -21,7 +39,7 @@ title, send the episodes you finish to that service when you turn sync on (Lists
   while the service cannot be reached, so Continue watching still follows what is finished here.
 - **Not done:** an entry is not set to Completed at its last episode; AniList does not document doing so by itself.
 
-Tests: core `tests/test_progress_sync.py` and `tests/watchlists-sync-ui.test.mjs`.
+Tests: core `tests/test_tracker_choice.py`, `tests/test_progress_sync.py` and `tests/watchlists-sync-ui.test.mjs`.
 
 ## Conformance
 
@@ -35,7 +53,7 @@ Roles: `service:cinema.watchlists`, `backend`, `page`, `signals`. Fixtures (synt
 |---|---|
 | `fixtures/storage.json` | one stored follow (synthetic series `anilist:810001`, followed with `conformance-anime`) |
 | `fixtures/peers.json` | a stand-in `cinema.media-provider` 2 (`conformance-anime`) whose detail states the followed series: season 1 finished, season 2 with 6 of 12 aired |
-| `fixtures/services.json` | major 2 cases with Accounts absent: `services`, `follows`, `following` (ok); `lists` of Trakt (refused/not_supported, not_available); `lists` of an undeclared service, `following` page 0, `follow` without ids (refused/invalid_request) |
+| `fixtures/services.json` | major 2 cases with Accounts absent: `services`, `follows`, `following` (ok); `lists` of an undeclared service, `following` page 0, `follow` without ids (refused/invalid_request) |
 | `fixtures/reads.json` | the `sync` read with Accounts absent: nothing to turn on, and turning it on refused |
 | `fixtures/signals.json` | episode 3 of season 2 starts: episode 4 of season 2 is announced; a repeat of the same request and an unfollowed series announce nothing (see its `about`: the kit cannot assert absence) |
 

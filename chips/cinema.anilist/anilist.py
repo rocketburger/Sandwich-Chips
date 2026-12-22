@@ -1,4 +1,5 @@
-"""AniList account provider for Accounts & Services (cinema.accounts.provider/1), production code (2026-11-15).
+"""The AniList account provider (cinema.accounts.provider/1). Written 2026-11-15 inside Accounts & Services; since 2026-12-21 it
+is this chip's (cinema.anilist), with its own sealed sign-in. Notes below that name an "0.x" version are Accounts' versions.
 
 Protocol authority (AniList API docs, read 2026-11-15):
 - https://docs.anilist.co/guide/auth/authenticated-requests: POST https://graphql.anilist.co with "Authorization: Bearer
@@ -30,11 +31,16 @@ What this provider does:
   SaveMediaListEntry (below), never a status except "watching" (a new entry, or the viewer's explicit choice), never a
   score, date, note or deletion. WHETHER anything is written is Watchlists' (the viewer turns it on there); this provider
   only holds the token, the fixed texts and the verified viewer.
-- The stored connection is one bundle {"v": 1, "token": ..., "viewer": <int>} under ctx.secrets "anilist". The token is
+- The stored connection is one bundle {"v": 2, "token": ..., "viewer": <int>, "account": binding or null} under ctx.secrets "anilist". The token is
   never in a URL, log, status, contract value or error; errors are fixed codes. The viewer id stays in this provider: it
   is the userId of the fixed list query and is never returned to anyone. A consumer gets an opaque binding instead
   (binding()): a keyed hash of the viewer id under a random key of this installation, kept as the secret
   "anilist-binding". The same AniList user gives the same binding here (also after a reconnect), another user another.
+  Continuity (2026-12-21): where Accounts & Services held the sign-in before, that key is Accounts' and stays there. Once
+  AniList itself has said who the token belongs to, this provider asks Accounts for the binding that user had
+  (cinema.accounts.continuity/1: only the binding comes back, never a key or a token), so what waited for them is still
+  theirs. The answer is kept in the bundle ("account"). Until Accounts has answered there is no binding at all: never a new
+  one by accident.
 - Mutation authority (AniList's own documentation sources, github.com/AniList/docs, read 2026-12-21; docs.anilist.co
   refused automated reads): SaveMediaListEntry(id "required for updating", mediaId, status, progress) -> MediaList;
   "Create or update a media list entry"; an argument not given is not stated to change. Rate limit 90 a minute (30 while
@@ -56,9 +62,11 @@ import urllib.error
 import urllib.request
 
 API_URL = 'https://graphql.anilist.co'
-USER_AGENT = 'Cinema-Accounts/0.16.0'
+USER_AGENT = 'Cinema-AniList/0.1.0'
 SECRET_NAME = 'anilist'
 BINDING_NAME = 'anilist-binding'      # 32 random bytes: the key of binding() (nothing of the account)
+ACCOUNT = re.compile(r'a-[0-9a-f]{32}')
+CONTINUITY = ('cinema.accounts.continuity', 1)
 TIMEOUT = 10.0
 MAX_RESPONSE = {'viewer': 4096, 'list': 262144, 'parts': 65536, 'progress': 65536, 'update': 4096, 'create': 4096, 'start': 4096}   # list: 0.14.0 adds the related entries' bare facts
 TOKEN = re.compile(r'[A-Za-z0-9_-]{8,1400}\.[A-Za-z0-9_-]{8,1400}\.[A-Za-z0-9_-]{8,1400}')
@@ -529,7 +537,8 @@ class ConnectRefused(Exception):
 
 
 def _bundle(value):
-    if not isinstance(value, dict) or set(value) != {'v', 'token', 'viewer'} or value['v'] != 1:
+    if not isinstance(value, dict) or set(value) != {'v', 'token', 'viewer', 'account'} or value['v'] != 2 \
+            or not (value['account'] is None or (isinstance(value['account'], str) and ACCOUNT.fullmatch(value['account']))):
         return None
     if not (isinstance(value['token'], str) and len(value['token']) <= MAX_TOKEN and TOKEN.fullmatch(value['token'])):
         return None
@@ -599,10 +608,13 @@ class AniListProvider(object):
     # Its list, DECLARED (2026-11-18, audit R3): media ids are AniList ids, the kinds it reads, and where its covers are.
     # The contract validates this provider's answers against exactly this; nothing of AniList is fixed in the contract.
     WATCHLIST = dict(namespace='anilist', media_types=['anime', 'manga'], art=['https://s4.anilist.co/file/anilistcdn/'])
+    # The tracker it writes for (2026-12-21, cinema_tracking): one number per AniList entry, for the scope "anime" only.
+    TRACKER = dict(id='anilist', scopes=dict(anime=dict(model='progress', ids=['anilist'], writes=True, reason=None)))
 
     def describe(self):
         return dict(label=self.LABEL, connection=self.connection_state()['connection'], operations=['account.status', 'watchlist.read', 'progress.read', 'progress.write'],
-                    watchlist=dict(self.WATCHLIST, media_types=list(self.WATCHLIST['media_types']), art=list(self.WATCHLIST['art'])))
+                    watchlist=dict(self.WATCHLIST, media_types=list(self.WATCHLIST['media_types']), art=list(self.WATCHLIST['art'])),
+                    tracker=json.loads(json.dumps(self.TRACKER)))
 
     def perform(self, operation, args, cancelled):
         if operation == 'account.status' and args == {}:
@@ -721,11 +733,48 @@ class AniListProvider(object):
             return self.bundle['token'], self.bundle['viewer'], self.version
 
     def binding(self, user):
-        """The opaque account binding of a viewer id: "a-" and a keyed hash. The key is made once and kept with this module's
-        secrets; when it can be neither read nor kept there is no binding (needs_attention): nothing is ever written for
-        an account Cinema could not recognise again."""
+        """The opaque account binding of a viewer id AniList itself stated: the one this user had while Accounts & Services held
+        the sign-in, if it did, else "a-" and a keyed hash. The key is made once and kept with this module's secrets; when it
+        can be neither read nor kept there is no binding (needs_attention): nothing is ever written for an account Cinema
+        could not recognise again."""
         with self.lock:
-            key = self.key
+            kept = self.bundle['account'] if self.bundle is not None and self.bundle['viewer'] == user else None
+            version, key = self.version, self.key
+        if kept:
+            return kept
+        account = self._earlier(user) or self._own(user, key)
+        with self.lock:
+            if self.version == version and self.bundle is not None and self.bundle['viewer'] == user:
+                bundle = dict(self.bundle, account=account)
+                try:
+                    self.ctx.secrets.set(SECRET_NAME, _encode(bundle))
+                    self.bundle, self.raw = bundle, _encode(bundle)
+                except Exception:
+                    pass                                     # worked out again next time: the same answer
+        return account
+
+    def _earlier(self, user):
+        """The binding this user had under Accounts & Services, or None when it never held an AniList sign-in. Raises
+        ReadRefused (service_error) while Accounts has not said which."""
+        try:
+            service = self.ctx.services.get_one(*CONTINUITY)
+            said = service.alias('anilist', str(user)) if service is not None else None
+        except Exception:
+            said = None
+        if not isinstance(said, dict) or said.get('state') not in ('found', 'none'):
+            raise ReadRefused('service_error')
+        try:                                                 # the title language chosen there, unless one is chosen here
+            if said.get('title_language') in TITLE_LANGUAGES and 'title_language' not in (self.ctx.storage.get() or {}):
+                self.ctx.storage.set('title_language', said['title_language'])
+        except Exception:
+            pass
+        if said['state'] == 'none':
+            return None
+        if not (isinstance(said.get('account'), str) and ACCOUNT.fullmatch(said['account'])):
+            raise ReadRefused('service_error')
+        return said['account']
+
+    def _own(self, user, key):
         if key is None:
             try:
                 key = self.ctx.secrets.get(BINDING_NAME)
@@ -1090,7 +1139,7 @@ class AniListProvider(object):
                 if detail == 'authentication_failed':
                     return self._end(attempt, 'rejected', 'authentication_failed')
                 return self._end(attempt, 'failed', detail if detail in CONNECT_CODES else 'service_error')
-            self._commit(attempt, {'v': 1, 'token': token, 'viewer': detail})
+            self._commit(attempt, {'v': 2, 'token': token, 'viewer': detail, 'account': None})
         except Exception:
             self._end(attempt, 'failed', 'internal')
         finally:

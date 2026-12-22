@@ -1,13 +1,13 @@
 """Accounts & Services (cinema.accounts).
 
 Provides the platform-neutral cinema.accounts contract (cinema_accounts_contract; majors 1 and 2) in the service registry
-and delegates allowlisted requests to account providers registered as cinema.accounts.provider/1: its own Real-Debrid,
-Premiumize and AniList providers (realdebrid.py, premiumize.py, anilist.py) and any other module's (Cadrame). Their keys
+and delegates allowlisted requests to account providers registered as cinema.accounts.provider/1: its own Real-Debrid
+and Premiumize providers (realdebrid.py, premiumize.py) and any other module's (Cadrame, AniList, Trakt). Its keys
 and tokens are sealed in Cinema's secret store; Settings connects them (settings_action). Add-ons reach a connection only
-through the add-on grants below (addon_grant). 0.16.0: one operation writes, progress.write, raising one title's
-watched-episode count on the user's own AniList list; only Watchlists asks for it, and only after the user turned AniList
-sync on there. This module turns nothing on by itself. With no provider registered it
-reports exactly that, and every request is refused ("no_provider").
+through the add-on grants below (addon_grant). A provider may offer operations that write what was watched
+(progress.write, history.write); only Watchlists asks for them, and only where the user chose that tracker. This module turns
+nothing on by itself. With no provider registered it reports exactly that, and every request is refused ("no_provider").
+0.17.0: AniList is a chip of its own (cinema.anilist); what this module kept of it is retired.py's.
 
 Lifecycle (cinema_backends): on while the user has it on; turning it off removes its service (handles held by
 consumers stop working), cancels every waiting request, and any provider answer that arrives afterwards is dropped.
@@ -32,7 +32,7 @@ DESCRIBE_LIMIT = 0.5     # seconds per provider for describe()
 REQUEST_LIMIT = 5.0      # seconds a provider has for one request (operations not named below)
 # 2026-11-17 (Codex AZ review: a 77-source cache check failed as a whole while one resolve worked): a request's limit
 # must cover its provider's own request timeout (Premiumize: 10 s), or a slow but valid answer is always "timed_out".
-# 2026-11-22: the same rule for the list and record reads. AniList's request timeout is 10 s and Cadrame's 8 s, so a slow
+# 2026-11-22: the same rule for the list and record reads. A list service's request timeout is up to 10 s and Cadrame's 8 s, so a slow
 # but valid Lists page or film-editions read came back "timed_out" under the 5 s default. Each limit is its provider's own
 # request time plus 2 s (tests/test_cache_check.py checks every shipped provider), and stays under what its consumers wait
 # (Watchlists 15 s, Advanced Media 15 s a record read).
@@ -41,11 +41,11 @@ REQUEST_LIMITS = {name: contract.budget(name) for name in contract.OPERATIONS}
 # The provider's own fixed refusal codes passed on as a safe `detail` (never a message, URL or response text).
 DETAILS = ('authentication_failed', 'permission_denied', 'rate_limited', 'network', 'service_error', 'bad_response', 'too_large',
            'not_connected', 'needs_attention', 'not_found', 'changed', 'redirect', 'token_expired', 'stopped', 'cancelled',
-           # progress.write (0.16.0): nothing was sent, or AniList refused it ... and the one that says neither is known
+           # a write: nothing was sent, or the service refused it ... and the one that says neither is known
            'account_changed', 'changed_since_read', 'rejected', 'write_unconfirmed')
 MAX_PENDING = 8          # waiting requests at once
 MAX_KEPT = 32            # finished results kept for result()
-MAX_PROVIDERS = 8
+MAX_PROVIDERS = 16
 # The add-ons this module lets use one of its connections through Cinema's add-on channel (2026-11-17, D3: this POLICY was
 # Cinema core's cinema_addon_channel): each at the ONE version its integration was checked against, behind its own
 # preference of this module's (default Off), through one provider and only the operations named. Cinema's core routes the
@@ -114,20 +114,20 @@ class Accounts(object):
     # The providers registered now (as the registry lists them; nothing cached) -----------------------------------
     def _providers(self):
         listed = self.ctx.services.list(contract.PROVIDER_CONTRACT, contract.PROVIDER_MAJOR)
-        return [(entry['name'], entry['service']) for entry in listed[:MAX_PROVIDERS]]
+        return [(entry['name'], entry['service'], entry.get('owner')) for entry in listed[:MAX_PROVIDERS]]
 
     def status(self):
         providers = []
-        for name, service in self._providers():
+        for name, service, owner in self._providers():
             outcome, value = _call(self.ctx.id, service.describe, DESCRIBE_LIMIT)
             facts = contract.described(value) if outcome == 'ok' else None
-            providers.append(dict(provider=name, state='ok', **facts) if facts
-                             else dict(provider=name, state='busy' if outcome == 'busy' else 'not_answering'))
+            row = dict(provider=name, state='ok', **facts) if facts else dict(provider=name, state='busy' if outcome == 'busy' else 'not_answering')
+            providers.append(dict(row, chip=owner) if isinstance(owner, str) else row)     # 0.17.0: the extension it belongs to
         # foundation_only is False from 0.5.0: a provider (Premiumize) can be connected from Settings. Add-ons still do
-        # not use connections (no delegation). history_writes: whether a provider here can write watch progress at all
-        # (0.16.0: AniList's progress.write; nothing asks for it until the user turns sync on in Watchlists).
+        # not use connections (no delegation). history_writes: whether a provider can write what was watched at
+        # all (nothing asks for it until the user chose that tracker).
         return dict(contract='%s/%d' % (contract.CONTRACT, contract.MAJOR), foundation_only=False,
-                    history_writes=any('progress.write' in (p.get('operations') or ()) for p in providers),
+                    history_writes=any(op in (p.get('operations') or ()) for p in providers for op in ('progress.write', 'history.write')),
                     state='ready' if providers else 'no_providers', providers=providers,
                     operations=sorted(contract.OPERATIONS))
 
@@ -192,7 +192,7 @@ class Accounts(object):
         args = contract.arguments(operation, args)  # a detached copy: the caller's object is never kept
         if args is None:
             return contract.refusal('invalid_arguments'), None
-        providers = dict(self._providers())
+        providers = {name: service for name, service, _owner in self._providers()}
         if not providers:
             return contract.refusal('no_provider'), None
         service = providers.get(provider) if isinstance(provider, str) else None
@@ -337,7 +337,7 @@ for _name in contract.V2:
 
 _instance = None
 _providers = []
-_connectable = {}   # registration name -> provider with a connect seam (Settings' declared actions: Premiumize, AniList)
+_connectable = {}   # registration name -> provider with a connect seam (Settings' declared actions: Premiumize, and an earlier sign-in still kept)
 
 
 def _view(name, provider, outcome):
@@ -400,6 +400,8 @@ def settings_action(args):
     goes to the provider's connect seam, and is not kept, logged or returned here."""
     action = args.get('action')
     if action == 'list':
+        for name in [n for n, p in _connectable.items() if hasattr(p, 'present') and not p.present()]:
+            del _connectable[name]           # removed by the user: no longer listed
         # sign_in (2026-11-16): the provider can open its service's own consent page (Cinema's own registered app).
         return dict(providers=[dict(provider=name, label=p.LABEL, sign_in=bool(getattr(p, 'client_id', lambda: None)()))
                                for name, p in sorted(_connectable.items())])
@@ -466,17 +468,13 @@ def start(ctx):
     ctx.services.provide(contract.PROVIDER_CONTRACT, contract.PROVIDER_MAJOR, 'premiumize', provider)
     _providers.append(provider)
     _connectable['premiumize'] = provider
-    # AniList (anilist.py, 2026-11-15): a watchlist connection with an access token the user supplies (validated with
-    # Viewer; Cinema has no AniList client, so no in-app sign-in), and ONE read-only operation, watchlist.read. Add-ons do
-    # not use it: no add-on adapter exists for it (Otaku's watchlist needs its own token-gated flavor; see the research
-    # record ACCOUNTS-ANILIST-WATCHLIST-2026-11-15.md).
-    anilist = _sibling('anilist')
-    provider = anilist.AniListProvider(ctx)
-    ctx.services.provide(contract.PROVIDER_CONTRACT, contract.PROVIDER_MAJOR, 'anilist', provider)
-    _providers.append(provider)
-    _connectable['anilist'] = provider
+    # 0.17.0: a provider that became a chip of its own: who its users were here, and the old sign-in until it is removed.
+    retired = _sibling('retired')
+    _connectable.update(retired.earlier(ctx))
+    ctx.services.provide(retired.CONTRACT, retired.MAJOR, contract.NAME,
+                         retired.Continuity(ctx, (contract.PROVIDER_CONTRACT, contract.PROVIDER_MAJOR), _caller))
     ctx.reads.provide('connect', settings_action)   # declared in the manifest as its Settings actions read
-    ctx.log('Accounts & Services started (providers: Real-Debrid, Premiumize, AniList)')
+    ctx.log('Accounts & Services started (own providers: Real-Debrid, Premiumize)')
 
 
 def stop():

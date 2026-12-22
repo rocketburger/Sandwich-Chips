@@ -1,0 +1,68 @@
+[
+  {
+    "about": "The one connection; Sign in is offered (anilist-app.json holds Cinema's client id).",
+    "read": "connect",
+    "args": {
+      "action": "list"
+    },
+    "expect": {
+      "providers": [
+        {
+          "provider": "anilist",
+          "label": "AniList",
+          "sign_in": true
+        }
+      ]
+    }
+  },
+  {
+    "about": "A saved token is not called connected before AniList answered once.",
+    "read": "connect",
+    "args": {
+      "action": "state",
+      "provider": "anilist"
+    },
+    "expect": {
+      "provider": "anilist",
+      "label": "AniList",
+      "connection": "unknown",
+      "entitlement": "unknown",
+      "checking": false,
+      "attempt": {
+        "state": "idle",
+        "code": null
+      },
+      "outcome": null
+    }
+  },
+  {
+    "about": "Something that is no token is refused, and nothing is sent.",
+    "read": "connect",
+    "args": {
+      "action": "connect",
+      "provider": "anilist",
+      "key": "not a token"
+    },
+    "expect": {
+      "provider": "anilist",
+      "label": "AniList",
+      "connection": "unknown",
+      "entitlement": "unknown",
+      "checking": false,
+      "attempt": {
+        "state": "idle",
+        "code": null
+      },
+      "outcome": "invalid_key"
+    }
+  },
+  {
+    "about": "Not an action: refused.",
+    "read": "connect",
+    "args": {
+      "action": "erase_everything",
+      "provider": "anilist"
+    },
+    "refused": true
+  }
+]
