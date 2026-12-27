@@ -2,7 +2,7 @@
   "id": "cinema.metadata.tmdb",
   "type": "metadata",
   "api": 2,
-  "version": "2.2.0",
+  "version": "2.3.0",
   "name": "TMDB",
   "description": "Cast, crew, release details, artwork, episode titles and stills, how well known a title is (to order search results) and what tells same-named editions apart from The Movie Database. A source extension that asks for it (Movies & TV) can search and list TMDB through this connection, without seeing your key. Cinema uses TMDB and the TMDB APIs but is not endorsed, certified, or otherwise approved by TMDB.",
   "notice": "This product uses the TMDB API but is not endorsed or certified by TMDB. Data and images: themoviedb.org.",

@@ -12,5 +12,11 @@
   {"about": "the entry maps to two different shows: nothing unambiguous is stated, so no relation is answered",
    "operation": "identity", "query": {"media_type": "tvshow", "ids": {"anilist": "940005"}}, "expect": {"state": "none", "code": "no_record"}},
   {"about": "a title with no id it reads (a TMDB id only): it is not asked",
-   "operation": "identity", "query": {"media_type": "tvshow", "ids": {"tmdb": "840001"}}, "expect": {"state": "none", "code": "unsupported"}}
+   "operation": "identity", "query": {"media_type": "tvshow", "ids": {"tmdb": "840001"}}, "expect": {"state": "none", "code": "unsupported"}},
+  {"about": "the entries of a TMDB show, found by its exact id, with the season and the plain ranges the dataset states",
+   "operation": "entries", "query": {"media_type": "tvshow", "tmdb": 840001}, "expect": {"state": "ok"}},
+  {"about": "the entry of a TMDB film",
+   "operation": "entries", "query": {"media_type": "movie", "tmdb": 840002}, "expect": {"state": "ok"}},
+  {"about": "a show whose only mapping is explicitly unmapped: the dataset lists none",
+   "operation": "entries", "query": {"media_type": "tvshow", "tmdb": 840003}, "expect": {"state": "none", "code": "no_record"}}
 ]

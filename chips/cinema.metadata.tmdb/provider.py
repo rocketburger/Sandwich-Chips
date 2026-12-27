@@ -913,7 +913,8 @@ def catalog_title(query, host):
         raise ProviderError('TMDB answered about another title')
     external = data if movie else data.get('external_ids') if isinstance(data.get('external_ids'), dict) else {}
     out = dict(title=listed, imdb=external.get('imdb_id') if IMDB_ID.fullmatch(str(external.get('imdb_id') or '')) else None,
-               status=_text(data.get('status'), 40), genres=_named(data.get('genres'), 8))
+               status=_text(data.get('status'), 40), genres=_named(data.get('genres'), 8), animation=any(g.get('id') == GENRES['animation'] for g in _rows(data.get('genres'))),
+               original_language=data.get('original_language') if re.fullmatch(r'[a-z]{2,3}', str(data.get('original_language') or '')) else None)
     if movie:
         collection = data.get('belongs_to_collection') if isinstance(data.get('belongs_to_collection'), dict) else {}
         out.update(runtime=_whole(data.get('runtime'), 1, 1440), studios=_named(data.get('production_companies'), 3), collection=_whole(collection.get('id')))

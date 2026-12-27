@@ -4,7 +4,11 @@ A metadata chip that answers typed cross-service relations (work, installment, i
 AniList or MyAnimeList id, from AniBridge's open mappings dataset (MIT; see NOTICE.md). It is off until you turn it on.
 
 It is **metadata api 2** (0.3.0; api 1 until 0.2.0). It implements the `identity` operation of
-`contracts/cinema.metadata/1.json` as `identity(query, host)` and needs host 1.2.
+`contracts/cinema.metadata/1.json` as `identity(query, host)`.
+
+**0.4.0** adds `entries` and needs host 1.16.0: which AniList and MyAnimeList entries one exact TMDB film or show is, with the season and
+the plain episode ranges the dataset states. They are the same mappings, found by their TMDB side; none is inferred. Movies & TV uses it
+to tell an anime tracker what was finished. `identity` answers are unchanged and are still for display only.
 
 ## Where its data comes from
 

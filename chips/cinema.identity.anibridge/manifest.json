@@ -2,9 +2,9 @@
   "id": "cinema.identity.anibridge",
   "type": "metadata",
   "api": 2,
-  "version": "0.3.0",
+  "version": "0.4.0",
   "name": "AniBridge mappings (anime cross-ids)",
-  "description": "Shows an anime once when another source lists it by TMDB/TVDB/IMDb id. AniBridge's open mappings (MIT), about 9 MB a day from GitHub; exact ids, never titles. Grouping, and the explicit episode correspondence of one season, used only to fill an episode's missing title, date and picture: progress and playback never use it. Community data: may be wrong or missing. It does not download by itself: a downloader chip (one that provides cinema.datasets) keeps its copy fresh; without one it answers from the copy it has.",
+  "description": "Shows an anime once when another source lists it by TMDB/TVDB/IMDb id. AniBridge's open mappings (MIT), about 9 MB a day from GitHub; exact ids, never titles. Grouping, and the explicit episode correspondence of one season, used to fill an episode's missing title, date and picture, and to tell your anime tracker which entry and episode an anime opened from a film and show source is; anything it does not state exactly is not reported. Community data: may be wrong or missing. It does not download by itself: a downloader chip (one that provides cinema.datasets) keeps its copy fresh; without one it answers from the copy it has.",
   "module": "provider.py",
   "implements": {
     "contract": "cinema.metadata",
@@ -12,6 +12,9 @@
     "operations": {
       "identity": {
         "budget_ms": 30000
+      },
+      "entries": {
+        "budget_ms": 10000
       }
     }
   },
@@ -47,7 +50,7 @@
     "publisher": "rocketburger",
     "category": "media",
     "requires": {
-      "host": ">=1.2 <2",
+      "host": ">=1.16.0 <2",
       "apis": {
         "metadata": [
           2

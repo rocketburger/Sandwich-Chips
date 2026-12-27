@@ -11,7 +11,7 @@ without a download; the api 1 files stay for a rollback to 0.2.0.
 
 Dataset (v3, mappings.schema.json): {"$meta": {...}, "$schema": ..., "$includes": [...], "<source>": {"<target>":
 {"<source range>": "<target range>" | null}}}, descriptors "provider:id[:scope]". Mappings are DIRECTIONAL: only the
-entries whose SOURCE is anilist:<id> or mal:<id> are read (never a reverse edge). "$includes" is never followed.
+entries whose SOURCE is anilist:<id> or mal:<id> are read (never a reverse edge; `entries`, 0.4.0, finds those same entries by their target). "$includes" is never followed.
 
 For one AniList/MAL entry this answers, typed (display grouping only):
 - work: the one TMDB / TVDB / IMDb SHOW it maps to, only when every show target of that provider names the same series
@@ -197,6 +197,48 @@ def relations(targets):
     if item:
         out.append(dict(level='item', ids=item))
     return out
+
+
+def reverse(index):
+    """{"tmdb_show:<id>" | "tmdb_movie:<id>": [{ids, season?, episodes?}]}: the same stated entries, found from their TMDB side.
+    No edge is inferred: each row is one mapping of the dataset, and its ranges are the dataset's own plain ones or absent."""
+    out = {}
+    for source, targets in index.items():
+        namespace, ident = source.split(':')
+        for target, ranges in targets.items():
+            provider, tmdb, scope = DESCRIPTOR.match(target).groups()
+            if provider not in ('tmdb_show', 'tmdb_movie') or not tmdb.isdigit():
+                continue
+            row = dict(ids={namespace: ident})
+            if provider == 'tmdb_show':
+                season = re.fullmatch(r's([0-9]{1,4})', scope or '')
+                if not season:
+                    continue
+                row['season'] = int(season.group(1))
+                if isinstance(ranges, list):
+                    row['episodes'] = [list(r) for r in ranges]
+            out.setdefault('%s:%d' % (provider, int(tmdb)), []).append(row)
+    return out
+
+
+def entries(query, host):
+    """cinema.metadata 1.5 "entries" (0.4.0): which AniList and MyAnimeList entries one exact TMDB film or show is. No data yet is
+    a failure (not known), never "none" (the dataset was read and lists no entry)."""
+    _keep_fresh(host)
+    snapshot = host.fetched(FETCH)
+    if snapshot is None:
+        raise NoData()
+    with snapshot:
+        index = _index(host, snapshot)
+        meta = snapshot.meta
+    held = host.local.get('reverse')
+    if held is None or held[0] != meta.get('digest'):
+        held = (meta.get('digest'), reverse(index))
+        host.local['reverse'] = held
+    found = held[1].get('%s:%d' % ('tmdb_movie' if query['media_type'] == 'movie' else 'tmdb_show', query['tmdb']))
+    if not found:
+        return host.none('no_record', cache_seconds=3600)
+    return host.ok(dict(entries=found, revision='%s (digest %s)' % (meta.get('generation'), (meta.get('digest') or '')[:12])), cache_seconds=3600)
 
 
 def identity(query, host):

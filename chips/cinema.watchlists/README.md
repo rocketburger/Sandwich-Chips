@@ -16,6 +16,9 @@ title, report what you finish to the trackers you choose (none until you do), an
 - **Rules from before 0.18.0** still apply, shown as "Your earlier rule", until a choice is made for that scope. They
   reach no other tracker or account than they did.
 
+- **An item another catalogue names (0.19.0):** a tracker that keeps a number is told by the reference's `counterpart` (the entry and
+  episode an explicit mapping states it is) when the reference has no id of that tracker's own. Otherwise it is not reported.
+
 ## Plays (`plays.py`, 0.18.0)
 
 - For a tracker that keeps a history: one play per viewing, one film or episode at a time, named by its exact id.

@@ -74,6 +74,9 @@ class Declared(Adapter):
         inst = (ref.get('installment') or {}).get('ids') or {}
         own = ref.get('ids') or {}
         media = inst.get(ns) or (own.get(ns) if ref['kind'] != 'episode' else None)
+        other = ref.get('counterpart') or {}     # 0.19.0: the entry an explicit mapping states this very thing is, in its own numbering
+        if media is None and (other.get('ids') or {}).get(ns) and (ref['kind'] != 'episode' or other.get('episode')):
+            return dict(media_id=other['ids'][ns], episode=other['episode'] if ref['kind'] == 'episode' else None), None
         if media is None:
             if (ref.get('work') or {}).get('ids'):
                 return None, 'mapping_ambiguous'    # only the series is known: which of its entries is not
