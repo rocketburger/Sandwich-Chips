@@ -332,7 +332,9 @@ class Sync(object):
         base = dict(service=service, action='completed', mapping=mapping)
         film = mapping['episode'] is None and ref['kind'] == 'movie'
         number = 1 if film else mapping['episode']
-        if not number or (ref.get('episode') or {}).get('special'):
+        # 0.20.0: a special counts too. The number is that of the exact entry the mapping names (an installment's own numbering, or a
+        # counterpart's), never a special's place in a series; and an entry with fewer episodes there is a question, not a write.
+        if not number:
             return dict(base, state='held', reason='numbering', message=REASON['numbering'])
         account = self.account(service)[0] or self.reader.last_account.get(self.adapter(service).id)
         chosen = self.policy.account_of(service, ref)
@@ -342,7 +344,7 @@ class Sync(object):
         title = part.get('label') or (ref.get('work') or {}).get('label') or ref.get('label')
         # w, s: the title and scope it was finished in, so a choice the user makes since is respected before it is sent
         asked = {k: v for k, v in dict(w=context.work_key(ref), s=context.scope_of(ref)).items() if v}
-        if not self._add(service, settings['account'], mapping['media_id'], {number: int(self.clock())}, title=title, film=film, **asked):
+        if not self._add(service, settings['account'], mapping['media_id'], {n: int(self.clock()) for n in range(mapping.get('first') or number, number + 1)}, title=title, film=film, **asked):
             return dict(base, state='held', reason='queue_full', message=REASON['queue_full'])
         return dict(base, state='queued', message='Waiting to be sent to %s.' % settings['label'])
 
@@ -731,7 +733,8 @@ class Sync(object):
             if isinstance(mapping, dict) and str(mapping.get('media_id') or '').isdigit() and type(mapping.get('episode')) is int and mapping['episode'] > 0:
                 one = found(mapping['media_id'])
                 one['ids'] = one['ids'] or {ns: str(mapping['media_id'])}
-                one['e'].setdefault(mapping['episode'], 0)
+                for number in range(mapping.get('first') or mapping['episode'], mapping['episode'] + 1):
+                    one['e'].setdefault(number, 0)
         return out, list(skipped.values())
 
     def _allowed(self, adapter, one):

@@ -18,6 +18,8 @@ title, report what you finish to the trackers you choose (none until you do), an
 
 - **An item another catalogue names (0.19.0):** a tracker that keeps a number is told by the reference's `counterpart` (the entry and
   episode an explicit mapping states it is) when the reference has no id of that tracker's own. Otherwise it is not reported.
+- **Specials (0.20.0)** are reported to such a tracker as any other episode: the number is the one in the exact entry named. A counterpart
+  with `first` counts each episode from there.
 
 ## Plays (`plays.py`, 0.18.0)
 

@@ -10,6 +10,14 @@ It is **metadata api 2** (0.3.0; api 1 until 0.2.0). It implements the `identity
 the plain episode ranges the dataset states. They are the same mappings, found by their TMDB side; none is inferred. Movies & TV uses it
 to tell an anime tracker what was finished. `identity` answers are unchanged and are still for display only.
 
+**0.5.0** (host 1.17.0) reads more of what the dataset states, for `entries` only:
+- **Open ranges** (`"1156-": "1156-"`), written to 9999, and targets in several parts (`"1-9": "10-12,15-20"`).
+- **Joined and split episodes** (`"1-50": "1-25|2"`). A season episode that holds several of the entry's says so (`spans`); one that is
+  only a part of an entry's episode is named as that (`parts`) and finishes nothing. The project's README describes the sign of `|n` the
+  other way round from its data, so the finer side is taken from the two counts. Counts that do not fit are not answered.
+- **A film named by its IMDb id only**, when the caller gives that id. **A show named by its TVDB id only** is `listed`: it is anime, but
+  TVDB numbers seasons in its own way, so no entry is named for a TMDB season.
+
 ## Where its data comes from
 
 It never downloads anything itself.

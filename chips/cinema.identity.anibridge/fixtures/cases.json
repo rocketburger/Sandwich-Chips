@@ -18,5 +18,11 @@
   {"about": "the entry of a TMDB film",
    "operation": "entries", "query": {"media_type": "movie", "tmdb": 840002}, "expect": {"state": "ok"}},
   {"about": "a show whose only mapping is explicitly unmapped: the dataset lists none",
-   "operation": "entries", "query": {"media_type": "tvshow", "tmdb": 840003}, "expect": {"state": "none", "code": "no_record"}}
+   "operation": "entries", "query": {"media_type": "tvshow", "tmdb": 840003}, "expect": {"state": "none", "code": "no_record"}},
+  {"about": "an entry with a joined season, an open season and a special in two parts: each stated in the season's own numbering",
+   "operation": "entries", "query": {"media_type": "tvshow", "tmdb": 840007}, "expect": {"state": "ok"}},
+  {"about": "a film the dataset names by its IMDb id only",
+   "operation": "entries", "query": {"media_type": "movie", "tmdb": 840008, "imdb": "tt0840008"}, "expect": {"state": "ok"}},
+  {"about": "a show the dataset names by its TVDB id only: listed, with no entry stated for a TMDB season",
+   "operation": "entries", "query": {"media_type": "tvshow", "tmdb": 840009, "tvdb": 850006}, "expect": {"state": "ok"}}
 ]
