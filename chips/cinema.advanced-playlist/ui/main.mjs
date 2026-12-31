@@ -1128,13 +1128,12 @@ export function nextUpReason({next, request, state, caps, yielding, queueActive,
   return 'ready';
 }
 export function nextUpMessage(next) {
-  return {message: `Up next: ${next.label}${next.why ? ` (${next.why})` : ''}`, action: next.kind === 'installment' ? 'Next part' : next.special ? 'Next special' : 'Next episode'};
+  return {message: `Up next: ${next.label}`, action: next.kind === 'installment' ? 'Next part' : next.special ? 'Next special' : 'Next episode'};
 }
 // What another module said comes next (0.11.0, signal cinema.next-episode 1, heard by this module's backend): used ONLY
 // when the provider's own sequence states no next entry. The provider's stated order always wins; the told episode is
 // never compared with it, merged into it or used to skip. Its target is the stated next episode itself, which the core's
-// continueTo opens as Home does (its sources; nothing plays by itself). Who said it is not known here, only why.
-const BASIS = {followed: 'a series you follow'};
+// continueTo opens as Home does (its sources; nothing plays by itself).
 export function toldNext(answer, request) {
   const n = answer?.state === 'ok' && answer.request === request ? answer.next : null;
   if (!n || typeof n.provider !== 'string' || !Number.isInteger(n.episode) || n.episode < 1) return null;
@@ -1142,7 +1141,7 @@ export function toldNext(answer, request) {
   const part = typeof n.part === 'string' && n.part.trim() ? n.part.trim() : '';
   return {ref: {next: {provider: n.provider, installment: typeof n.installment === 'string' ? n.installment : null, ids: n.ids || {},
     episode: n.episode, label: typeof n.label === 'string' ? n.label : ''}},
-  kind: 'episode', special: false, source: 'told', why: BASIS[answer.basis] || '',
+  kind: 'episode', special: false, source: 'told',
   label: `Episode ${n.episode}${part ? ` · ${part}` : ''}`};
 }
 export const TOLD_ASK_S = 15;   // while unanswered, asked again at most this often during one playback
