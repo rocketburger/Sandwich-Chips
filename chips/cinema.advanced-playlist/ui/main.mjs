@@ -233,7 +233,8 @@ export function presentationView(info) {
     .filter(c => c.name);
   const overview = text(attr('overview'), 1000) || text(listed.overview, 1000);
   const unavailable = !p && info.enrichment?.state === 'unavailable' && NO_METADATA.includes(info.enrichment?.code);
-  return {title: text(info.title, 200), facts, tagline: text(p?.tagline, 200), overview,
+  const short = [minutes ? `${minutes} min` : null, Number.isInteger(info.year) ? String(info.year) : null, text(attr('rated'), 32)].filter(Boolean);
+  return {title: text(info.title, 200), facts, short, tagline: text(p?.tagline, 200), overview,
           picture: handle(p?.backdrop) || handle(p?.poster), pictureKind: handle(p?.backdrop) ? 'backdrop' : handle(p?.poster) ? 'poster' : null,
           cast, provider: p ? text(p.provider_label, 80) : null,
           hint: unavailable ? 'Turn on a metadata plugin for artwork and cast.' : null};
@@ -403,6 +404,10 @@ export function mount(cinema) {
   const strip = cinema.surfaces.player('player.below', {sections: []}, {group: true, hidden: true,
     onAction: ({id}) => id === 'opener' ? open() : id === 'supplied-opener' ? openSupplied() : id === 'info-opener' ? openInfo() : null});
   const panel = cinema.surfaces.player('player.below', {title: 'Chapters', sections: []}, {hidden: true, onAction: p => panelAction(p)});
+  // Below the controls (player.info, 2026-12-31): the title's facts, the chapters and the cast on one page. A Cinema without
+  // that place keeps the two entry points and their panels.
+  let area = null, areaDrawn = '', chapterPart = null;
+  try { area = cinema.surfaces.player('player.info', {sections: []}, {hidden: true, onAction: p => p.id.startsWith('info-') ? infoAction(p.id) : panelAction(p)}); } catch { area = null; }
   let minutes = INTERVAL_DEFAULT;  // this module's own setting (storage "interval_minutes"), the default until read
   // Interval thumbnails (lazy LOD): frames only for the points on the visible page, held for that page's plan only
   // (key: observation, duration, setting, page). One job at a time, through the same one preview read as hover.
@@ -776,10 +781,11 @@ export function mount(cinema) {
   // published manifests and matches only on exact stated ids). Read-only; never used to seek.
   // Optional: without the backend.reads capability (or its backend), there is simply no button.
   const reads = cinema.backend;
-  const infoPanel = cinema.surfaces.player('player.below', {title: 'Information', sections: []}, {hidden: true, onAction: ({id}) => {
+  const infoPanel = cinema.surfaces.player('player.below', {title: 'Information', sections: []}, {hidden: true, onAction: ({id}) => infoAction(id)});
+  function infoAction(id) {
     if (id === 'info-more') { ui.info.more = !ui.info.more;showInfo(); }
     else if (id === 'info-details') { ui.info.details = !ui.info.details;showInfo(); }
-  }});
+  }
   let info = null, infoFor = null, infoEpoch = 0, infoBusy = false, infoAgain = false, infoTimer = null, infoOpen = false, following = null;
   // TEST diagnostics (status-row residual): only when a driver set globalThis.__cinemaInfoTrace; bounded, path-free. Keyed
   // by a short prefix of the opaque request id and the info epoch; the Markers status only (state and reason), no content.
@@ -789,9 +795,9 @@ export function mount(cinema) {
   let stripDrawn = null;
   function updateStrip() {
     const items = [];   // generated points are never called chapters
-    if (shown) items.push({kind: 'action', id: 'opener', label: shown.mode === 'intervals' ? 'Interval points' : 'Chapters'});
+    if (shown && !area) items.push({kind: 'action', id: 'opener', label: shown.mode === 'intervals' ? 'Interval points' : 'Chapters'});
     if (supplied) items.push({kind: 'action', id: 'supplied-opener', label: 'Supplied chapters'});
-    if (info) items.push({kind: 'action', id: 'info-opener', label: 'Information'});
+    if (info && !area) items.push({kind: 'action', id: 'info-opener', label: 'Information'});
     // Drawn again only when its entry points change: the same buttons stay (focus, and the player's way back to them).
     const json = JSON.stringify(items);if (json !== stripDrawn) { stripDrawn = json;strip.update({sections: items.length ? [{items}] : []}); }
     strip.hidden = !items.length;
@@ -807,6 +813,7 @@ export function mount(cinema) {
   let infoDrawn = '';
   const showInfo = () => {
     itrace({ev: 'paint', req: rq(infoFor), epoch: infoEpoch, info: !!info, markers: mk(info)});
+    if (area) { drawArea();return; }
     const view = presentationView(info), text = (t, tone = 'muted') => ({kind: 'text', text: t, tone}), sections = [];
     const head = view ? JSON.stringify(view) : null;
     if (head !== ui.info.head) { ui.info.head = head;ui.info.more = false; }
@@ -836,6 +843,29 @@ export function mount(cinema) {
     const descriptor = {title: 'Information', status: {state: 'ok', text: note}, sections};
     const json = JSON.stringify(descriptor);if (json === infoDrawn) return;infoDrawn = json;infoPanel.update(descriptor);
   };
+  // The page below the controls, drawn again only when what it shows changes. No part without something to show.
+  function drawArea() {
+    const view = presentationView(info), sections = [], text = (t, tone = 'muted') => ({kind: 'text', text: t, tone});
+    const head = view ? JSON.stringify(view) : null;if (head !== ui.info.head) { ui.info.head = head;ui.info.more = false; }
+    if (view) {
+      const words = [], long = (view.overview || '').length > 260;
+      // An episode says which one it is and how long, not "Episode" and its genres (the player states what it plays).
+      const now = cinema.player.state()?.playing, of = Number.isInteger(now?.episode) ? [Number.isInteger(now.season) ? `Season ${now.season}, episode ${now.episode}` : `Episode ${now.episode}`] : null;
+      const facts = of ? of.concat(view.short) : view.facts;
+      if (facts.length) words.push(text(facts.join(' · ')));
+      if (view.overview) words.push(text(long && !ui.info.more ? `${view.overview.slice(0, 260).trimEnd()}…` : view.overview, 'normal'));
+      if (long) words.push({kind: 'action', id: 'info-more', label: ui.info.more ? 'Show less' : 'Read more', expanded: ui.info.more});
+      sections.push({heading: view.title, items: words});
+    }
+    if (chapterPart) sections.push(...chapterPart);
+    if (view?.cast.length) sections.push({heading: 'Cast', items: [{kind: 'list', id: 'cast', layout: 'people', label: 'Cast',
+      items: view.cast.map((person, i) => ({id: 'p' + i, title: person.name, subtitle: person.role || null, art: person.portrait || null, badge: initials(person.name)}))}]});
+    if (info) sections.push({items: [{kind: 'action', id: 'info-details', label: 'Details and sources', expanded: ui.info.details},
+      ...(ui.info.details ? [{kind: 'facts', rows: infoRowsFor(info, {chapters: shown ? 'video' : pair ? 'none' : 'unknown'}).map(([label, value]) => ({label, value}))}] : []),
+      ...(view?.provider ? [text(`From ${view.provider}.`)] : [])]});
+    const json = JSON.stringify(sections);if (json === areaDrawn) return;
+    areaDrawn = json;area.update({sections});area.hidden = !sections.length;
+  }
   // The panel is cleared whether or not it is open: a closed (hidden) panel never keeps another request's rows (found by
   // the status-row diagnosis, 2026-11-12: Akira's provider-off row survived hidden into the next title's playback).
   const dropInfo = () => { infoEpoch += 1; info = null; infoFor = null; updateStrip(); showInfo(); };
@@ -917,6 +947,11 @@ export function mount(cinema) {
         {kind: 'action', id: 'interval-shorter', label: 'Shorter interval', disabled: at <= 0},
         {kind: 'action', id: 'interval-longer', label: 'Longer interval', disabled: at >= INTERVAL_CHOICES.length - 1},
         {kind: 'text', tone: 'muted', text: intervalNote(s.basis, minutes)}]});
+    }
+    if (area) {   // the same entries as a part of the page below the controls; its last outcome in words, if any
+      const [list, more] = sections;
+      chapterPart = !shown ? null : [{heading: label, items: [...list.items, ...(ui.status ? [{kind: 'text', tone: 'muted', text: ui.status}] : [])]}, ...(more ? [more] : [])];
+      drawArea();return;
     }
     const descriptor = {title: label, status: seeking || ui.status ? {state: seeking ? 'pending' : 'ok', text: ui.status} : null, sections};
     const json = JSON.stringify(descriptor);if (json === panelDrawn) return;panelDrawn = json;panel.update(descriptor);
@@ -1165,12 +1200,21 @@ function mountSequence(cinema, continuation) {
       else if (answer?.state === 'stale' || answer?.state === 'invalid') told.settled = true;
     }).catch(() => { if (told.request === request) told.asking = false; });
   };
+  // The player's Next button (an older Cinema has none): there as soon as the next entry is known, all through the video.
+  // The viewer's own press, so an add-on's own Up Next does not matter to it; an armed queue run keeps its own order.
+  let offered = null;
+  const offerNext = (next, request) => {
+    const on = next && !next.none && !continuation.queueActive(), key = on ? JSON.stringify([request, next.ref, next.label]) : null;
+    if (key === offered) return;
+    offered = key;cinema.player.next?.(on ? {label: `Next: ${next.label}`, onPress: () => { close(); cinema.player.continueTo(next.ref); }} : null);
+  };
   const check = (state) => {
     const facts = cinema.player.sequence();
-    if (!facts || !state || state.id !== facts.request) { close(); return; }
-    if (handle || shownFor === facts.request || dismissedFor === facts.request) return;   // once per playback; "Not now" is final for it
+    if (!facts || !state || state.id !== facts.request) { close(); offerNext(null); return; }
     let next = sequenceNext(facts);
     if (next.none) { ask(facts.request); if (told.request === facts.request && told.next) next = told.next; }
+    offerNext(next, facts.request);
+    if (handle || shownFor === facts.request || dismissedFor === facts.request) return;   // once per playback; "Not now" is final for it
     if (nextUpReason({next, request: facts.request, state, caps: cinema.player.capabilities(), yielding: cinema.player.yielding,
       queueActive: continuation.queueActive(), sourceUpNext: sourceUpNext(facts)}) !== 'ready') return;
     const {message, action} = nextUpMessage(next);

@@ -128,3 +128,23 @@
 .cs-options .cs-option strong{font-weight:inherit}
 /* Home tiles that name their show (2026-11-22): a quiet, single line above the episode's title. */
 .card small[data-card-context]{font-size:calc(12px*var(--text-scale,1));font-weight:500;letter-spacing:.06em;text-transform:uppercase;opacity:.78;padding-top:13px}
+/* The information below the player's controls: over the darkened video, no box of its own. */
+.cs-info h2{margin:0;font-size:calc(46px*var(--text-scale,1));font-weight:650;letter-spacing:normal}
+.cs-info h3{margin:34px 0 14px;font-size:calc(26px*var(--text-scale,1));font-weight:650}
+.cs-info-section:not(:has(h2,h3)){margin-top:34px}
+.cs-info-text{margin:0;max-width:1100px;font-size:calc(22px*var(--text-scale,1));line-height:1.5;color:#ffffffe0}
+.cs-info-text[data-tone=muted]{margin:6px 0 14px;line-height:normal;font-size:calc(20px*var(--text-scale,1));color:#ffffffa6}
+.cs-info-actions{display:flex;flex-wrap:wrap;gap:10px;margin-top:14px}
+.cs-info-list,.cs-info-people{display:flex;gap:24px;overflow-x:auto;scrollbar-width:none;padding:10px;margin:-10px}
+.cs-info-tile{flex:none;width:calc((100% - 96px)/5);min-width:210px;display:flex;flex-direction:column;align-items:flex-start;padding:0;border:0;border-radius:14px;background:transparent;color:inherit;font:inherit;text-align:start}
+.cs-info-tile strong,.cs-info-tile small,.cs-info-person strong,.cs-info-person small{display:block;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.cs-info-tile strong,.cs-info-person strong{font-size:calc(20px*var(--text-scale,1));font-weight:600}.cs-info-person strong{font-size:calc(19px*var(--text-scale,1))}
+.cs-info-tile small,.cs-info-person small{font-size:calc(18px*var(--text-scale,1));color:#ffffffa6}
+.cs-info-thumb{display:block;width:100%;aspect-ratio:16/9;margin-bottom:10px;border-radius:14px;overflow:hidden;background:#ffffff14}
+.cs-info-thumb img,.cs-info-face img{display:block;width:100%;height:100%;object-fit:cover}
+.cs-info-tile:not(:has(.cs-info-thumb)){padding:14px 18px;background:#ffffff14}
+.cs-info-tile[aria-current=true] .cs-info-thumb,.cs-info-tile[aria-current=true]:not(:has(.cs-info-thumb)){box-shadow:0 0 0 3px #ffffff80}
+.cs-info-people{justify-content:space-between}.cs-info-person{flex:none;width:162px;text-align:center}
+.cs-info-face{display:grid;place-items:center;width:128px;height:128px;margin:0 auto 12px;border-radius:50%;overflow:hidden;background:#ffffff1f;color:#ffffffd0;font-size:38px;font-weight:600}
+.cs-info-person:nth-child(9n+1) .cs-info-face{background:hsl(200 28% 38%)}.cs-info-person:nth-child(9n+2) .cs-info-face{background:hsl(241 28% 38%)}.cs-info-person:nth-child(9n+3) .cs-info-face{background:hsl(282 28% 38%)}.cs-info-person:nth-child(9n+4) .cs-info-face{background:hsl(323 28% 38%)}.cs-info-person:nth-child(9n+5) .cs-info-face{background:hsl(4 28% 38%)}.cs-info-person:nth-child(9n+6) .cs-info-face{background:hsl(45 28% 38%)}.cs-info-person:nth-child(9n+7) .cs-info-face{background:hsl(86 28% 38%)}.cs-info-person:nth-child(9n+8) .cs-info-face{background:hsl(127 28% 38%)}.cs-info-person:nth-child(9n+9) .cs-info-face{background:hsl(168 28% 38%)}
+.cs-info .cs-player-facts{margin-top:14px;font-size:calc(18px*var(--text-scale,1))}

@@ -95,6 +95,50 @@ function renderPlayer(container, surface, kit) {
   if (surface.status?.text) { const s = make(doc, 'p', 'cs-player-note cs-player-status', surface.status.text);s.setAttribute('role', 'status');s.dataset.state = surface.status.state;body.append(s); }
 }
 
+// The information below the player's controls (player.info): straight over the darkened video, no box. The first heading is
+// the title; a list is one row of tiles (data-player-list: the bar's list button goes to the first); people are faces.
+function renderInfo(container, surface, kit) {
+  const doc = container.ownerDocument;container.classList.add('cs-info');
+  surface.sections.forEach((section, index) => {
+    const box = make(doc, 'section', 'cs-info-section');
+    if (section.heading) box.append(make(doc, index ? 'h3' : 'h2', '', section.heading));
+    let row = null;
+    for (const item of section.items) {
+      if (item.kind === 'action') {
+        const b = kit.button(item.id, item.label);b.className = 'c-button cs-info-action';b.disabled = item.disabled;
+        if (item.expanded !== null && item.expanded !== undefined) b.setAttribute('aria-expanded', String(item.expanded));
+        if (!row) { row = make(doc, 'div', 'cs-info-actions');row.dataset.surfaceRow = '';box.append(row); }
+        row.append(b);continue;
+      }
+      row = null;
+      if (item.kind === 'text') { const p = make(doc, 'p', 'cs-info-text', item.text);p.dataset.tone = item.tone;box.append(p); }
+      else if (item.kind === 'facts') { const g = make(doc, 'div', 'cs-player-facts');for (const r of item.rows) g.append(make(doc, 'span', 'cs-fact-label', r.label), make(doc, 'span', 'cs-fact-value', r.value));box.append(g); }
+      else if (item.kind === 'list' && item.layout === 'people') {
+        const people = make(doc, 'div', 'cs-info-people');
+        for (const e of item.items) {
+          const person = make(doc, 'div', 'cs-info-person'), face = make(doc, 'span', 'cs-info-face');face.setAttribute('aria-hidden', 'true');
+          if (e.art) kit.artwork(face, e.art);else face.textContent = e.badge || '';
+          person.append(face, make(doc, 'strong', '', e.title));if (e.subtitle) person.append(make(doc, 'small', '', e.subtitle));people.append(person);
+        }
+        box.append(people);
+      } else if (item.kind === 'list') {
+        const list = make(doc, 'div', 'cs-info-list');list.dataset.surfaceRow = '';list.dataset.playerList = '';list.setAttribute('role', 'group');
+        list.setAttribute('aria-label', item.label || section.heading || 'List');
+        const pictures = item.layout === 'tiles';
+        for (const e of item.items) {
+          const b = kit.button(`${item.id}:${e.id}`, '');b.className = 'cs-info-tile';b.disabled = e.disabled;
+          if (pictures) { const t = make(doc, 'span', 'cs-info-thumb');t.setAttribute('aria-hidden', 'true');if (e.art) kit.artwork(t, e.art);b.append(t); }
+          b.append(make(doc, 'strong', '', e.title));if (e.subtitle) b.append(make(doc, 'small', '', e.subtitle));
+          b.setAttribute('aria-current', String(e.current));b.setAttribute('aria-label', [e.title, e.subtitle, e.meta].filter(Boolean).join(', '));
+          list.append(b);
+        }
+        box.append(list);
+      }
+    }
+    container.append(box);
+  });
+}
+
 // In the open card's media slot (2026-11-18, R16): a stage action is a focus stop over the picture (nothing drawn over it
 // but the focus ring); the other actions are a strip under the picture that slides in when it appears; text is one short
 // line in the slot (a note when nothing plays).
@@ -119,6 +163,7 @@ function renderMedia(container, surface, kit) {
 export function render(container, surface, kit) {
   const doc = container.ownerDocument;
   if (container.dataset.surfacePlacement === 'media') return renderMedia(container, surface, kit);
+  if (container.dataset.surfacePlacement === 'player.info') return renderInfo(container, surface, kit);
   if (container.dataset.surfacePlacement === 'player.below' || container.dataset.surfacePlacement === 'player.timeline') return renderPlayer(container, surface, kit);
   // On Home (a module's rows): each list is one of Home's shelves, its entries Home's cards (an art plate saying the
   // entry's badge, its title and lines), its "more" the last card; text is the shelf's note. The page marks focus.
