@@ -129,19 +129,10 @@ export function intervalBasis(snap, pair, state, caps) {
 }
 // Plain words for why an interval point does not move the video. Pure.
 export function intervalRefusal(basis) {
-  if (basis?.source_class === 'progressive_http') return 'Going to an interval point isn\'t available for this stream: it does not report that it can seek. This point is preview-only.';
-  if (basis?.source_class === 'hls_vod') return 'Going to an interval point isn\'t available for this HLS stream. This point is preview-only.';
-  if (basis?.source_class === 'local_preview') return 'Going to an interval point isn\'t available for this file right now: the player doesn\'t report it as a plain local file it can seek. This point is preview-only.';
-  return 'Going to an interval point isn\'t available for this video.';
+  return basis?.source_class ? 'Preview only.' : 'Not available for this video.';
 }
 export function intervalNote(basis, minutes) {
-  const lead = basis?.chapters === 'unverified' ? 'Cinema hasn\'t verified this file, so it doesn\'t read its chapters.'
-    : basis?.chapters === 'not_read' ? 'Cinema doesn\'t read chapters from this kind of file or stream.' : 'This video has no chapters of its own.';
-  const what = `${lead} These are points every ${minutes} minute${minutes === 1 ? '' : 's'}, not chapters: nothing about the scenes is known.`;
-  const thumbs = basis?.previewable ? ' Each thumbnail is the frame the engine decoded at or after its point, shown with that frame\'s own time.' : ' Thumbnails for interval points aren\'t available for this file.';
-  const go = basis?.source_class === 'local_preview'
-    ? ' Choose a point to go there. Cinema still hasn\'t identified which file or edition this is.' : ' Choose a point to go there.';
-  return what + thumbs + (basis?.navigable ? go : ' ' + intervalRefusal(basis));
+  return `Points every ${minutes} minute${minutes === 1 ? '' : 's'}.${basis?.navigable ? '' : ' ' + intervalRefusal(basis)}`;
 }
 
 // Whether a ready snapshot states chapters of its own after the start (within its stated duration, when known),
@@ -206,7 +197,7 @@ export function suppliedRows(value, durationMs) {
 }
 export function suppliedNote(value) {
   const who = cleanTitle(value?.provenance?.producer) || 'someone', how = cleanTitle(value?.provenance?.method);
-  return `You imported these chapters, from “${who}”${how ? ` (${how})` : ''}. They are bound to this exact file only; their accuracy and the edition are not checked. Choosing one moves to its supplied time.`;
+  return `You imported these chapters, from “${who}”${how ? ` (${how})` : ''}. Their times are not checked.`;
 }
 // What one exact set is (its rows and its supplier's words): a choice applies only while the set is still this.
 export const suppliedSignature = (rows, value) => JSON.stringify([rows.map(r => [r.start_ms, r.title]), value?.provenance?.producer ?? null, value?.provenance?.method ?? null]);
@@ -215,7 +206,7 @@ export const suppliedSignature = (rows, value) => JSON.stringify([rows.map(r => 
 export function suppliedOutcome(result, name, startMs) {
   if (result?.outcome === 'dispatched') {
     const near = Number.isInteger(result.landed_ms) ? ` Now near ${clock(result.landed_ms)}.` : '';
-    return `Moving to “${name}” at its supplied time, ${clock(startMs)}.${near} That time is not checked.`;
+    return `Moving to “${name}” at its supplied time, ${clock(startMs)}.${near}`;
   }
   return outcomeText(result, name).text;
 }
@@ -245,7 +236,7 @@ export function presentationView(info) {
   return {title: text(info.title, 200), facts, tagline: text(p?.tagline, 200), overview,
           picture: handle(p?.backdrop) || handle(p?.poster), pictureKind: handle(p?.backdrop) ? 'backdrop' : handle(p?.poster) ? 'poster' : null,
           cast, provider: p ? text(p.provider_label, 80) : null,
-          hint: unavailable ? 'Turn on a metadata plugin in Settings → Extensions for artwork, cast and an overview.' : null};
+          hint: unavailable ? 'Turn on a metadata plugin for artwork and cast.' : null};
 }
 const initials = name => name.split(/\s+/).filter(Boolean).slice(0, 2).map(w => w[0]).join('').toUpperCase();
 
@@ -324,7 +315,7 @@ export function markerRows(info) {
   }
   if (!rows.length) return [];
   const measured = Number.isInteger(m.measured_ms) && m.measured_ms > 0 ? `, measured on a ${clock(m.measured_ms)} release` : '';
-  rows.push(['Markers', `From ${label}${measured}; not verified for this video`]);
+  rows.push(['Markers', `From ${label}${measured}`]);
   return rows;
 }
 
@@ -347,7 +338,7 @@ export function candidateRows(info) {
     if (!chapters.length) return;
     const note = text(set.note, 60), votes = set.votes && Number.isInteger(set.votes.up) && Number.isInteger(set.votes.down) ? `${set.votes.up} up, ${set.votes.down} down` : null;
     const about = [`Set ${index + 1} of ${sets.length} from ${label}`, note, votes].filter(Boolean).join(' · ');
-    rows.push(['Candidate chapters', `${about}; release not verified for this video`]);
+    rows.push(['Candidate chapters', `${about}`]);
     for (const c of chapters.slice(0, CANDIDATE_ROWS)) rows.push([clock(c.start_ms), text(c.title, 80) || 'Untitled']);
     if (chapters.length > CANDIDATE_ROWS) rows.push(['…', `${chapters.length - CANDIDATE_ROWS} more in this set`]);
   });
@@ -377,7 +368,7 @@ export function editionRows(info) {
   const rows = [];
   editions.forEach((e, index) => {
     const facts = [text(e?.version_label, 60), Number.isInteger(e?.duration_ms) && e.duration_ms > 0 ? clock(e.duration_ms) : null, frameRate(e?.frame_rate)].filter(Boolean);
-    rows.push(['Edition candidate', `${index + 1} of ${editions.length} from ${label}${facts.length ? `: ${facts.join(' · ')}` : ''}; not verified for this video`]);
+    rows.push(['Edition candidate', `${index + 1} of ${editions.length} from ${label}${facts.length ? `: ${facts.join(' · ')}` : ''}`]);
     const points = (Array.isArray(e?.points) ? e.points : []).filter(p => Number.isInteger(p?.at_ms) && p.at_ms >= 0);
     for (const p of points.slice(0, EDITION_POINT_ROWS)) rows.push([clock(p.at_ms), text(p.concept_label, 80) || 'Unknown concept']);
     if (points.length > EDITION_POINT_ROWS) rows.push(['…', `${points.length - EDITION_POINT_ROWS} more annotations`]);
@@ -697,7 +688,7 @@ export function mount(cinema) {
   function showSupplied() {
     const items = supplied ? [{kind: 'list', id: 'rows', label: 'Supplied chapters', items: supplied.rows.map(row => ({id: 'n' + row.number, badge: String(row.number),
         title: nameOf(row), subtitle: clock(row.start_ms)}))}, {kind: 'text', text: suppliedNote(supplied.value), tone: 'muted'}]
-      : [{kind: 'text', text: 'Supplied chapters aren\'t available for this file right now.', tone: 'muted'}];
+      : [{kind: 'text', text: 'Not available.', tone: 'muted'}];
     suppliedPanel.update({title: 'Supplied chapters', status: ui.supplied.busy || ui.supplied.say ? {state: ui.supplied.busy ? 'pending' : 'ok', text: ui.supplied.say} : null,
       sections: [{items}]});
   }
@@ -714,7 +705,7 @@ export function mount(cinema) {
       if (!stillThis()) return;
       const state = cinema.player.state(), caps = cinema.player.capabilities();
       if (!samePair(now, target.pair) || state?.id !== target.pair.request || !caps || caps.kind !== 'video' || !caps.seekable || !Number.isFinite(caps.duration)) {
-        saySupplied('This video changed, so nothing was sent.');dropSupplied();scheduleSupplied(0);return;
+        saySupplied('The video changed.');dropSupplied();scheduleSupplied(0);return;
       }
       const fresh = await reads.read('supplied_chapters', {request: target.pair.request, generation: target.pair.generation, token: target.pair.token, duration_ms: target.durationMs});
       if (!stillThis()) return;
@@ -725,7 +716,7 @@ export function mount(cinema) {
       if (signature !== target.signature || !rows.some(r => r.start_ms === row.start_ms && r.title === row.title)) {
         supplied = signature ? {rows, value: v, pair: target.pair, durationMs: target.durationMs, signature} : null;
         updateStrip();showSupplied();
-        saySupplied(supplied ? 'These supplied chapters changed, so nothing was sent. Choose again.' : 'These supplied chapters are no longer available, so nothing was sent.');
+        saySupplied(supplied ? 'These chapters changed. Choose again.' : 'These chapters are no longer available.');
         return;
       }
       const result = await cinema.playback.seek({request: target.pair.request, generation: target.pair.generation, to_ms: row.start_ms});
@@ -841,7 +832,7 @@ export function mount(cinema) {
       if (ui.info.details) sections.push({items: [{kind: 'facts', rows: infoRowsFor(info, {chapters: shown ? 'video' : pair ? 'none' : 'unknown'}).map(([label, value]) => ({label, value}))}]});
     }
     // Credited to the publisher that stated it; a publisher without a label is not named (never assumed Advanced Media).
-    const note = info ? `From ${info.source_label || 'curated information'}. Which release is playing has not been checked.` : 'Information isn\'t available for this video right now.';
+    const note = info ? `From ${info.source_label || 'curated information'}.` : 'Not available.';
     const descriptor = {title: 'Information', status: {state: 'ok', text: note}, sections};
     const json = JSON.stringify(descriptor);if (json === infoDrawn) return;infoDrawn = json;infoPanel.update(descriptor);
   };
@@ -1393,7 +1384,7 @@ function mountQueue(cinema, continuation = {}) {
   cinema.playback.onEvent((event) => {
     recent.push(event);if (recent.length > 40) recent.shift();
     // Any request while Play queue is still checking is someone else's play: that start is stale.
-    if (pending && event.type === 'requested') dropPending('Another video started, so Play queue did not start.');
+    if (pending && event.type === 'requested') dropPending('Another video started, so the queue didn’t start.');
     const r = run;if (!r) return;
     if (r.request === null) {
       // Before the bind: any request that is not this module's own play means someone else is playing.
@@ -1401,7 +1392,7 @@ function mountQueue(cinema, continuation = {}) {
       return;
     }
     apply(r, event);
-  }, {onLoss: () => { if (pending) dropPending('Cinema lost track of playback, so Play queue did not start.'); const r = run; if (r) { disarm(r, 'Cinema lost track of playback, so the queue stopped.'); finish(r); } }});
+  }, {onLoss: () => { if (pending) dropPending('Cinema lost track of playback, so the queue didn’t start.'); const r = run; if (r) { disarm(r, 'Cinema lost track of playback, so the queue stopped.'); finish(r); } }});
 
   // A natural, owned end: at most one new normal play, of the very entry Up Next showed. -----------------
   async function ended(r) {
@@ -1442,7 +1433,7 @@ function mountQueue(cinema, continuation = {}) {
   }
   // A queue edit while a run plays: Up Next follows "the entry after the current one" by saved ref.
   function followEdit() {
-    if (pending && order() !== pending.order) dropPending('The queue changed, so Play queue did not start.');
+    if (pending && order() !== pending.order) dropPending('The queue changed, so the queue didn’t start.');
     const r = run;if (!r || !r.promptRef) return;
     if (nextAfter(queue, r.ref)?.ref !== r.promptRef) { closePrompt(r); r.promptRef = null; maybePrompt(cinema.player.state()); }
   }
@@ -1468,7 +1459,7 @@ function mountQueue(cinema, continuation = {}) {
     try { problem = continuationProblem(await fresh(first.ref), first.label); }
     catch (error) { if (gone(error)) return; problem = 'The queue could not be checked.'; }
     if (pending !== p) return;  // cancelled or made stale meanwhile: its words were said then
-    if (order() !== p.order || queue[0]?.ref !== p.ref) { dropPending('The queue changed, so Play queue did not start.'); return; }
+    if (order() !== p.order || queue[0]?.ref !== p.ref) { dropPending('The queue changed, so the queue didn’t start.'); return; }
     if (!view.open) { dropPending('Play queue did not start: the queue was closed.'); return; }
     if (problem) { dropPending(problem); return; }
     pending = null;

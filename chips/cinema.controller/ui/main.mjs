@@ -166,7 +166,7 @@ export function deviceCard({available, status, devices}) {
   const name = !available ? 'Controller input not available' : first ? (first.name || family) : 'No controller reported';
   const detail = !available ? 'Only browser gamepads work in this window.'
     : first ? `${family} · ${TRANSPORT[first.transport] || first.transport}${devices.length > 1 ? ` · ${devices.length - 1} more` : ''}`
-    : 'A controller Cinema reads shows here once it is connected.';
+    : 'No controller connected.';
   const state = !available ? 'Not available' : !status ? 'Waiting for focus' : !status.ready ? 'Could not start' : 'Input on';
   const tone = !available || (status && !status.ready) ? 'off' : !status ? 'waiting' : 'on';
   return {name, detail, state, note: first ? 'Unverified hardware' : '', tone};
@@ -230,19 +230,12 @@ export async function mount(cinema) {
   const TITLES = {buttons: 'Buttons', trackpads: 'Trackpads', motion: 'Motion pointer', advanced: 'Advanced'};
   // Icon HINTS (neutral names; the skin draws the ones it knows, as the panel's approved icons): no markup of this module's.
   const ICON = {buttons: 'buttons', trackpads: 'touchpad', motion: 'motion', advanced: 'settings'};
-  const HELP = {
-    preset: ['Button layout', 'Which face buttons select and go back. Select and Back always stay reachable.'],
-    left: ['Left trackpad', 'Use the left trackpad as arrow directions.'],
-    right: ['Right trackpad', 'Scroll, or move a pointer inside Cinema only (never the Windows pointer).'],
-    gyro: ['Active', 'When turning the controller moves Cinema\u2019s pointer (controllers with a gyro).'],
-    gyroButton: ['Hold to aim', 'The button to hold when Active is \u201cWhile a button is held\u201d.'],
-    sensitivity: ['Sensitivity', 'How far the pointer moves for a turn of the controller.'],
-    steam: ['Steam Controllers', 'Read directly in Cinema works without Steam. Leave them to Windows / Steam if Steam should handle them.'],
-  };
+  const NAME = {preset: 'Button layout', left: 'Left trackpad', right: 'Right trackpad', gyro: 'Active', gyroButton: 'Hold to aim',
+    sensitivity: 'Sensitivity', steam: 'Steam Controllers'};
   const text = (t, tone = 'muted') => ({kind: 'text', text: t, tone});
-  // A setting: its title and help, then its values alone in one section (one focus row; the skin shows the selected one).
-  const choice = key => [{heading: HELP[key][0], items: [text(HELP[key][1])]},
-    {items: CHOICES[key].map(value => ({kind: 'action', id: `set.${key}.${value}`, label: optionLabel(key, value), selected: String(settings[key]) === String(value),
+  // A setting: its title and its values in one section (one focus row; the skin shows the selected one).
+  const choice = key => [
+    {heading: NAME[key], items: CHOICES[key].map(value => ({kind: 'action', id: `set.${key}.${value}`, label: optionLabel(key, value), selected: String(settings[key]) === String(value),
       disabled: key === 'gyroButton' && settings.gyro !== 'button'}))}];
   const selectedOf = key => `set.${key}.${settings[key]}`;
   const FIRST = {buttons: 'preset', trackpads: 'left', motion: 'gyro', advanced: 'steam'};
@@ -250,7 +243,7 @@ export async function mount(cinema) {
     const available = controller.available(), status = controller.status(), devices = controller.devices();
     devicesById = new Map(devices.map(d => [d.id, d]));
     asked = settings.steam === 'raw' && !settings.override && status?.mapper === 'steam';
-    const footer = {state: 'ok', text: message || 'Changes are saved automatically.'};
+    const footer = message ? {state: 'ok', text: message} : null;
     if (screen === 'summary') {
       const card = deviceCard({available, status, devices}), lines = summaries(settings, {asking: asked});
       return {title: 'Controller', status: footer, sections: [
@@ -262,25 +255,24 @@ export async function mount(cinema) {
     if (screen === 'buttons') sections.push(...choice('preset'), {items: [text(`Now: ${ROLES[settings.preset]}.`, 'normal')]});
     if (screen === 'trackpads') {
       sections.push(...choice('left'), ...choice('right'));
-      if (devices.length && !devices.some(d => d.has?.pads)) sections.push({items: [text('No connected controller reports a trackpad.')]});
+      if (devices.length && !devices.some(d => d.has?.pads)) sections.push({items: [text('No trackpad found.')]});
     }
     if (screen === 'motion') {
       const calibrated = Object.keys(offsets).filter(f => FAMILY[f]).map(f => FAMILY[f]);
       sections.push(...choice('gyro'), ...choice('gyroButton'), ...choice('sensitivity'),
-        {heading: 'Calibration', items: [text('Put the controller down and keep it still for about a second. Saved for each kind of controller.'),
+        {heading: 'Calibration', items: [text('Keep the controller still.'),
           {kind: 'action', id: 'calibrate', label: 'Calibrate'}, text(calibrated.length ? `Calibrated: ${calibrated.join(', ')}.` : 'Not calibrated yet.', 'normal')]});
-      if (devices.length && !devices.some(d => d.has?.gyro)) sections.push({items: [text('No connected controller reports a gyro.')]});
+      if (devices.length && !devices.some(d => d.has?.gyro)) sections.push({items: [text('No gyro found.')]});
     }
     if (screen === 'advanced') {
       sections.push(...choice('steam'));
-      if (asked) sections.push({items: [text('Steam is running and may already be handling your controller. Read it directly in Cinema anyway? While Cinema has focus, Steam\u2019s own controller settings may not apply to it.', 'warning'),
+      if (asked) sections.push({items: [text('Steam is running. Read the controller in Cinema instead of Steam?', 'warning'),
         {kind: 'action', id: 'steam.raw', label: 'Read directly anyway'}, {kind: 'action', id: 'steam.system', label: 'Leave it to Steam'}]});
       sections.push({items: [text(!available ? 'Cinema\u2019s controller input is not available in this window (only browser gamepads).'
-        : !status ? 'Waiting for the controller input to start (Cinema must have focus).'
+        : !status ? 'Starting…'
         : !status.ready ? 'Controller input could not start.'
         : `Steam Controllers: ${status.steam === 'raw' ? 'read directly by Cinema' : 'left to Windows / Steam'}${status.mapper === 'steam' ? ' (Steam is running)' : ''}. Motion: ${status.sensors ? 'on' : 'off'}.`, 'normal')]},
-        {heading: 'Devices', items: (devices.length ? devices.map(d => text(deviceLine(d), 'normal')) : [text('No controller reported.', 'normal')]).slice(0, 16)},
-        {items: [text('Hardware not verified: no controller, transport or Steam setup has been tested with this build. A Steam Controller read directly returns to its own mouse and keyboard mode when Cinema loses focus, closes or this module is turned off; if Cinema is killed, reconnect the controller to restore it.')]});
+        {heading: 'Devices', items: (devices.length ? devices.map(d => text(deviceLine(d), 'normal')) : [text('No controller reported.', 'normal')]).slice(0, 16)});
     }
     return {title: TITLES[screen], status: footer, sections};
   }
@@ -319,7 +311,7 @@ export async function mount(cinema) {
     cinema.timers.setTimeout(() => {   // the host restarts its session for motion first
       behaviour.calibration = {samples: [], until: (globalThis.performance?.now?.() ?? Date.now()) + 1000, finish: async (offset, family) => {
         apply();
-        if (!offset || !family) { message = family ? 'The controller moved or sent no gyro: try again.' : 'No controller with a gyro reported.'; render(); return; }
+        if (!offset || !family) { message = family ? 'It moved. Try again.' : 'No controller with a gyro reported.'; render(); return; }
         offsets = {...offsets, [family]: offset}; behaviour = new Behaviour(controller, settings, offsets, familyOf);
         try { await cinema.storage.set('offsets', offsets); message = 'Gyro calibrated.'; } catch (error) { message = 'The calibration could not be saved.'; }
         render();

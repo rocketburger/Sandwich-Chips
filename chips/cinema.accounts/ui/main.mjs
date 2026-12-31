@@ -13,32 +13,32 @@ const CONNECTION_TEXT = {connected: 'Connected', not_connected: 'Not connected',
 const OPERATION_TEXT = {'account.status': 'connection status', 'debrid.availability': 'availability check'};
 const ENTITLEMENT_TEXT = {premium: 'Premium', not_premium: 'Not premium (a free or expired account)', unknown: 'Not known'};
 const ATTEMPT_TEXT = {
-  verifying: 'Checking the key with the service…', saving: 'Saving the connection…', connected: 'Connected',
-  awaiting_token: 'Waiting for the token from the service (sign-in open in your browser)',
+  verifying: 'Checking…', saving: 'Saving the connection…', connected: 'Connected',
+  awaiting_token: 'Waiting for the token',
   rejected: {authentication_failed: 'The service did not accept this key. Check it and try again.',
              token_expired: 'This token has expired. Get a new one and try again.',
-             permission_denied: 'The service accepted the key but does not allow this account to be used (for example an unconfirmed account).'},
-  failed: {rate_limited: 'The service is busy (too many requests). Try again in a moment.', network: 'The service could not be reached. Check the connection and try again.',
-           service_error: 'The service had a problem. Try again later.', bad_response: 'The service gave an answer Cinema does not understand. Nothing was changed.',
+             permission_denied: 'The service accepted the key but not this account. It may be unconfirmed.'},
+  failed: {rate_limited: 'The service is busy (too many requests). Try again in a moment.', network: 'The service could not be reached.',
+           service_error: 'The service had a problem. Try again later.', bad_response: 'The service sent an unexpected answer.',
            save_failed: 'The key was accepted but could not be saved. Your previous connection, if any, is unchanged.',
-           stopped: 'Accounts & Services stopped before the key was saved. Nothing was changed.', internal: 'Something went wrong. Nothing was changed.'},
-  cancelled: 'Cancelled. Nothing was changed.',
+           stopped: 'Accounts & Services stopped before the key was saved. Nothing was changed.', internal: 'That didn’t work.'},
+  cancelled: 'Cancelled.',
   uncertain: 'The key may or may not have been saved. Choose Check now to see what Cinema has.',
 };
-const KEY_SHAPE = 'That does not look like an API key (letters, digits, - and _ only, 8 to 128 characters).';
+const KEY_SHAPE = 'That isn’t an API key.';
 const OUTCOME_TEXT = {
   invalid_key: KEY_SHAPE,
   already_pending: 'A connection is already being checked.', stopped: 'Accounts & Services is stopping. Nothing was changed.',
   unsupported: 'This connection cannot be made here.', nothing_pending: 'Nothing was being connected.',
-  disconnected: 'Disconnected. Cinema no longer keeps the key.', not_connected: 'There was no connection to remove.',
+  disconnected: 'Disconnected.', not_connected: 'There was no connection to remove.',
   failed: 'The key could not be removed just now. Check now to see what Cinema has.', already_checking: 'Already checking.',
-  browser_opened: 'Opened in your browser. Approve Cinema there, then paste the token it shows.',
-  not_registered: 'Sign-in is not available in this Cinema yet (its own app is not registered with the service). Paste a token instead.',
+  browser_opened: 'Approve Cinema in your browser, then paste the token.',
+  not_registered: 'Paste a token instead.',
 };
 // What each of this module's providers' credentials is called, its length, and what the connection is used for.
 const API_KEY = {noun: 'API key', maxLength: 256, entitlement: true,
-  lead: label => `Paste the API key from your ${label} account page. Cinema checks it with ${label}, keeps it encrypted for your Windows account, and never shows it again.`,
-  invalid: KEY_SHAPE, expired: 'The saved key no longer works. Connect again with a new key, or disconnect.',
+  lead: label => `Paste the API key from your ${label} account page. It is stored encrypted.`,
+  invalid: KEY_SHAPE, expired: 'Connect again with a new key.',
   usedBy: 'Cinema\'s video extensions, to check what is cached and to play; an add-on only where you turn that on below. Otherwise add-ons keep their own accounts',
   disconnect: label => `Cinema removes the API key it keeps. Nothing changes at ${label}. Cinema's video extensions can no longer check or play through it, and add-ons you set to use it stop doing so; add-ons with their own ${label} login keep it.`};
 // 0.17.0: a sign-in this module kept for a service that is an extension of its own now (the module's retired.py). It is only
@@ -63,7 +63,7 @@ function attemptText(attempt) {
   if (!attempt || attempt.state === 'idle') return '';
   const said = ATTEMPT_TEXT[attempt.state];
   if (typeof said === 'string') return said;
-  return (said && said[attempt.code]) || (attempt.state === 'rejected' ? 'The service did not accept this key.' : 'That did not work. Nothing was changed.');
+  return (said && said[attempt.code]) || (attempt.state === 'rejected' ? 'The service did not accept this key.' : 'That didn’t work.');
 }
 function attemptDetail(attempt) {
   const d = attempt && typeof attempt.detail === 'object' ? attempt.detail : null;
@@ -84,9 +84,9 @@ export function accountFacts(view) {
   return facts;
 }
 export function statusFacts(answer, failed = false) {
-  if (failed || !answer) return [{label: 'Status', value: 'Unknown: it could not be read just now'}];
-  const said = {off: 'Off: turn it on to see its status', not_running: 'Not running just now', replaced: 'It was restarted: refresh to read its status again',
-    busy: 'Busy: refresh to try again', unknown: 'Unknown: it could not be read just now'};
+  if (failed || !answer) return [{label: 'Status', value: 'Unknown'}];
+  const said = {off: 'Off', not_running: 'Not running just now', replaced: 'Refresh to load',
+    busy: 'Busy', unknown: 'Unknown'};
   if (answer.state !== 'ok' || !answer.status) return [{label: 'Status', value: said[answer.state] || said.unknown}];
   const s = answer.status, facts = [];
   if (s.foundation_only === false) facts.push({label: 'Stage', value: 'Accounts can be connected below. Cinema\'s video extensions use them; an add-on only where you turn that on'});
@@ -98,13 +98,13 @@ export function statusFacts(answer, failed = false) {
     facts.push({label: name, value: `${CONNECTION_TEXT[p.connection] || CONNECTION_TEXT.unknown} · ${ops.length ? `offers ${ops.join(', ')}` : 'offers nothing yet'}`});
   }
   if (s.history_writes === false) facts.push({label: 'History', value: 'No connected service here takes what you watch'});
-  else if (s.history_writes === true) facts.push({label: 'History', value: 'Only what you finish, only to the trackers you choose'});
+  else if (s.history_writes === true) facts.push({label: 'History', value: 'Only what you finish, to trackers you choose'});
   return facts;
 }
 export function actionProblem(answer) {
-  const said = {off: 'Accounts & Services is off. Turn it on to connect an account.', not_running: 'Accounts & Services is not running just now.',
+  const said = {off: 'Accounts & Services is off. Turn it on to connect an account.', not_running: 'Accounts & Services is not running.',
     replaced: 'Accounts & Services was restarted. Open it again.', busy: 'Accounts & Services is busy. Try again.',
-    unknown: 'Accounts & Services did not answer just now. Nothing was changed.'};
+    unknown: 'No answer. Try again.'};
   if (!answer || typeof answer !== 'object') return said.unknown;
   return answer.state === 'ok' ? '' : (said[answer.state] || said.unknown);
 }
@@ -116,7 +116,7 @@ export function surfaceOf(s) {
   const entry = s.providers?.find(p => p.provider === s.provider) || null, view = entry?.view || null, label = entry?.label || 'Account', cred = credentialFor(s.provider);
   if (s.screen === 'key') return {title: `${label} ${cred.noun}`, lead: s.error || cred.lead(label), sections: [{items: [
     {kind: 'secret', id: 'key', label: `${label} ${cred.noun}`, max: cred.maxLength, submit: 'connect'},
-    act('connect', 'Connect', `Checks the ${cred.noun}, then saves it`, 'primary'), act('key-cancel', 'Cancel', 'Nothing is sent')]}]};
+    act('connect', 'Connect', ``, 'primary'), act('key-cancel', 'Cancel', 'Nothing is sent')]}]};
   if (s.screen === 'confirm') return {title: `Disconnect ${label}?`, lead: cred.disconnect(label), sections: [{items: [
     act('confirm', 'Disconnect', `Removes the ${cred.noun} from Cinema`, 'danger'), act('keep', 'Keep the connection')]}]};
   if (s.screen === 'account') {
@@ -129,14 +129,14 @@ export function surfaceOf(s) {
     }
     const connecting = view.attempt.state === 'verifying' || view.attempt.state === 'saving';
     if (view.attempt.state === 'awaiting_token') {
-      return {title: label, lead: `${label} is open in your browser. Approve Cinema there; ${label} then shows a token. Paste it here: Cinema checks who it belongs to before keeping it. Cinema waits up to 10 minutes.`,
-        sections: [{items: [...items, act('key', `Paste the token from ${label}`, 'Checks it, then saves it', 'primary'), act('cancel', 'Cancel', 'Stops waiting; nothing is kept'), act('back', 'Back')]}]};
+      return {title: label, lead: `Approve Cinema in your browser, then paste the token here.`,
+        sections: [{items: [...items, act('key', `Paste the token from ${label}`, 'Checks it, then saves it', 'primary'), act('cancel', 'Cancel', ''), act('back', 'Back')]}]};
     }
     const timedOut = view.attempt.state === 'cancelled' && view.attempt.code === 'timed_out' && !lead
-      ? 'The sign-in waited 10 minutes without a token, so Cinema stopped waiting. Nothing was kept. Sign in again when you are ready.' : '';
-    if (connecting) items.push(act('cancel', 'Cancel connecting', 'Stops before the key is saved'));
+      ? 'The sign-in timed out.' : '';
+    if (connecting) items.push(act('cancel', 'Cancel connecting', ''));
     else {
-      if (entry?.sign_in) items.push(act('authorize', view.connection === 'connected' ? `Sign in to ${label} again` : `Sign in with ${label}`, `Opens ${label} in your browser to approve Cinema`));
+      if (entry?.sign_in) items.push(act('authorize', view.connection === 'connected' ? `Sign in to ${label} again` : `Sign in with ${label}`, ``));
       items.push(act('key', view.connection === 'not_connected' ? `Connect with an ${cred.noun}` : `Use another ${cred.noun}`, entry?.sign_in ? 'If you already have one' : '',
         view.connection === 'not_connected' ? 'primary' : 'normal'));
     }
@@ -151,7 +151,6 @@ export function surfaceOf(s) {
   else if (s.problem && !(s.providers || []).length) connections.push(text(s.problem, 'warning'));
   else if (!(s.providers || []).length) connections.push(text('No account can be connected here yet.', 'muted'));
   else connections.push({kind: 'list', id: 'providers', items: s.providers.map(p => ({id: p.provider, title: p.label, subtitle: p.view ? connectionText(p.view) : (p.problem || 'Not known')}))});
-  connections.push(text('Cinema keeps these connections for you. Its video extensions use them; an add-on uses one only where you turn that on.', 'muted'));
   return {sections: [{heading: 'Status', items: status}, {heading: 'Connections', items: connections}]};
 }
 

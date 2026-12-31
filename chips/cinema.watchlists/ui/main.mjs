@@ -22,29 +22,29 @@ const UPCOMING_FROM = ['current'];    // the account lists whose airing titles U
 const SEASONS_FROM = ['completed'];
 const COMPLETED_PAGES = 5;
 // Following (2026-11-17, moved from the page core's "Manage following" screen): every local follow, to open or stop.
-export const STOP_NOTE = 'Only the follow on this device goes. Your lists on any list service, your tracking choice, where you stopped watching and the episodes you watched stay as they are.';
+export const STOP_NOTE = 'Your lists and history stay.';
 // A connection a read may be tried with: "connected", or "unknown" (a stored connection not verified since Cinema
 // started; never the same as not connected). The read's own answer then decides.
 export const usableConnection = connection => connection === 'connected' || connection === 'unknown';
 const LIST_PROBLEM = {
-  not_connected: s => `${s} is not connected. Connect it in its own settings (Settings › Extensions).`,
-  needs_attention: s => `${s}'s saved sign-in no longer works. Check it in its own settings (Settings › Extensions).`,
-  accounts_off: () => 'Accounts & Services is off, so your list could not be read.',
-  not_available: s => `${s} has no connection available in Cinema.`,
-  timed_out: s => `${s} took too long to answer. Try again.`,
-  busy: () => 'Accounts & Services is busy. Try again in a moment.',
+  not_connected: s => `${s} is not connected.`,
+  needs_attention: s => `Sign in to ${s} again.`,
+  accounts_off: () => 'Accounts & Services is off.',
+  not_available: s => `${s} is not available.`,
+  timed_out: s => `${s} didn’t answer.`,
+  busy: () => 'Busy. Try again.',
   cancelled: () => 'The read was cancelled.',
-  provider_failed: s => `${s} could not give your list just now (a network problem, a rate limit or a sign-in that no longer works).`,
+  provider_failed: s => `Couldn’t load your ${s} list.`,
 };
 // Why an account list was NOT read: said as what happened, never as an empty list.
 export function listProblemText(serviceLabel, code) {
   const s = serviceLabel || 'The service';
-  return (LIST_PROBLEM[code] || (x => `Your ${x} list could not be read just now.`))(s);
+  return (LIST_PROBLEM[code] || (x => `Couldn’t load your ${x} list.`))(s);
 }
 // A list kept from the last read, while the service cannot be reached (0.17.0).
-export const keptText = (s, at) => `${s} could not be reached just now. This is your list as read ${new Date(at * 1000).toLocaleString('en-US', {month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit'})}, with what you finished here since.`;
+export const keptText = (s, at) => `Offline. From ${new Date(at * 1000).toLocaleString('en-US', {month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit'})}.`;
 const SYNC_WORD = {pending: 'waiting to sync', sending: 'syncing', retry: 'sync will try again', unconfirmed: 'checking the sync', gap: 'waiting for the episodes before it',
-  waiting: 'not aired yet on the list', review: 'sync needs your choice (Sync)'};
+  waiting: 'not aired yet on the list', review: 'needs your choice'};
 export function listCaption(entry, serviceLabel) {
   const remote = `${serviceLabel}: ${entry.progress}${entry.total ? ' of ' + entry.total : ''} watched`;
   // 0.17.0: what waits to be sent for this title, said beside the service's own count (never merged into it).
@@ -66,7 +66,7 @@ export function listSource(section, service) {
   if (section === 'following') return 'Followed on this device';
   const kind = (service?.kinds || [])[0];
   const account = service && usableConnection(service.connection) ? [service.label, KIND_WORDS[kind] || kind].filter(Boolean).join(' ') : '';
-  if (LOCAL_SECTIONS.includes(section)) return account ? `${account} and series followed on this device` : 'Series followed on this device';
+  if (LOCAL_SECTIONS.includes(section)) return account || 'On this device';
   return account || null;
 }
 
@@ -95,17 +95,17 @@ export function furthest(account, local) {
 export function continueTile(entry, row, serviceLabel, followed = false) {
   const base = {title: entry.title || 'Untitled', meta: [entry.format, entry.year].filter(Boolean).join(' · ') || null, art: entry.poster || null,
     ids: entry.media?.ids || null};
-  const count = listCaption(entry, serviceLabel) + (followed && entry.local == null ? ' · also followed on this device' : '');
+  const count = listCaption(entry, serviceLabel);
   const state = row?.state;
-  if (state === 'next_aired') return {...base, badge: `Episode ${row.episode}`, subtitle: `Next to watch${row.returning ? ' (next part)' : ''} · ${count}`, row, open: 'next'};
+  if (state === 'next_aired') return {...base, badge: `Episode ${row.episode}`, subtitle: `${row.returning ? 'Next part · ' : ''}${count}`, row, open: 'next'};
   if (state === 'upcoming') return {...base, badge: `Episode ${row.episode}`, subtitle: `${row.at ? 'Airs ' + day(row.at) : 'Not aired yet'} · ${count}`};
-  if (state === 'caught_up') return {...base, badge: 'Caught up', subtitle: `No next episode yet · ${count}`};
-  const why = state === 'uncertain' && row.reason ? row.reason.replace(/\.$/, '') : 'What comes next was not read just now';
-  return {...base, badge: 'Next episode unknown', subtitle: `${why} · ${count}`};
+  if (state === 'caught_up') return {...base, badge: 'Caught up', subtitle: count};
+  const why = state === 'uncertain' && row.reason ? 'Choose what’s next' : '';
+  return {...base, badge: 'Next episode unknown', subtitle: [why, count].filter(Boolean).join(' · ')};
 }
 // A series followed on this device that is not on the account's list: its next aired episode.
 export const followedTile = row => ({title: row.label || 'Untitled', badge: `Episode ${row.episode}`,
-  subtitle: `Next to watch${row.part && row.part !== row.label ? ' · ' + row.part : ''} · Followed on this device`, row, open: 'next'});
+  subtitle: row.part && row.part !== row.label ? row.part : '', row, open: 'next'});
 // Upcoming's words (0.13.2, 2026-11-24, user report: the Upcoming labels were hard to read). A tile's title is the
 // title alone (no badge: the skin joins a badge into the title line, which wrapped), and ONE short caption says what
 // and when: "Episode 10 · Sun, Nov 29", "Season premiere · April 2027", "Film · Date not announced". The date is the
@@ -162,15 +162,15 @@ const MOVE = {planning: 'planned', paused: 'on hold', dropped: 'dropped', comple
 const plural = (n, one, many = one + 's') => `${n} ${n === 1 ? one : many}`;
 const runs = numbers => { const out = [];for (const n of numbers) { const last = out.at(-1);if (last && n === last[1] + 1) last[1] = n;else out.push([n, n]); }
   return out.map(([a, b]) => a === b ? `${a}` : `${a}–${b}`).join(', '); };
-export const promise = s => `When this is on, each episode you finish in Cinema from then on raises that title's episode count on your ${s} list. Only for titles whose Tracking is ${s}: your choice on the title, or for its kind in that extension\u2019s settings. A title that is not on your list is added as Watching. A planned, on hold, dropped or completed title changes only after you say so. Scores, dates and notes are never touched, and a count is never lowered.`;
+export const promise = s => `Episodes you finish are counted on your ${s} list, for titles tracked with ${s}. New titles are added as Watching. Planned, on hold, dropped and completed titles ask first. Counts are never lowered.`;
 // 0.18.0: a tracker that keeps plays: one play per viewing, nothing earlier.
-export const playsPromise = s => `When this is on, each film or episode you finish in Cinema from then on is added to your ${s} history once, at the time you finished it. Only for titles whose Tracking is ${s}: your choice on the title, or for its kind in that extension\u2019s settings. Nothing you watched before is added, and nothing on ${s} is changed or removed.`;
+export const playsPromise = s => `What you finish from now on is added to your ${s} history, for titles tracked with ${s}. Nothing on ${s} is changed or removed.`;
 const STATE = {held: 'Held', pending: 'Waiting', sending: 'Sending', retry: 'Will try again', unconfirmed: 'Checking', gap: 'Waiting', waiting: 'Not aired yet', review: 'Your choice'};
 const WHY = {
-  not_chosen: s => `Its tracking no longer goes to ${s}, so it is not sent`,
-  gap: () => 'An earlier episode was not finished here, so nothing in between is marked watched',
-  not_aired: s => `${s} has not listed it as aired yet`, unconfirmed: s => `${s} did not confirm it; it is checked before anything is sent again`,
-  changed: s => `The entry changed on ${s} since you saw it`, edited_after: s => `You changed this entry on ${s} after you watched it`,
+  not_chosen: s => `Not tracked on ${s}`,
+  gap: () => 'An earlier episode isn’t finished',
+  not_aired: s => `Not aired on ${s} yet`, unconfirmed: s => `Not confirmed by ${s} yet`,
+  changed: s => `Changed on ${s}`, edited_after: s => `You changed it on ${s}`,
   status: s => `It is not on Watching on ${s}`, numbering: s => `The episode number does not fit the ${s} entry`,
   not_found: s => `${s} no longer has this title`, rejected: s => `${s} did not accept it`};
 // What the user may choose for one waiting title.
@@ -178,7 +178,7 @@ export function waitingActions(w, model = 'progress') {
   const out = [];
   if (w.state === 'held') return [['discard', 'Do not send it']];
   // A play whose answer was lost is only ever added again by the user: it may be there already.
-  if (model === 'history') return [...(w.state === 'review' && w.reason === 'unconfirmed' ? [['retry', 'Look for it again'], ['send', 'Add it again (it may then be there twice)']]
+  if (model === 'history') return [...(w.state === 'review' && w.reason === 'unconfirmed' ? [['retry', 'Look for it again'], ['send', 'Add it again (may appear twice)']]
     : [['retry', 'Try again now']]), ['discard', 'Do not send it']];
   if (w.state === 'review' && w.reason === 'status') out.push(['start', 'Move it to Watching and send']);
   if (w.state === 'review' && ['edited_after', 'changed'].includes(w.reason)) out.push(['send', 'Send it anyway']);
@@ -186,37 +186,37 @@ export function waitingActions(w, model = 'progress') {
   return [...out, ['discard', 'Do not send it']];
 }
 const SKIPPED = {
-  mapping: s => `No certain ${s} entry: the video extension did not state one, and Cinema does not guess from titles`,
-  series_unknown: () => 'Which series it belongs to is not known, so your tracking choice for it is not either',
+  mapping: s => `No certain ${s} match`,
+  series_unknown: () => 'Series not known',
   no_opt_in: s => `Tracking is not set to ${s} for it`, excluded: () => 'Tracking is set to None for it', other_destination: () => 'Its tracking goes to another service',
-  no_completion: () => 'Started here, never finished', gap: () => 'An earlier episode is missing, so the ones between would be marked watched',
+  no_completion: () => 'Started here, never finished', gap: () => 'An earlier episode is missing',
   up_to_date: s => `${s} already has it`, queued: () => 'Already waiting to be sent', reset: s => `You set it back on ${s} after watching it here`,
   numbering: s => `The episode numbers do not fit the ${s} entry`, not_found: s => `${s} does not have it`};
 const CAUTION = {edited_after: s => `changed on ${s} after you watched it`, no_date: () => 'watched at an unknown time', status: (s, r) => `${MOVE[r.status] || r.status} on ${s}: moves to Watching`};
 const PROBLEM = {
-  account_changed: s => `Another ${s} account is connected now, so nothing was done.`, preview_gone: () => 'That preview is no longer current. Look again.',
-  not_connected: s => `${s} is not connected. Connect it in its own settings (Settings › Extensions).`,
-  needs_attention: s => `${s}'s saved sign-in no longer works. Sign in again in its own settings (Settings › Extensions).`,
-  accounts_off: () => 'Accounts & Services is off.', rate_limited: s => `${s} asked Cinema to wait. Try again in a few minutes.`, network: s => `${s} could not be reached.`,
-  not_supported: () => 'Accounts & Services needs its update for this.', not_found: () => 'That title is no longer waiting.'};
-const problemOf = (code, s) => (PROBLEM[code] || (() => 'That could not be done just now.'))(s);
+  account_changed: s => `Another ${s} account is connected.`, preview_gone: () => 'This changed. Look again.',
+  not_connected: s => `${s} is not connected.`,
+  needs_attention: s => `Sign in to ${s} again.`,
+  accounts_off: () => 'Accounts & Services is off.', rate_limited: s => `${s} is busy. Try again soon.`, network: s => `${s} could not be reached.`,
+  not_supported: () => 'Accounts & Services needs an update.', not_found: () => 'That title is no longer waiting.'};
+const problemOf = (code, s) => (PROBLEM[code] || (() => 'That didn’t work.'))(s);
 const clock = at => new Date(at * 1000).toLocaleString('en-US', {month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit'});
 // One line on where the sync stands: off, reconnect, another account, waiting, trying again, or everything sent.
 const HELD_BY = {off: s => `${s} is turned off.`, not_installed: s => `${s} is not installed.`, ambiguous: s => `Two extensions say they are ${s}, so neither is used.`,
   read_only: s => `${s} can only be read as it is set up now.`, not_running: s => `${s} is not answering just now.`};
 export function syncStanding(v) {
   const s = v.label, n = plural(v.total, v.model === 'history' ? 'viewing' : 'title');
-  if (HELD_BY[v.standing]) return {tone: v.on ? 'warning' : 'muted', text: `${HELD_BY[v.standing](s)}${v.total ? ` ${n} waiting; nothing is sent meanwhile.` : ' Nothing is sent.'}`};
+  if (HELD_BY[v.standing]) return {tone: v.on ? 'warning' : 'muted', text: `${HELD_BY[v.standing](s)}${v.total ? ` ${n} waiting.` : ' Nothing is sent.'}`};
   if (['not_connected', 'needs_attention', 'accounts_off', 'not_available'].includes(v.connection) || (v.code && !v.other_account))
-    return {tone: v.on ? 'warning' : 'muted', text: `${problemOf(PROBLEM[v.connection] ? v.connection : v.code || 'not_connected', s)}${v.total ? ` ${n} waiting; nothing is lost.` : ''}`};
-  if (v.other_account) return {tone: 'warning', text: `Another ${s} account is connected than the one you turned sync on for. Nothing is sent to it.${v.total ? ` ${n} waiting for the first account.` : ''}`};
-  if (!v.on) return {tone: 'muted', text: v.total ? `Off. ${n} waiting; nothing is sent while it is off.` : 'Off. Nothing is sent.'};
-  if (v.problem === 'queue_full') return {tone: 'warning', text: 'Too many episodes are waiting. New ones are not added until some are sent or removed; you can add them later under Earlier episodes.'};
-  if (v.problem) return {tone: 'warning', text: 'What is waiting could not be saved on this device just now. Cinema keeps trying while it is open.'};
+    return {tone: v.on ? 'warning' : 'muted', text: `${problemOf(PROBLEM[v.connection] ? v.connection : v.code || 'not_connected', s)}${v.total ? ` ${n} waiting.` : ''}`};
+  if (v.other_account) return {tone: 'warning', text: `Another ${s} account is connected. Nothing is sent to it.${v.total ? ` ${n} waiting for the first account.` : ''}`};
+  if (!v.on) return {tone: 'muted', text: v.total ? `Off. ${n} waiting.` : 'Off. Nothing is sent.'};
+  if (v.problem === 'queue_full') return {tone: 'warning', text: 'Too many waiting. Send or remove some.'};
+  if (v.problem) return {tone: 'warning', text: 'Couldn’t save what’s waiting.'};
   if (v.hold) return {tone: 'warning', text: `${v.hold.reason === 'rate_limited' ? `${s} asked Cinema to wait` : `${s} could not be reached`}. ${n} waiting; trying again ${clock(v.hold.until)}.`};
   const asks = v.waiting.filter(w => w.state === 'review').length;
   if (asks) return {tone: 'warning', text: `On. ${plural(asks, v.model === 'history' ? 'viewing' : 'title')} ${asks === 1 ? 'needs' : 'need'} your choice below.`};
-  return v.total ? {tone: 'normal', text: `On. ${n} waiting.`} : {tone: 'success', text: v.model === 'history' ? 'On. Everything finished since was sent.' : 'On. Everything finished since is on your list.'};
+  return v.total ? {tone: 'normal', text: `On. ${n} waiting.`} : {tone: 'success', text: v.model === 'history' ? 'Up to date.' : 'Up to date.'};
 }
 // What one waiting row is about: the episodes of a title, or the one viewing.
 const code = x => x.episode == null ? null : x.season == null ? `episode ${x.episode}` : `season ${x.season} episode ${x.episode}`;
@@ -224,7 +224,7 @@ const upper = t => t[0].toUpperCase() + t.slice(1);
 const about = (v, x) => v.model === 'history' ? [code(x) && upper(code(x)), `Watched ${clock(x.at)}`].filter(Boolean).join(' · ') : `Episode ${runs(x.episodes)}`;
 export function syncSections(v, picks = new Set(), asked = null) {
   if (!v) return [];
-  if (!v.service) return [{items: [{kind: 'text', text: 'No installed tracker can take what you finish. Install one in Settings › Chips, connect it in its own settings, then choose it in the settings of the extension you watch with (Tracking).', tone: 'muted'}]}];
+  if (!v.service) return [{items: [{kind: 'text', text: 'No tracker installed.', tone: 'muted'}]}];
   const s = v.label, act = (id, label, more = {}) => ({kind: 'action', id: 'y.' + id, label, ...more}), out = [], standing = syncStanding(v);
   const usable = usableConnection(v.connection) && !v.code && !HELD_BY[v.standing];
   if (v.services?.length > 1) out.push({heading: 'Tracker', items: v.services.map(x => act('svc.' + x.id, x.label, {tone: x.id === v.service ? 'primary' : 'normal'}))});
@@ -237,26 +237,26 @@ export function syncSections(v, picks = new Set(), asked = null) {
     ...waitingActions(w, v.model).map(([id, label]) => act('item.' + id, label, {tone: id === 'discard' ? 'danger' : 'normal'})), act('item.back', 'Leave it as it is')]});
   if (v.waiting.length) out.push({heading: 'Waiting', items: [{kind: 'list', id: 'y.waiting', layout: 'rows', items: v.waiting.map(x => ({id: 'm' + x.media, title: x.title,
     badge: STATE[x.state] || 'Waiting', subtitle: `${about(v, x)}${WHY[x.reason] ? ' · ' + WHY[x.reason](s) : ''}`}))}]});
-  if (v.others) out.push({items: [{kind: 'text', text: `${plural(v.others, v.model === 'history' ? 'viewing' : 'title')} waiting for another ${s} account. Kept for it, never sent to this one.`, tone: 'muted'}, act('discard_others', 'Forget them', {tone: 'danger'})]});
+  if (v.others) out.push({items: [{kind: 'text', text: `${plural(v.others, v.model === 'history' ? 'viewing' : 'title')} waiting for another ${s} account.`, tone: 'muted'}, act('discard_others', 'Forget them', {tone: 'danger'})]});
   if (v.model !== 'history' && v.on && !v.other_account) out.push(earlier(v, picks, s, act, usable));
   if (v.recent.length) out.push({heading: 'Sent', items: [{kind: 'facts', rows: v.recent.map(r => ({label: r.title || 'Untitled', value: v.model === 'history' ? about(v, r) : `Episode ${r.progress} · ${clock(r.at)}`}))}]});
   return out;
 }
 function earlier(v, picks, s, act, usable) {
   const p = v.preview, heading = 'Earlier episodes';
-  if (!p) return {heading, items: [{kind: 'text', text: `Episodes you finished in Cinema before, or that were never sent. Look first: nothing is sent until you choose titles and confirm.`, tone: 'muted'},
+  if (!p) return {heading, items: [{kind: 'text', text: `Episodes not sent yet.`, tone: 'muted'},
     act('preview', 'Look for earlier episodes', {disabled: !usable})]};
-  if (p.state === 'running') return {heading, items: [{kind: 'text', text: `Comparing what you finished here with your ${s} list…`, tone: 'muted'}, act('close_preview', 'Stop looking')]};
+  if (p.state === 'running') return {heading, items: [{kind: 'text', text: `Comparing…`, tone: 'muted'}, act('close_preview', 'Stop looking')]};
   if (p.state === 'failed') return {heading, items: [{kind: 'text', text: problemOf(p.code, s), tone: 'warning'}, act('preview', 'Look again', {disabled: !usable})]};
   const counts = new Map();for (const x of p.skipped) counts.set(x.reason, [...(counts.get(x.reason) || []), x.title]);
   const names = list => list.slice(0, 4).join(', ') + (list.length > 4 ? ` and ${list.length - 4} more` : '');
   return {heading, items: [
-    {kind: 'text', text: p.rows.length ? 'Choose the titles to send. Marked ones will be sent; the others stay as they are.' : 'Nothing earlier can be sent.', tone: 'muted'},
+    {kind: 'text', text: p.rows.length ? 'Choose what to send.' : 'Nothing to send.', tone: 'muted'},
     ...(p.rows.length ? [act('apply', `Send ${plural(picks.size, 'title')}`, {tone: 'primary', disabled: !picks.size || !usable}),
       {kind: 'list', id: 'y.rows', layout: 'rows', items: p.rows.map(r => ({id: r.id, title: r.title, current: picks.has(r.id), badge: picks.has(r.id) ? 'Send' : 'Leave',
         subtitle: [r.listed ? `${s}: ${r.frm} → ${r.to}` : `Adds it as Watching at episode ${r.to}`, ...r.cautions.map(c => CAUTION[c]?.(s, r)).filter(Boolean),
           r.later ? `${plural(r.later, 'later episode')} stay${r.later === 1 ? 's' : ''} out` : ''].filter(Boolean).join(' · ')}))}] : []),
-    ...(p.more ? [{kind: 'text', text: `${p.more} more after these: send them, then look again.`, tone: 'muted'}] : []),
+    ...(p.more ? [{kind: 'text', text: `${p.more} more after these.`, tone: 'muted'}] : []),
     ...(counts.size ? [{kind: 'facts', rows: [...counts].map(([reason, titles]) => ({label: `Left out: ${titles.length}`, value: `${(SKIPPED[reason] || (() => reason))(s)}: ${names(titles)}`}))}] : []),
     act('close_preview', 'Close')]};
 }
@@ -295,7 +295,7 @@ export class ListsScreen {
     let answer;
     try { answer = await this.sync({...(this.tracker || st.service ? {service: this.tracker || st.service} : {}), ...args}); } catch (error) { answer = {ok: false, message: error.message}; }
     if (!mine()) return;
-    st.loading = false;st.message = answer?.ok ? '' : answer?.message || 'Sync could not be read just now.';
+    st.loading = false;st.message = answer?.ok ? '' : answer?.message || 'Couldn’t load sync.';
     if (answer?.ok) {
       this.view = answer.value;
       const p = this.view.preview;
@@ -343,11 +343,11 @@ export class ListsScreen {
       if (want.section === 'following') {
         const r = await this.lists.read('followed', {page: want.page});
         if (!current()) return;
-        items = (r.items || []).map(f => ({title: f.label || 'Untitled', subtitle: f.available ? `Opens in ${f.provider_label || 'its video extension'}` : 'Its video extension is off or not installed',
+        items = (r.items || []).map(f => ({title: f.label || 'Untitled', subtitle: f.available ? `Opens in ${f.provider_label || 'its video extension'}` : 'Off',
           follow: f}));
         hasNext = (r.page || 1) < (r.pages || 1);
-        if (!items.length && !more) message = 'You follow no series on this device. Follow one from its card.';
-        else if (!more) message = `${r.total} ${r.total === 1 ? 'series' : 'series'} on this device. Choose one to open it or stop following it.`;
+        if (!items.length && !more) message = 'You’re not following anything.';
+        else if (!more) message = `${r.total} ${r.total === 1 ? 'series' : 'series'}`;
       } else if (want.section === 'current') {
         // Continue watching (0.12.0): the account's list as poster tiles, each saying what comes next for it (the
         // account's next episode, or this device's when it is further along), then the series followed on this device
@@ -380,12 +380,12 @@ export class ListsScreen {
         const missing = (next.account.account?.failed || []).map(f => SECTION_LABEL[f.status] || f.status);
         const nextProblem = asked && readState !== 'ok' && !more ? (readState === 'partial'
           ? `Only part of your ${service.label} list could be read: ${missing.join(' and ')} could not be read. ${listProblemText(service.label, next.account.account.code)}`
-          : `What comes next could not be read: ${next.account.error || listProblemText(service.label, next.account.account?.code)}`) : '';
+          : `${next.account.error || listProblemText(service.label, next.account.account?.code)}`) : '';
         const empty = asked ? (page.state === 'ok' ? 'Nothing on this list.' : '') : localRows.length ? ''
-          : service ? `Nothing to continue: you follow no series on this device. Connect ${service.label} in its own settings (Settings › Extensions) to see your list.`
-            : 'Nothing to continue: you follow no series on this device.';
+          : service ? `Nothing to continue. ${service.label} is not connected.`
+            : 'Nothing to continue.';
         message = [page?.kept && !more ? keptText(service.label, page.kept) : '', !items.length && !more ? empty : '', asked && page.state !== 'ok' ? (page.error || listProblemText(service.label, page.code)) : '', nextProblem,
-          uncertain && !more ? `For ${uncertain} of your list's titles, what comes next could not be placed exactly (not guessed).` : '',
+          uncertain && !more ? `${uncertain} titles need your choice of what’s next.` : '',
           !more ? next.local.error || '' : ''].filter(Boolean).join(' ');
       } else if (want.section === 'upcoming') {
         // Upcoming (0.12.0): every title on Continue watching and Plan to watch that still airs, with its next episode
@@ -427,14 +427,14 @@ export class ListsScreen {
         const failed = Object.entries(read_).map(([s, pages]) => [s, pages.find(p => p.state !== 'ok')]).filter(([, p]) => p);
         const firstOnly = current1?.state === 'ok' && current1.has_next;
         const doneMore = done.length === COMPLETED_PAGES && done.at(-1)?.state === 'ok' && done.at(-1).has_next;
-        message = [current1?.kept ? keptText(service.label, current1.kept) : '', !items.length ? (asked && !failed.length ? 'Nothing still to air: no new episode of what you are watching, no new season of what you completed, and nothing announced for the series you follow on this device.'
-          : 'Nothing announced for the series you follow on this device.') : '',
+        message = [current1?.kept ? keptText(service.label, current1.kept) : '', !items.length ? (asked && !failed.length ? 'Nothing coming up.'
+          : 'Nothing announced.') : '',
         failed.length ? `${failed.map(([s]) => SECTION_LABEL[s]).join(' and ')} could not be read: ${failed[0][1].error || listProblemText(service.label, failed[0][1].code)}` : '',
         firstOnly ? 'Only the first page of Continue watching was read.' : '',
         doneMore ? `New seasons were looked for in the first ${COMPLETED_PAGES * 50} titles of Completed only.` : '', local.error || ''].filter(Boolean).join(' ');
       } else if (!service || !usableConnection(service.connection)) {
-        message = service ? `Connect ${service.label} in its own settings (Settings › Extensions) to see this list. Connecting only reads it: nothing is tracked or sent.`
-          : 'No list service can be read yet.';
+        message = service ? `${service.label} is not connected.`
+          : 'No list connected.';
       } else {
         const r = await this.lists.read('list', {service: service.id, kind: (service.kinds || [])[0] || null, status: want.section, page: want.page});
         if (!current()) return;
@@ -504,11 +504,11 @@ export class ListsScreen {
 // What a continuity item says and what choosing it does. Only an aired next episode opens an episode (then its sources:
 // never a play); an upcoming, uncertain or caught-up work opens its title to browse; a work that could not be read does
 // nothing.
-const UNREAD = {provider_unavailable: provider => `${provider || 'Its video extension'} is off or not available.`,
-  not_read: () => 'Not read in time; shown again next time.', timed_out: () => 'Not read in time; shown again next time.',
-  cancelled: () => 'Not read in time; shown again next time.',
-  busy: () => 'Cinema was busy reading other series; shown again next time.',
-  provider_changed: () => 'Its video extension changed while it was read; shown again next time.'};
+const UNREAD = {provider_unavailable: provider => `${provider || 'Its video extension'} is off.`,
+  not_read: () => 'Couldn’t load.', timed_out: () => 'Couldn’t load.',
+  cancelled: () => 'Couldn’t load.',
+  busy: () => 'Couldn’t load.',
+  provider_changed: () => 'Couldn’t load.'};
 // Tiles of providers that are no longer registered, marked at once from the `following` answer (no provider is asked).
 export function markGone(items, providers) {
   const present = new Set(providers || []);
@@ -523,16 +523,18 @@ const clockOf = ms => { const s = Math.floor(ms / 1000), h = Math.floor(s / 3600
 export const resumeRow = item => ({...item, installment: item.resume.installment, ids: item.resume.ids || item.ids, episode: item.resume.episode,
   episode_ids: undefined, episodeLocator: undefined});
 export function upNextText(item) {
-  const part = item.part && item.part !== item.label ? ` · ${item.part}` : '';
-  const from = item.stale ? ' (from earlier)' : '';
+  // The part without the series' own name before it: 'Lantern Road Season 2' under Lantern Road is 'Season 2'.
+  const own = item.part && item.part !== item.label ? item.part : '', lead = item.label || '';
+  const part = lead && own.startsWith(lead) ? own.slice(lead.length).replace(/^[\s:\u2013\u2014-]+/, '') || own : own;
+  const from = item.stale ? '(from earlier)' : '', say = (...words) => words.filter(Boolean).join(' · ') + (from ? ` ${from}` : '');
   const title = item.label || 'Untitled';
   if (inProgress(item)) return {title, badge: `Episode ${item.resume.episode}`,
     // A point only when Cinema states one (a Play starts there); else it is said as in progress, never "Resume".
-    line: `${Number.isInteger(item.resume.position_ms) ? 'Resume from ' + clockOf(item.resume.position_ms) : 'Episode in progress'}${from}`, action: 'resume'};
-  if (item.state === 'next_aired') return {title, badge: `Episode ${item.episode}`, line: `Next to watch${part}${from}`, action: 'episode'};
-  if (item.state === 'upcoming') return {title, badge: 'Upcoming', line: `Upcoming: episode ${item.episode}${part}${item.at ? ' · ' + new Date(item.at * 1000).toISOString().slice(0, 10) : ''}${from}`, action: 'title'};
-  if (item.state === 'caught_up') return {title, badge: 'Caught up', line: `You are caught up${from}`, action: 'title'};
-  if (item.state === 'uncertain') return {title, badge: 'Your choice', line: `${item.reason}${from}`, action: 'title'};
+    line: say(Number.isInteger(item.resume.position_ms) ? 'Resume from ' + clockOf(item.resume.position_ms) : 'Episode in progress'), action: 'resume'};
+  if (item.state === 'next_aired') return {title, badge: `Episode ${item.episode}`, line: say(part), action: 'episode'};
+  if (item.state === 'upcoming') return {title, badge: 'Upcoming', line: say(`Episode ${item.episode}`, part, item.at ? new Date(item.at * 1000).toISOString().slice(0, 10) : ''), action: 'title'};
+  if (item.state === 'caught_up') return {title, badge: 'Caught up', line: say(''), action: 'title'};
+  if (item.state === 'uncertain') return {title, badge: 'Your choice', line: say('Choose what’s next'), action: 'title'};
   return {title, badge: 'Unavailable', line: (UNREAD[item.code] || (() => 'Could not be read right now.'))(item.provider_label), action: null};
 }
 export const FRESH_MS = 60000;   // an answer this recent is shown again without a new read
@@ -577,11 +579,11 @@ export class HomeRows {
     // 0.15.1: known to follow nothing: how to start, and the Lists page, so Home is there before the first follow. Nothing
     // is suggested or read for it. A count that could not be read says nothing.
     if (!st.follows) return {sections: !st.counted ? [] : [{heading: 'Following', items: [{kind: 'list', id: 'following', layout: 'tiles', items: [],
-      empty: 'Open a series and choose Follow. Its next episode then shows here.', more: 'lists', moreLabel: 'Continue watching', moreNote: 'On the Lists page'}]}]};
-    const manage = {more: 'manage', moreLabel: 'Manage following', moreNote: `${st.follows} series on this device`};
+      empty: 'Follow a series to see it here.', more: 'lists', moreLabel: 'Continue watching', moreNote: 'On the Lists page'}]}]};
+    const manage = {more: 'manage', moreLabel: 'Manage following', moreNote: `${st.follows} series`};
     // Still reading (or unreadable): Following already offers Manage following, so Home has these rows at once.
-    if (!st.items) return {status: {state: st.error ? 'error' : 'pending', text: st.error || 'Reading your followed series…'},
-      sections: [{heading: 'Continue', items: [{kind: 'text', text: st.error || 'Reading your followed series…', tone: st.error ? 'warning' : 'muted'}]},
+    if (!st.items) return {status: {state: st.error ? 'error' : 'pending', text: st.error || 'Loading…'},
+      sections: [{heading: 'Continue', items: [{kind: 'text', text: st.error || 'Loading…', tone: st.error ? 'warning' : 'muted'}]},
         {heading: 'Following', items: [{kind: 'list', id: 'following', layout: 'tiles', items: [], ...manage}]}]};
     // 0.16.0: the tile is the SHOW's (its title, and its own poster when Cinema states one); the episode is its badge.
     const tile = (item, i) => { const x = upNextText(item);
@@ -594,7 +596,7 @@ export class HomeRows {
     const sections = [];
     if (next.length) sections.push({heading: 'Continue', items: [{kind: 'list', id: 'continue', layout: 'tiles', items: next.map(([x, i]) => tile(x, i))}]});
     const following = [{kind: 'list', id: 'following', layout: 'tiles', items: other.map(([x, i]) => tile(x, i)), ...manage}];
-    if (st.follows > st.shown) following.push({kind: 'text', text: `Showing ${st.shown} of ${st.follows} series: the ones watched most recently, then the latest followed.`, tone: 'muted'});
+    if (st.follows > st.shown) following.push({kind: 'text', text: `Showing ${st.shown} of ${st.follows} series.`, tone: 'muted'});
     sections.push({heading: 'Following', items: following});
     return {sections};
   }

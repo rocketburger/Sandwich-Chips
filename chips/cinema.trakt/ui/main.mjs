@@ -7,15 +7,15 @@ const CONNECTION = {connected: 'Connected', not_connected: 'Not connected', need
 const ATTEMPT = {
   authentication_failed: 'Trakt does not know this client ID. Check it and try again.', permission_denied: 'Trakt says the request was declined. Nothing was changed.',
   timed_out: 'The code ran out before it was used. Start again for a new one.', rate_limited: 'Trakt is limiting requests just now. Try again in a minute.',
-  network: 'Trakt could not be reached. Check the connection and try again.', service_error: 'Trakt had a problem. Try again later.',
-  bad_response: 'Trakt answered something Cinema does not understand. Nothing was changed.', save_failed: 'Trakt approved Cinema, but the sign-in could not be saved. Start again.',
-  stopped: 'The Trakt extension stopped before the sign-in ended.', internal: 'Something went wrong. Nothing was changed.',
+  network: 'Trakt could not be reached.', service_error: 'Trakt had a problem. Try again later.',
+  bad_response: 'Trakt sent an unexpected answer.', save_failed: 'Trakt approved Cinema, but the sign-in could not be saved. Start again.',
+  stopped: 'The Trakt extension stopped before the sign-in ended.', internal: 'That didn’t work.',
 };
 const OUTCOME = {
-  invalid_key: 'That does not look like a Trakt client ID (letters, digits, - and _ only).', already_pending: 'A sign-in is already running.',
+  invalid_key: 'That isn’t a Trakt client ID.', already_pending: 'A sign-in is already running.',
   not_registered: 'Cinema has no Trakt app of its own yet. Use your own client ID.', stopped: 'The Trakt extension is stopping. Nothing was changed.',
-  already_checking: 'Already checking.', cancelled: 'Cancelled. Nothing was changed.', disconnected: 'Disconnected. Cinema removed its sign-in and asked Trakt to end it.',
-  not_connected: 'There was no connection to remove.', failed: 'The sign-in could not be removed just now. Try again.',
+  already_checking: 'Already checking.', cancelled: 'Cancelled.', disconnected: 'Disconnected.',
+  not_connected: 'There was no connection to remove.', failed: 'Couldn’t disconnect. Try again.',
 };
 const GONE = {off: 'Turn Trakt on to connect it.', not_running: 'The Trakt extension is not running just now.', replaced: 'The Trakt extension was restarted. Read again.',
   busy: 'The Trakt extension is busy. Try again.'};
@@ -25,15 +25,15 @@ const text = (t, tone = 'muted') => ({kind: 'text', text: t, tone});
 const signingIn = view => ['verifying', 'saving', 'awaiting_token'].includes(view?.attempt?.state);
 
 export function surfaceOf(s) {
-  if (s.screen === 'key') return {title: 'Your Trakt client ID', lead: s.note || 'Make an app at Trakt (app.trakt.tv, Settings, Apps) and paste its client ID. Never paste a client secret: Cinema does not need one. Cinema then shows a code to type at Trakt.',
-    sections: [{items: [{kind: 'secret', id: 'key', label: 'Client ID', max: 128, submit: 'connect'}, act('connect', 'Get a code', 'Asks Trakt for a sign-in code', 'primary'), act('keep', 'Cancel', 'Nothing is sent')]}]};
-  if (s.screen === 'confirm') return {title: 'Disconnect Trakt?', lead: 'Cinema removes its sign-in and asks Trakt to end it. Nothing in your Trakt account changes.',
-    sections: [{items: [act('confirm', 'Disconnect', 'Removes the sign-in from Cinema', 'danger'), act('keep', 'Keep the connection')]}]};
+  if (s.screen === 'key') return {title: 'Your Trakt client ID', lead: s.note || 'Make an app at app.trakt.tv › Settings › Apps and paste its client ID, never the secret.',
+    sections: [{items: [{kind: 'secret', id: 'key', label: 'Client ID', max: 128, submit: 'connect'}, act('connect', 'Get a code', '', 'primary'), act('keep', 'Cancel', 'Nothing is sent')]}]};
+  if (s.screen === 'confirm') return {title: 'Disconnect Trakt?', lead: 'Your Trakt account doesn’t change.',
+    sections: [{items: [act('confirm', 'Disconnect', '', 'danger'), act('keep', 'Keep the connection')]}]};
   const {view, device} = s, items = [];
-  if (!view) items.push(text(s.loading ? 'Reading the Trakt connection…' : s.note || 'The connection could not be read just now.', s.loading ? 'muted' : 'warning'), act('reload', 'Read again'));
+  if (!view) items.push(text(s.loading ? 'Loading…' : s.note || 'Couldn’t load.', s.loading ? 'muted' : 'warning'), act('reload', 'Read again'));
   else {
     const rows = [{label: 'Trakt', value: view.checking ? 'Checking…' : CONNECTION[view.connection] || CONNECTION.unknown}];
-    if (view.connection === 'needs_attention') rows.push({label: 'What to do', value: 'Trakt no longer accepts the sign-in. Sign in again, or disconnect.'});
+    if (view.connection === 'needs_attention') rows.push({label: 'What to do', value: 'Sign in again.'});
     const said = s.note || (signingIn(view) ? '' : ATTEMPT[view.attempt?.code] ?? '');
     if (said) rows.push({label: 'Last attempt', value: said});
     if (signingIn(view)) {
@@ -42,15 +42,15 @@ export function surfaceOf(s) {
       else rows.push({label: 'Sign-in', value: 'Asking Trakt for a code…'});
     }
     items.push({kind: 'facts', rows});
-    if (signingIn(view)) items.push(act('cancel', 'Cancel sign-in', 'Stops waiting; nothing is kept'));
+    if (signingIn(view)) items.push(act('cancel', 'Cancel sign-in', ''));
     else {
       const first = view.connection === 'not_connected' ? 'primary' : 'normal';
-      if (s.signIn) items.push(act('authorize', 'Sign in with Trakt', 'Shows a code to type at Trakt', first));
+      if (s.signIn) items.push(act('authorize', 'Sign in with Trakt', '', first));
       items.push(act('key', 'Sign in with your own client ID', null, s.signIn ? 'normal' : first));
-      if (view.connection !== 'not_connected') items.push(act('refresh', 'Check now', 'Asks Trakt whether the sign-in still works'), act('disconnect', 'Disconnect', 'Asks first'));
+      if (view.connection !== 'not_connected') items.push(act('refresh', 'Check now', ''), act('disconnect', 'Disconnect', 'Asks first'));
     }
   }
-  items.push(text('Connecting reports nothing by itself. Choose Trakt under Tracking in the settings of the extension you watch with; what you finish is then added to your Trakt history. Lists are read only while "Read my Trakt lists" is On.'), text(CREDIT));
+  items.push(text('To report what you watch, choose Trakt under Tracking.'), text(CREDIT));
   return {sections: [{heading: 'Trakt', items}]};
 }
 

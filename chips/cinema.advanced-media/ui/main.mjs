@@ -266,12 +266,12 @@ export function mount(cinema) {
   async function open() {
     if (!cinema.player.state()) return;
     const mine = ++epoch;
-    pending = null;showRows([]);offer(false);say('Checking what is playing...');
+    pending = null;showRows([]);offer(false);say('Loading…');
     panel.hidden = false;
     isOpen = panel.expand({onCollapse: () => { isOpen = false; epoch += 1; pending = null; panel.hidden = true; }});
     if (!isOpen) { panel.hidden = true; return; }
     let seen;
-    try { seen = await read(); } catch (error) { if (epoch === mine && !String(error?.message || error).includes('unloaded')) say('Advanced Media could not check what is playing.'); return; }
+    try { seen = await read(); } catch (error) { if (epoch === mine && !String(error?.message || error).includes('unloaded')) say('Couldn’t check what’s playing.'); return; }
     if (epoch !== mine) return;  // closed, or the video changed, meanwhile
     if (!seen.record) { say('This video doesn\'t say what it is, so there is nothing to keep.'); return; }
     showRows(rowsFor(seen.record));
@@ -287,7 +287,7 @@ export function mount(cinema) {
       // Check again: never keep a different title because playback changed meanwhile.
       const now = await read();
       if (epoch !== mine) return;
-      if (now.request !== chosen.request || !same(now.record, chosen.record)) { pending = null; say('This video changed, so nothing was kept.'); return; }
+      if (now.request !== chosen.request || !same(now.record, chosen.record)) { pending = null; say('The video changed.'); return; }
       const key = recordKey(chosen.record);
       // On the module's one write chain; keeping a title again keeps the user's own label for it.
       let fitted;
@@ -301,11 +301,11 @@ export function mount(cinema) {
       if (epoch !== mine) return;  // written, but the panel has moved on: nothing is shown
       keptFor.set(chosen.request, key);pending = null;
       // The write succeeded; publication is the backend's, not claimed here.
-      say(chosen.record.description && !fitted?.description ? 'Kept in Advanced Media. Its listing description was too long to keep.' : 'Kept in Advanced Media.');
+      say(chosen.record.description && !fitted?.description ? 'Kept.' : 'Kept in Advanced Media.');
     } catch (error) {
       if (epoch !== mine || String(error?.message || error).includes('unloaded')) return;
       pending = null;
-      say('Advanced Media could not keep this title.');
+      say('Couldn’t keep it.');
     } finally {
       if (epoch === mine) busy = false;
       const a = document.activeElement;   // inside the panel, or lost with the Keep button it was on
@@ -393,7 +393,7 @@ function mountLibrary(cinema, serial) {
     if (!f?.request) return;
     const asked = epoch;  // the late words belong to this moment only: not after another search or the view closing
     cinema.backend.read('find.cancel', {request: f.request}).then(answer => {
-      if (tell && !finding && asked === epoch && answer?.ok && answer.value?.settling) say('Search cancelled. The search service may take a moment to finish what it had already started.');
+      if (tell && !finding && asked === epoch && answer?.ok && answer.value?.settling) say('Cancelled.');
     }).catch(() => {});
   };
   const close = () => { epoch += 1; mode = null; stopFinding(); };  // anything still out belongs to an opening that is over
@@ -412,8 +412,8 @@ function mountLibrary(cinema, serial) {
     if (row.link) {
       const c = row.link.candidate || {};
       items.push(text(row.link.state === 'valid'
-        ? `Your link: ${c.title}${candidateFacts(c) ? ` · ${candidateFacts(c)}` : ''} · from ${fromText(row.link.provenance)} · edition, release and timeline unknown.`
-        : 'A saved link no longer matches this title (it changed since you linked it).'));
+        ? `Your link: ${c.title}${candidateFacts(c) ? ` · ${candidateFacts(c)}` : ''} · from ${fromText(row.link.provenance)}.`
+        : 'A saved link no longer matches.'));
     }
     if (mode?.key === row.key && mode.kind === 'rename') {
       items.push({kind: 'field', id: `name.${row.key}`, label: `New name for ${shown}`, value: shown, max: 200, submit: `save.${row.key}`},
@@ -435,17 +435,17 @@ function mountLibrary(cinema, serial) {
     items.push(text(a.provider ? `Searching ${a.provider.label} for “${a.query}”.` : `Searching for “${a.query || ''}”.`, 'normal'));
     if (a.state === 'found') {
       items.push({kind: 'list', id: `cands.${f.key}`, label: 'Possible matches', items: (a.candidates || []).map((c, i) => ({id: 'c' + i, title: c.title,
-        subtitle: `${candidateFacts(c)}${candidateFacts(c) ? ' · ' : ''}from ${fromText(c.provenance)} · edition and timeline unknown`,
+        subtitle: `${candidateFacts(c)}${candidateFacts(c) ? ' · ' : ''}from ${fromText(c.provenance)}`,
         meta: typeof c.cid === 'string' && !f.confirm ? 'Link…' : null, disabled: typeof c.cid !== 'string' || !!f.confirm}))});
       if (f.confirm) {
         const c = f.confirm.candidate;
         items.push(text(`Link “${f.confirm.shown}” to this result?`, 'normal'), text(`${c.title}${candidateFacts(c) ? ` · ${candidateFacts(c)}` : ''} · from ${fromText(c.provenance)}.`),
-          text('This is your link to a possible match. Your kept title and its ids stay as they are; edition, release and timeline stay unknown.'),
+          text('Your kept title doesn’t change.'),
           action(`link-confirm.${f.key}`, 'Link', {tone: 'primary'}), action(`link-cancel.${f.key}`, 'Cancel'));
       }
     }
-    let said = {searching: 'Searching…', found: `${(a.candidates || []).length} found${a.more ? ' (more were left out)' : ''}. These are possible matches, not added to Advanced Media.`,
-                empty: a.message, unavailable: a.message, unsupported: a.message, failed: a.message || 'The search could not be completed.',
+    let said = {searching: 'Searching…', found: `${(a.candidates || []).length} found${a.more ? ' (more were left out)' : ''}.`,
+                empty: a.message, unavailable: a.message, unsupported: a.message, failed: a.message || 'Search failed.',
                 cancelled: 'Search cancelled.'}[a.state || 'searching'] || '';
     const notes = (a.notes || []).filter(n => n.code !== 'no_results' || a.state !== 'empty').map(n => [n.source_label, n.message].filter(Boolean).join(': ')).filter(Boolean);
     if (notes.length) said += ` ${notes.join(' ')}`;
@@ -456,12 +456,12 @@ function mountLibrary(cinema, serial) {
   function draw() {
     if (!view) return;
     const way = cinema.page?.browseLabel?.() || '';
-    const sections = [{items: [text(rows.length ? 'Titles you kept while watching.' : 'Titles you keep while watching appear here.', 'normal')]}, ...rows.map(rowSection)];
+    const sections = rows.map(rowSection);
     // UX-05: a welcoming lead and, when empty, one way on (the page's own Search or Home).
-    if (!rows.length) sections.push({items: [text('Nothing kept yet. While a video plays, choose “Keep title” to keep it here.'), ...(way ? [action('browse', way)] : [])]});
+    if (!rows.length) sections.push({items: [text('Nothing kept yet.'), ...(way ? [action('browse', way)] : [])]});
     // The label provenance and the supplied chapters (with Import) are one step away behind "About labels and chapters".
     sections.push({items: [action('about', 'About labels and chapters', {expanded: about})]});
-    if (about) sections.push({items: [text('A new name here is your label, not information from a provider.')]}, sets.section());
+    if (about) sections.push({items: [text('Names you type here are your own labels.')]}, sets.section());
     view.update({title: 'Library', status: statusText ? {state: 'ok', text: statusText} : null, sections});
   }
   function act({id, item, text: typed, file}) {
@@ -495,9 +495,9 @@ function mountLibrary(cinema, serial) {
       if (mine !== epoch || mode) return;  // closed, or an editor is open: never redraw under it
       rows = answer?.ok && Array.isArray(answer.value?.kept) ? answer.value.kept : [];
       loaded = Date.now();
-      if (!answer?.ok) say('Your kept titles could not be read right now.');
+      if (!answer?.ok) say('Couldn’t load.');
       render();
-    } catch (error) { if (!gone(error) && mine === epoch) say('Your kept titles could not be read right now.'); }
+    } catch (error) { if (!gone(error) && mine === epoch) say('Couldn’t load.'); }
     finally { loading = false; if (again) { again = false; refresh(true); } }
   }
   // Rename or Remove opens on a snapshot of the stored record: the commit compares against it.
@@ -505,7 +505,7 @@ function mountLibrary(cinema, serial) {
     if (mode) return;
     const mine = ++epoch;
     let stored;
-    try { stored = (await cinema.storage.get())[`kept.${row.key}`]; } catch (error) { if (!gone(error)) say('This title could not be read.'); return; }
+    try { stored = (await cinema.storage.get())[`kept.${row.key}`]; } catch (error) { if (!gone(error)) say('Couldn’t load.'); return; }
     if (mine !== epoch) return;
     if (!stored) { say('This title is no longer kept.'); loaded = 0; refresh(true); return; }
     mode = {key: row.key, kind, snapshot: JSON.stringify(stored), row, mine};say('');
@@ -521,7 +521,7 @@ function mountLibrary(cinema, serial) {
   async function beginLink(c) {
     const f = finding;if (!f || f.answer?.state !== 'found' || mode) return;
     let stored;
-    try { stored = (await cinema.storage.get())[`kept.${f.key}`]; } catch (error) { if (!gone(error)) say('This title could not be read.'); return; }
+    try { stored = (await cinema.storage.get())[`kept.${f.key}`]; } catch (error) { if (!gone(error)) say('Couldn’t load.'); return; }
     if (finding !== f) return;
     if (!stored) { say('This title is no longer kept.'); loaded = 0; refresh(true); return; }
     f.confirm = {candidate: c, snapshot: JSON.stringify(stored), shown: stored.display?.title || stored.title};say('');
@@ -534,7 +534,7 @@ function mountLibrary(cinema, serial) {
     let answer;
     try { answer = await cinema.backend.read('find.confirm', {request: f.request, candidate: pending.candidate.cid, key: f.key}); } catch (error) { if (gone(error)) return; answer = null; }
     if (finding !== f || f.confirm !== pending) return;  // cancelled, another search, or the view closed meanwhile
-    if (!answer?.ok) { f.confirm = null; say('The link could not be checked, so nothing was linked.'); render(); return; }
+    if (!answer?.ok) { f.confirm = null; say('Couldn’t link it.'); render(); return; }
     if (answer.value.state !== 'ok') { f.confirm = null; say(answer.value.message || 'Nothing was linked.'); render(); return; }
     let outcome;
     try {
@@ -555,8 +555,8 @@ function mountLibrary(cinema, serial) {
       const title = pending.candidate.title;
       if (outcome === 'ok') { stopFinding(); returnTo = f.key; }
       else f.confirm = null;
-      say({ok: `Linked to “${title}” from ${fromText(pending.candidate.provenance)}.`, removed: 'This title was removed, so nothing was linked.',
-           changed: 'This title changed since you searched, so nothing was linked. Find sources again.', failed: 'Advanced Media could not save this link.'}[outcome]);
+      say({ok: `Linked to “${title}” from ${fromText(pending.candidate.provenance)}.`, removed: 'This title was removed.',
+           changed: 'This title changed. Search again.', failed: 'Advanced Media could not save this link.'}[outcome]);
     }
     loaded = 0;refresh(true);
   }
@@ -575,7 +575,7 @@ function mountLibrary(cinema, serial) {
     } catch (error) { if (gone(error)) return; outcome = 'failed'; }
     if (outcome === 'closed' || mine !== epoch) return;
     returnTo = row.key;
-    say({ok: 'Link removed. Your kept title is unchanged.', gone: 'This link was already removed.', failed: 'Advanced Media could not remove this link.'}[outcome]);
+    say({ok: 'Link removed.', gone: 'This link was already removed.', failed: 'Advanced Media could not remove this link.'}[outcome]);
     loaded = 0;refresh(true);
   }
   // Starts go to the backend one at a time, in the order the user asked: the backend keeps the latest
@@ -600,16 +600,16 @@ function mountLibrary(cinema, serial) {
     while (finding?.mine === mine && finding.answer.state === 'searching') {
       await new Promise(resolve => setTimeout(resolve, 400));
       if (finding?.mine !== mine) return;
-      if (Date.now() > deadline) { fail('The search took too long, so it was cancelled.'); return; }
+      if (Date.now() > deadline) { fail('The search took too long.'); return; }
       let now;
       try { now = await cinema.backend.read('find.poll', {request: finding.request}); } catch (error) { if (gone(error)) return; now = null; }
       if (finding?.mine !== mine) return;  // cancelled, another title, or the view closed: a late answer is dropped
-      if (!now?.ok) { if (++failures >= FIND_POLL_FAILURES) { fail('The search status could not be read, so the search was cancelled.'); return; } continue; }
+      if (!now?.ok) { if (++failures >= FIND_POLL_FAILURES) { fail('Search failed.'); return; } continue; }
       failures = 0;
       if (now.value.state === 'stale') { finding.answer = {...finding.answer, state: 'cancelled'}; break; }
       finding.answer = now.value;
     }
-    if (finding?.mine === mine) { say({found: 'Possible matches are listed under the title.', empty: 'No possible matches were found.'}[finding.answer.state] || ''); render(); }
+    if (finding?.mine === mine) { say({found: '', empty: 'No possible matches were found.'}[finding.answer.state] || ''); render(); }
   }
   async function commit(kind, typed = '') {
     const m = mode;if (!m || m.kind !== kind) return;
@@ -641,7 +641,7 @@ function mountLibrary(cinema, serial) {
     const shown = m.row.display || m.row.title;
     const also = othersText(m.row.others);
     say({ok: kind === 'remove' ? `Removed “${shown}”.${also ? ` It is still in Advanced Media through ${also}.` : ''}` : (clean && clean !== m.row.title ? 'Saved your label.' : 'Back to the stated title.'),
-         removed: 'This title was already removed, so nothing was changed.', changed: 'This title changed since you opened it, so nothing was saved. Try again.',
+         removed: 'Already removed.', changed: 'This title changed. Try again.',
          failed: 'Advanced Media could not save this change.'}[outcome]);
     backTo();   // the same title's Rename when it is still there (a removed title: the view's first control)
     loaded = 0;refresh(true);
@@ -671,11 +671,11 @@ function chapterSets(cinema, serial, changed, focus) {
   // Its part of the Library: what supplied chapters are, Import (a file the user picks), each kept set, a pending import
   // to confirm, and its own status line (quiet when a list read fails: it never speaks over the Library).
   function section() {
-    const items = [text('Supplied chapters: chapter lists you bring for one exact file. They are shown only when that file plays. Their accuracy and the edition are not checked.'),
+    const items = [text('Chapters you import, for one exact file.'),
       {kind: 'file', id: 'chapters-import', label: 'Import chapters…', accept: '.json,application/json', max: CHAPTER_FILE_LIMIT, disabled: !!pending}];
     for (const s of sets) items.push(text(`${s.count} chapter${s.count === 1 ? '' : 's'} from “${s.producer}” · file of ${s.bytes} bytes · SHA-256 ${s.short}…`, 'normal'),
       {kind: 'action', id: `chapters-remove.${s.key}`, label: 'Remove'});
-    if (pending) items.push(text(`Import ${setSummary(pending.set)}?${pending.replaces ? ' This replaces the set you have for that file.' : ''} They stay your supplied chapters: shown for that exact file only, never checked.`, 'normal'),
+    if (pending) items.push(text(`Import ${setSummary(pending.set)}?${pending.replaces ? ' This replaces the set you have for that file.' : ''}`, 'normal'),
       {kind: 'action', id: 'chapters-confirm', label: 'Import', tone: 'primary'}, {kind: 'action', id: 'chapters-cancel', label: 'Cancel'});
     if (said) items.push(text(said, 'normal'));
     return {heading: 'Supplied chapters', items};
@@ -775,7 +775,7 @@ export const READY_LIMIT = 8000;
 // The card's geometry is the SKIN's (2026-11-18, review of bi): the stage's shape and the controls' size and arrangement
 // come from the drawn media surface; this module measures the stage it was given (media.surface's rect) and lays its
 // picture over it, as a preview lays it over the tile's art. No ratio, strip height or slot size is decided here.
-export const ERRORS = {2: 'This trailer has an invalid id.', 5: 'This trailer cannot be played here.',
+export const ERRORS = {2: 'This trailer has an invalid id.', 5: 'Trailer unavailable.',
   100: 'This trailer was removed or made private.', 101: 'The trailer\'s owner does not allow it to be played outside YouTube.',
   150: 'The trailer\'s owner does not allow it to be played outside YouTube.', 153: 'YouTube refused this player (no client identity).'};
 
@@ -956,7 +956,7 @@ export function mountTrailers(cinema, {doc = globalThis.document, win = globalTh
     if (player !== state) { if (value?.src) Promise.resolve(cinema.backend.read('trailer.release', {src: value.src})).catch(() => {}); return; }
     if (!value || value.state !== 'ready' || typeof value.src !== 'string' || !value.src.startsWith('/api/media/')) {
       const mode = state.mode;destroy('media unavailable');
-      if (mode === 'card') note('This trailer cannot be played right now.');
+      if (mode === 'card') note('Trailer unavailable.');
       return;
     }
     state.src = value.src;state.frame.src = value.src;state.frame.load?.();
@@ -980,7 +980,7 @@ export function mountTrailers(cinema, {doc = globalThis.document, win = globalTh
     element.addEventListener('error', () => {
       if (player !== state) return;
       const mode = state.mode;destroy('media error');
-      if (mode === 'card') note('This trailer could not be played.');
+      if (mode === 'card') note('Trailer unavailable.');
     });
     return element;
   }
@@ -1048,7 +1048,7 @@ export function mountTrailers(cinema, {doc = globalThis.document, win = globalTh
       if (state.readyTimer == null) state.readyTimer = timers.setTimeout(() => {
         state.readyTimer = null;
         if (player !== state || state.ready) return;
-        destroy('not ready');note('Trailer unavailable right now.');
+        destroy('not ready');note('Trailer unavailable.');
       }, READY_LIMIT);
     }
     // Its parts, as meaning only: the video itself (a stage action: the focus stop over the picture; `expanded` says whether
@@ -1058,7 +1058,7 @@ export function mountTrailers(cinema, {doc = globalThis.document, win = globalTh
     const credit = `${who} from ${state.answer.provider_label || 'KinoCheck'}${state.direct ? '' : ' · YouTube'}`;
     state.barOpen = false;
     const descriptor = () => ({sections: [
-      {items: [{kind: 'action', id: 'video', stage: true, expanded: state.barOpen, label: `${who}. Enter pauses or plays; Down shows its controls.`}]},
+      {items: [{kind: 'action', id: 'video', stage: true, expanded: state.barOpen, label: `${who}`}]},
       {items: [{kind: 'action', id: 'play', label: playing(state) ? 'Pause trailer' : 'Play trailer'},
         {kind: 'action', id: 'sound', label: state.muted ? 'Sound on' : 'Sound off'}, {kind: 'text', text: credit, tone: 'muted'}]}]});
     const toggle = () => { if (playing(state)) send('pauseVideo'); else send('playVideo'); state.autoPaused = false; };
@@ -1276,7 +1276,7 @@ export function mountTrailers(cinema, {doc = globalThis.document, win = globalTh
       state.blocked = true; state.label?.();
     }
     if (data.event === 'onError') {
-      const text = ERRORS[data.info] || 'This trailer cannot be played here.';
+      const text = ERRORS[data.info] || 'Trailer unavailable.';
       const mode = state.mode;destroy(`error ${data.info}`);
       if (mode === 'card') note(text);
     }
@@ -1429,14 +1429,14 @@ export function presentTitle(title) {
   const rs = title.related_state;
   if (rs) {
     const said = [];
-    if (rs.state === 'loading') said.push('Looking for related works…');
+    if (rs.state === 'loading') said.push('Loading related titles…');
     else if (rs.state === 'failed') {
       const when = rs.retry_after ? ` in ${rs.retry_after} s` : '';
-      said.push(rs.retrying ? (rs.code === 'rate_limited' ? `Related works: the source asked Cinema to wait; trying again${when}.` : `Related works could not be read just now; trying again${when}.`)
-        : 'Related works could not be read just now. Open this title again later to try again.');
+      said.push(rs.retrying ? (rs.code === 'rate_limited' ? `Loading related titles…` : `Loading related titles…`)
+        : 'Couldn’t load related titles.');
     }
-    else if (rs.state === 'partial' && rs.interrupted) said.push(rs.retrying ? 'Some related works are still being read…' : 'Some related works could not be read just now. Open this title again to read more.');
-    if (rs.unread) said.push(`Up to ${rs.unread} more related works are stated by the source but were not read here.`);
+    else if (rs.state === 'partial' && rs.interrupted) said.push(rs.retrying ? 'Some related works are still being read…' : 'Some related titles are missing.');
+    if (rs.unread) said.push(`${rs.unread} more not shown.`);
     if (said.length) sections.push({kind: 'note', text: said.join(' ')});
   }
   // Other titles of the same series (specials, films, other versions), apart, as "More like this" cards are drawn.
@@ -1544,7 +1544,7 @@ function fitSections(sections) {
   take(s => s.kind === 'shelf');
   const more = dropped.some(hasMore);
   out.push({kind: 'note', text: `Not shown on this card (more than one card holds): ${droppedText(dropped.filter(s => !s.more))}.`
-    + (more ? ' “More” is not offered: what it would add could not be shown here.' : '')});
+    });
   return out.map(({part, ...s}) => s);
 }
 // One phrase per shelf left out, its split ranges joined ("4800 of Other films (15201–20000)"), within a note's length.
@@ -1588,10 +1588,10 @@ function composeFranchise(title, members) {
   const word = 'franchise';
   if (g.coverage && !g.coverage.complete) {
     const c = g.coverage;
-    if (c.stopped === 'safety_ceiling') sections.push({kind: 'note', text: `Stopped after reading ${c.read} works; ${c.pending} more were found but not read.`});
-    else if (c.stopped === 'no_progress') sections.push({kind: 'note', text: `Reading stopped: no progress could be made just now; ${c.pending} more were found but not read.`});
-    else if (c.waiting === 'throttled') sections.push({kind: 'note', text: 'The source asked Cinema to wait; reading continues shortly.'});
-    else if (!g.continues && g.read_more && c.pending) sections.push({kind: 'note', text: `${c.pending} more not read yet.`});
+    if (c.stopped === 'safety_ceiling') sections.push({kind: 'note', text: `${c.pending} more not shown.`});
+    else if (c.stopped === 'no_progress') sections.push({kind: 'note', text: `${c.pending} more not shown.`});
+    else if (c.waiting === 'throttled') sections.push({kind: 'note', text: 'Loading…'});
+    else if (!g.continues && g.read_more && c.pending) sections.push({kind: 'note', text: `${c.pending} more loading…`});
     if (omittedText(c)) sections.push({kind: 'note', text: omittedText(c)});
   }
   if ((f.alternatives || []).length) {
@@ -1674,7 +1674,7 @@ function composeFranchise(title, members) {
   if (others.length)
     sections.push({kind: 'shelf', heading: 'Episodes of other series', shape: 'poster', cards: byRelease(others).map(p => ({ref: p.ref, title: p.label, note: partNote(p, true)}))});
   const unresolved = (f.unresolved || []).filter(u => u.ref);
-  if (unresolved.length) sections.push({kind: 'shelf', heading: 'Series not stated by the source', shape: 'poster',
+  if (unresolved.length) sections.push({kind: 'shelf', heading: 'Other', shape: 'poster',
     cards: byRelease(unresolved).map(u => ({ref: u.ref, title: u.label, note: [whenText(u), ...(u.reasons || []).map(r => r.text), ...(u.notes || [])].filter(Boolean).join(' · ')}))});
   if ((f.unopenable || []).length) sections.push({kind: 'information', heading: 'Not openable here',
     rows: boundRows(f.unopenable.map(u => ({label: u.label, value: (u.reasons || []).map(r => r.text).join('; ') || 'No title to open is stated'})))});
@@ -1687,8 +1687,8 @@ function composeFranchise(title, members) {
     named.get(key).push(p.label);
   }
   const noParent = (f.unresolved || []).filter(u => !u.ref).map(u => u.label);
-  if (noParent.length) named.set('Series not stated by the source', noParent);
-  if (named.size) sections.push({kind: 'information', heading: 'Episodes named, not openable here',
+  if (noParent.length) named.set('Other', noParent);
+  if (named.size) sections.push({kind: 'information', heading: 'Episodes',
     rows: boundRows([...named].map(([series, list]) => {
       let shown = list.length, value = list.join(', ');
       while (value.length > 280 && shown > 1) { shown -= 1; value = `${list.slice(0, shown).join(', ')} and ${list.length - shown} more`; }
@@ -1726,18 +1726,18 @@ export function presentGroup(title) {
   // 2026-11-30 (user report #4: the card stayed "Loading…"): what is happening, from the core's own words when it has
   // them (a group read one request at a time takes seconds the first time and is kept afterwards).
   if (g.state === 'loading') sections.push({kind: 'note', text: g.message || 'Loading…'});
-  if (g.state === 'failed') sections.push({kind: 'note', text: g.message || 'This group could not be read just now.'});
+  if (g.state === 'failed') sections.push({kind: 'note', text: g.message || 'Couldn’t load.'});
   // (0.16.0: an answer with coverage says why it is incomplete itself, paused, waiting or stopped; "could not be read" only
   // without it)
-  if (g.partial && !g.coverage) sections.push({kind: 'note', text: 'Part of this group could not be read just now.'});
+  if (g.partial && !g.coverage) sections.push({kind: 'note', text: 'Some of it is missing.'});
   // 0.15.3 (#4, 2026-11-30): a first part, shown while the rest is read; or its rest could not be read (the members
   // shown stay).
   const word = g.kind === 'franchise' ? 'franchise' : 'group';
-  if (g.continues) sections.push({kind: 'note', text: `Reading more of this ${word}…`});
-  if (g.rest_unread) sections.push({kind: 'note', text: `The rest of this ${word} could not be read just now.`});
+  if (g.continues) sections.push({kind: 'note', text: `Loading…`});
+  if (g.rest_unread) sections.push({kind: 'note', text: `Couldn’t load the rest.`});
   if (Number.isInteger(g.as_of) && g.as_of > 0)    // a last good answer, shown while its source is read again
-    sections.push({kind: 'note', text: `As read on ${readDate(g.as_of)}; it is being read again.`});
-  if (g.openable === false) sections.push({kind: 'note', text: 'Its films and series are named, but no information plugin that opens titles (such as TMDB) is on.'});
+    sections.push({kind: 'note', text: `As read on ${readDate(g.as_of)}.`});
+  if (g.openable === false) sections.push({kind: 'note', text: 'Turn on TMDB to open these titles.'});
   const seen = new Map();   // media_type -> Set("ns:value")
   const duplicate = e => {
     if (e.kind !== 'title') return false;
@@ -1766,16 +1766,15 @@ export function presentGroup(title) {
       sections.push({kind: 'shelf', heading: s.heading, shape: 'poster', cards: s.items.map(e => ({ref: e.ref, title: e.label, note: e.facts}))});
     }
     const rows = [];
-    rows.push({label: 'Sorted by', value: g.order === 'numbered' ? 'Each group\'s own numbering, where the source numbers it' : 'Release date'});
+    rows.push({label: 'Sorted by', value: g.order === 'numbered' ? 'Series order' : 'Release date'});
     const c = g.coverage;
     if (!c && g.roots?.length) rows.push({label: 'Linked through', value: g.roots.join(', ')});   // an older plugin's statement
     if (g.not_counted?.length) rows.push({label: 'Not counted', value: g.not_counted.join('; ')});
     sections.push({kind: 'information', heading: 'Information', rows});
-    sections.push({kind: 'note', text: `Films and series ${source} states are part of this franchise or of its series and groups; each card says how it is `
-      + 'linked, as the source states it. Different adaptations and continuities are listed together; release order is a sorting, not a viewing order.'});
+    sections.push({kind: 'note', text: `From ${source}.`});
     if (!c && Number.isInteger(g.linked))      // an older plugin's count, said as it was before
-      sections.push({kind: 'note', text: `${source} links ${g.linked} works in all (books, games and more); the ${shown} here have a TMDB id and open as titles.`});
-    if (c) sections.push({kind: 'note', text: `${c.candidates} works were found and ${c.read} read; ${c.admitted} are part of it here` +
+      sections.push({kind: 'note', text: `Showing ${shown} of ${g.linked} works.`});
+    if (c) sections.push({kind: 'note', text: `Showing ${c.admitted} of ${c.candidates} works` + (c.read < c.candidates ? ` · ${c.candidates - c.read} not read` : '') +
       (Object.keys(c.rejected || {}).length ? ` (not counted: ${Object.entries(c.rejected).map(([k, n]) => `${n} ${REJECTED_WORDS[k] || k.replace(/_/g, ' ')}`).join(', ')})` : '') + '.'});
     const inline = title.actions.filter(a => a.group === 'inline').map(a => a.ref);
     const more = title.actions.filter(a => a.group === 'more').map(a => a.ref);
@@ -1785,7 +1784,7 @@ export function presentGroup(title) {
     const cards = s.items.filter(e => !duplicate(e)).map(e => ({ref: e.ref, title: e.label, note: e.facts}));
     if (s.more) cards.push({ref: s.more, title: 'More', note: s.total ? `${s.total} listed` : ''});
     sections.push(...chunked({kind: 'shelf', heading: s.heading, shape: 'poster', cards,      // (its More card stays last)
-      empty: s.state === 'loading' ? 'Loading…' : s.state === 'failed' ? 'This part could not be read just now.' : 'Nothing is listed.'}));
+      empty: s.state === 'loading' ? 'Loading…' : s.state === 'failed' ? 'Couldn’t load.' : 'Nothing is listed.'}));
   }
   const rows = [];
   if (g.kind === 'company' && g.country) rows.push({label: 'Country', value: COUNTRY_NAMES[g.country] || g.country});
@@ -1796,11 +1795,11 @@ export function presentGroup(title) {
   if (rows.length) sections.push({kind: 'information', heading: 'Information', rows});
   const basis = {
     collection: `A film collection as ${source} lists it.`,
-    company: `Titles ${source} lists with a production credit for this company. A production credit is not ownership, distribution or a shared story.`,
-    topic: `Titles ${source} tags with this keyword. Tags are incomplete and do not make a canon.`,
-    search: `Groups ${source} names for “${g.query || title.title}”. Collections, studios and topics are different kinds of groups and are kept apart.`,
+    company: `Titles ${source} lists with a production credit for this company.`,
+    topic: `Titles ${source} tags with this keyword.`,
+    search: `Groups ${source} names for “${g.query || title.title}”.`,
   }[g.kind] || '';
-  const sorted = g.sort === 'released' ? 'Sorted by release date: a sorting, not a viewing order.' : '';
+  const sorted = g.sort === 'released' ? 'By release date.' : '';
   sections.push({kind: 'note', text: [basis, sorted].filter(Boolean).join(' ')});
   const inline = title.actions.filter(a => a.group === 'inline').map(a => a.ref);
   return {line: GROUP_LINE[g.kind] || '', facts: '', primary: null, inline, more: [], sections: fitSections(sections)};
