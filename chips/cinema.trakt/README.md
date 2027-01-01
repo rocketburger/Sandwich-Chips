@@ -1,4 +1,4 @@
-# Trakt (cinema.trakt 0.3.0)
+# Trakt (cinema.trakt 0.3.1)
 
 A separate provider for Accounts & Services: your Trakt lists for Lists (Watchlists), and the tracker `trakt` for the scopes
 `tv` and `movie`. Off by default. Host 1.15.0 or later.

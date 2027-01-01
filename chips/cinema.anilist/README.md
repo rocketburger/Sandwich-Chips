@@ -1,4 +1,4 @@
-# AniList (cinema.anilist 0.1.0)
+# AniList (cinema.anilist 0.1.1)
 
 An optional provider for Accounts & Services: the user's own AniList lists, and the tracker `anilist` for the scope `anime`.
 Off by default. It was part of Accounts & Services until 0.16.0.

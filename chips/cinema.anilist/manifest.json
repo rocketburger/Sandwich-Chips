@@ -2,7 +2,7 @@
   "id": "cinema.anilist",
   "type": "extension",
   "api": 2,
-  "version": "0.1.0",
+  "version": "0.1.1",
   "name": "AniList",
   "description": "AniList for Accounts & Services: connect your AniList account here, and Lists can show your lists and what comes next. It is also a tracker: when you choose AniList for Anime (Settings, Extensions, Anime, Tracking) or for a title, Cinema raises the episode count of what you finish watching. Connecting alone reports nothing. Cinema never lowers a count and never touches scores, dates, notes or other titles. Sign in with AniList opens AniList's own page in your browser; you approve Cinema there and paste the token it shows, once. Cinema checks with AniList who the token belongs to and keeps it encrypted for your Windows account. Disconnect removes Cinema's copy only; the token stays valid at AniList until it expires or you revoke it there. Before this extension existed, the sign-in was part of Accounts & Services: sign in once again here, and your choices and any episodes still waiting to be sent go on for the same AniList account. Your add-ons keep their own AniList sign-in. The Anime extension does not need this one: its titles come from AniList's public catalogue. Off by default.",
   "backend": "backend.py",

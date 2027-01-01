@@ -62,7 +62,7 @@ import urllib.error
 import urllib.request
 
 API_URL = 'https://graphql.anilist.co'
-USER_AGENT = 'Cinema-AniList/0.1.0'
+USER_AGENT = 'Cinema-AniList/0.1.1'
 SECRET_NAME = 'anilist'
 BINDING_NAME = 'anilist-binding'      # 32 random bytes: the key of binding() (nothing of the account)
 ACCOUNT = re.compile(r'a-[0-9a-f]{32}')

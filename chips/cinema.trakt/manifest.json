@@ -2,7 +2,7 @@
   "id": "cinema.trakt",
   "type": "extension",
   "api": 2,
-  "version": "0.3.0",
+  "version": "0.3.1",
   "name": "Trakt",
   "description": "Trakt for Accounts & Services: connect your Trakt account here, and Lists can show your watchlist, the shows you are watching and what you have watched. It is also a tracker: when you choose Trakt for Movies or TV shows (Settings, Extensions, Movies & TV, Tracking) or for a title, Cinema adds each film or episode you finish to your Trakt history, as one play at the time you watched it. Connecting alone reports nothing. Cinema never removes a play and never changes your lists or ratings, and it reports only a title Trakt knows by the exact TMDB id. Reading your lists is a separate choice and is Off until you turn it on. You sign in by typing a code at Trakt's own page; Cinema never sees your password. The sign-in is kept encrypted for your Windows account and sent only to Trakt. Cinema has no Trakt app of its own yet, so you need your own Trakt client ID (free, from your Trakt settings). Add-ons keep their own Trakt sign-in and do not use this one. Cinema uses Trakt but is not endorsed or certified by Trakt. Off by default.",
   "backend": "backend.py",

@@ -2,7 +2,7 @@
   "id": "cinema.controller",
   "type": "extension",
   "api": 2,
-  "version": "0.4.4",
+  "version": "0.4.5",
   "name": "Controller",
   "description": "Controller settings for Cinema. In Settings › Extensions › Cinema extensions › Controller you can choose the button preset, the left and right trackpads, the gyro pointer (when it is active, its button and its sensitivity): the same settings as the Controller panel, kept in one place. The Controller panel (Settings › Extensions › Cinema extensions › Controller › Open Controller, while this module is on; 0.3.1: no longer an entry in Cinema's navigation) also has gyro calibration, the devices Cinema sees, and whether Steam Controllers are read directly by Cinema (without Steam) or left to Windows and Steam. Cinema reads controllers only while this module is on and its window has focus, and gives a Steam Controller back to its own mouse and keyboard mode when it loses focus, closes or this module is turned off (if Cinema is killed, reconnect the controller). When Steam is running, Cinema asks before reading a Steam Controller directly. It never moves the Windows pointer or sends keys to other programs. Not yet tested with real controllers: devices and connections are shown as unverified.",
   "ui": "ui/main.mjs",
