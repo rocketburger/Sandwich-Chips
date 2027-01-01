@@ -1,0 +1,26 @@
+{
+  "id": "cinema.screensaver.dusk",
+  "type": "screensaver",
+  "api": 1,
+  "version": "0.1.0",
+  "name": "Dusk",
+  "description": "The time over drifting hills, under a sky that follows the hour.",
+  "screensaver": {
+    "name": "dusk"
+  },
+  "chip": {
+    "format": 1,
+    "type": "screensaver",
+    "publisher": "rocketburger",
+    "category": "appearance",
+    "requires": {
+      "host": ">=1.18 <2",
+      "apis": {
+        "screensaver": [
+          1
+        ]
+      }
+    },
+    "summary": "The time over drifting hills, under a sky that follows the hour."
+  }
+}

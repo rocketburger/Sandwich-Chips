@@ -1,0 +1,10 @@
+.dusk-scene{position:absolute;inset:0;width:100%;height:100%;display:block}
+.dusk-words{position:absolute;left:clamp(40px,5vw,104px);top:0;bottom:0;display:flex;flex-direction:column;justify-content:center;color:#f5f6f8;transition:transform 60s linear}
+.dusk-day{font-size:clamp(26px,4.4vh,96px);font-weight:650;letter-spacing:-.01em;line-height:1.15}
+.dusk-date{margin-top:.25em;font-size:clamp(16px,2.4vh,52px);color:#ffffffa6}
+.dusk-clock{display:flex;align-items:baseline;gap:.12em;margin:0 0 0 -.05em;font-size:clamp(90px,19vh,420px);font-weight:200;line-height:1;letter-spacing:-.03em;font-variant-numeric:tabular-nums}
+.dusk-clock small{font-size:.2em;font-weight:350;letter-spacing:0;color:#ffffffa6}
+.dusk-line{position:absolute;left:0;right:0;bottom:0;height:6px;background:#ffffff1f;animation:dusk-line 240s ease-in-out infinite}
+.dusk-line i{display:block;height:100%;background:#ffb347}
+@keyframes dusk-line{0%,100%{opacity:.9}50%{opacity:.15}}
+.dusk-still .dusk-words{transition:none}

@@ -28,7 +28,8 @@ VERSION = re.compile(r'^\d+\.\d+\.\d+$')
 FORBIDDEN_DIRS = {'__pycache__', '.git', 'node_modules', 'dist', 'out', 'artifacts'}
 FORBIDDEN_FILES = re.compile(r'(\.pyc|\.pyo|\.pem|\.key|\.sig|\.zip|\.tmp|\.log)$|^(\.env|credentials.*|secrets.*|index-.*\.json)$', re.I)
 NAMED = ('module', 'ui', 'backend', 'renderer', 'tokens_css')
-TYPES = {'metadata': {'provider'}, 'extension': {'feature', 'source', 'provider'}, 'skin': {'skin'}}
+TYPES = {'metadata': {'provider'}, 'extension': {'feature', 'source', 'provider'}, 'skin': {'skin'}, 'player': {'player'},
+         'screensaver': {'screensaver'}}
 
 
 def named_files(manifest):
