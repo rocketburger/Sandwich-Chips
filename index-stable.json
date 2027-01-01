@@ -1,0 +1,1055 @@
+{
+ "channel": "stable",
+ "chips": [
+  {
+   "access": {
+    "capabilities": [
+     "backend.reads",
+     "secrets",
+     "services",
+     "storage",
+     "ui.surfaces"
+    ],
+    "consumes": [
+     "cinema.accounts.provider/1"
+    ],
+    "data_bytes": 0,
+    "provides": [
+     "cinema.accounts.continuity/1",
+     "cinema.accounts.provider/1",
+     "cinema.accounts/1",
+     "cinema.accounts/2"
+    ],
+    "secrets": false
+   },
+   "api": 2,
+   "artifact": {
+    "bytes": 36493,
+    "path": "artifacts/cinema.accounts/cinema.accounts-0.17.1.zip",
+    "sha256": "e1afd4409404ea4d96f6b4585deb7ec7baf37cd074dacb0b1c53dcdbb3c30c63"
+   },
+   "chip": {
+    "category": "accounts",
+    "format": 1,
+    "publisher": "rocketburger",
+    "requires": {
+     "apis": {
+      "extension": [
+       2
+      ]
+     },
+     "host": ">=1.15.0 <2"
+    },
+    "type": "feature"
+   },
+   "id": "cinema.accounts",
+   "kind": "extension",
+   "name": "Accounts & Services",
+   "version": "0.17.1"
+  },
+  {
+   "access": {
+    "capabilities": [
+     "backend.reads",
+     "items.identity",
+     "media.sessions",
+     "page.cards",
+     "page.media",
+     "page.sources",
+     "page.views",
+     "playback.chapters",
+     "playback.events",
+     "playback.frames",
+     "playback.references",
+     "player.ui",
+     "services",
+     "storage",
+     "ui.surfaces"
+    ],
+    "consumes": [
+     "cinema.accounts/2",
+     "cinema.chapter-candidates/1",
+     "cinema.media-markers/1",
+     "cinema.media-provider/1",
+     "cinema.media-provider/2",
+     "cinema.metadata-enrichment/1",
+     "cinema.trailers/1"
+    ],
+    "data_bytes": 0,
+    "provides": [
+     "cinema.chapter-sets/1",
+     "cinema.curated-manifest/1",
+     "cinema.source-assets/1"
+    ],
+    "secrets": false
+   },
+   "api": 2,
+   "artifact": {
+    "bytes": 74883,
+    "path": "artifacts/cinema.advanced-media/cinema.advanced-media-0.17.1.zip",
+    "sha256": "d1f76a99e39fa17a43bf7209c1a5d5a9c203cbc251bea5091c3f696f89a36cbe"
+   },
+   "chip": {
+    "category": "media",
+    "format": 1,
+    "publisher": "rocketburger",
+    "requires": {
+     "apis": {
+      "extension": [
+       2
+      ]
+     },
+     "host": ">=1.0 <2"
+    },
+    "type": "feature"
+   },
+   "id": "cinema.advanced-media",
+   "kind": "extension",
+   "name": "Advanced Media",
+   "version": "0.17.1"
+  },
+  {
+   "access": {
+    "capabilities": [
+     "backend.reads",
+     "items.actions",
+     "page.views",
+     "playback.chapters",
+     "playback.events",
+     "playback.play",
+     "playback.references",
+     "playback.seek",
+     "playback.source_identity",
+     "player.sequence",
+     "player.ui",
+     "services",
+     "signals",
+     "storage",
+     "ui.surfaces"
+    ],
+    "consumes": [
+     "cinema.chapter-sets/1",
+     "cinema.curated-manifest/1",
+     "cinema.source-assets/1"
+    ],
+    "data_bytes": 0,
+    "provides": [],
+    "secrets": false
+   },
+   "api": 2,
+   "artifact": {
+    "bytes": 40537,
+    "path": "artifacts/cinema.advanced-playlist/cinema.advanced-playlist-0.12.0.zip",
+    "sha256": "a51f161716f9839fc9fdcd32450ccab424e7d1bfd1e524266d474105746edcb8"
+   },
+   "chip": {
+    "category": "playback",
+    "format": 1,
+    "publisher": "rocketburger",
+    "requires": {
+     "apis": {
+      "extension": [
+       2
+      ]
+     },
+     "host": ">=1.18 <2"
+    },
+    "type": "feature"
+   },
+   "id": "cinema.advanced-playlist",
+   "kind": "extension",
+   "name": "Advanced Playlist",
+   "version": "0.12.0"
+  },
+  {
+   "access": {
+    "capabilities": [
+     "backend.reads",
+     "secrets",
+     "services",
+     "storage",
+     "ui.surfaces"
+    ],
+    "consumes": [
+     "cinema.accounts.continuity/1"
+    ],
+    "data_bytes": 0,
+    "provides": [
+     "cinema.accounts.provider/1"
+    ],
+    "secrets": false
+   },
+   "api": 2,
+   "artifact": {
+    "bytes": 25752,
+    "path": "artifacts/cinema.anilist/cinema.anilist-0.1.1.zip",
+    "sha256": "e9f8e16da38fe34a533099dc2e1b9a095e6e7b6daa2a52613075cfdab7aec8a8"
+   },
+   "chip": {
+    "category": "accounts",
+    "format": 1,
+    "network": [
+     "graphql.anilist.co"
+    ],
+    "publisher": "rocketburger",
+    "requires": {
+     "apis": {
+      "extension": [
+       2
+      ]
+     },
+     "chips": [
+      {
+       "id": "cinema.accounts",
+       "range": ">=0.17.0 <1"
+      }
+     ],
+     "host": ">=1.15.0 <2"
+    },
+    "type": "provider"
+   },
+   "id": "cinema.anilist",
+   "kind": "extension",
+   "name": "AniList",
+   "version": "0.1.1"
+  },
+  {
+   "access": {
+    "capabilities": [],
+    "consumes": [],
+    "data_bytes": 0,
+    "provides": [],
+    "secrets": false
+   },
+   "api": 2,
+   "artifact": {
+    "bytes": 3369,
+    "path": "artifacts/cinema.chapters.chaptersdb/cinema.chapters.chaptersdb-0.2.0.zip",
+    "sha256": "0662846411f77ae1ebc50ecc9d4ee7b2d4163cb8b5bc6bd9de9099cebed3f1ba"
+   },
+   "chip": {
+    "category": "playback",
+    "format": 1,
+    "publisher": "rocketburger",
+    "requires": {
+     "apis": {
+      "metadata": [
+       2
+      ]
+     },
+     "host": ">=1.0 <2"
+    },
+    "type": "provider"
+   },
+   "id": "cinema.chapters.chaptersdb",
+   "kind": "metadata",
+   "name": "ChaptersDB",
+   "version": "0.2.0"
+  },
+  {
+   "access": {
+    "capabilities": [
+     "input.controller",
+     "page.views",
+     "storage",
+     "ui.surfaces"
+    ],
+    "consumes": [],
+    "data_bytes": 0,
+    "provides": [],
+    "secrets": false
+   },
+   "api": 2,
+   "artifact": {
+    "bytes": 11811,
+    "path": "artifacts/cinema.controller/cinema.controller-0.4.6.zip",
+    "sha256": "c19b029afe1df5272ea5d3214bc8fe22130ec694ead7368b2fed0b4c1133e828"
+   },
+   "chip": {
+    "category": "input",
+    "format": 1,
+    "publisher": "rocketburger",
+    "requires": {
+     "apis": {
+      "extension": [
+       2
+      ]
+     },
+     "host": ">=1.0 <2"
+    },
+    "type": "feature"
+   },
+   "id": "cinema.controller",
+   "kind": "extension",
+   "name": "Controller",
+   "version": "0.4.6"
+  },
+  {
+   "access": {
+    "capabilities": [
+     "backend.reads",
+     "media-transfer",
+     "paired-nodes",
+     "player-resource",
+     "services",
+     "sources.actions",
+     "storage",
+     "transfer",
+     "ui.surfaces"
+    ],
+    "consumes": [
+     "cinema.media-provider/1",
+     "cinema.media-provider/2",
+     "cinema.media-transfer/1",
+     "cinema.paired-nodes/1",
+     "cinema.player-resource/1",
+     "cinema.source-handlers/1",
+     "cinema.transfer/1"
+    ],
+    "data_bytes": 0,
+    "provides": [
+     "cinema.datasets/1",
+     "cinema.source-execution/1",
+     "cinema.source-handlers/1"
+    ],
+    "secrets": false
+   },
+   "api": 2,
+   "artifact": {
+    "bytes": 55056,
+    "path": "artifacts/cinema.downloader/cinema.downloader-0.7.0.zip",
+    "sha256": "89ee82752e3f55d838d94c6dc05ed05183e91bc4421565aa0a327d3a1fe8073c"
+   },
+   "chip": {
+    "category": "network",
+    "format": 1,
+    "publisher": "rocketburger",
+    "requires": {
+     "apis": {
+      "extension": [
+       2
+      ]
+     },
+     "host": ">=1.10.0 <2"
+    },
+    "summary": "Keeps the datasets other chips declare fresh; opens the sources you choose for Cinema's player and saves them to the folder you allow.",
+    "type": "feature"
+   },
+   "id": "cinema.downloader",
+   "kind": "extension",
+   "name": "Downloader",
+   "version": "0.7.0"
+  },
+  {
+   "access": {
+    "capabilities": [
+     "services"
+    ],
+    "consumes": [],
+    "data_bytes": 0,
+    "provides": [
+     "cinema.accounts.provider/1"
+    ],
+    "secrets": false
+   },
+   "api": 2,
+   "artifact": {
+    "bytes": 3167,
+    "path": "artifacts/cinema.editions.cadrame/cinema.editions.cadrame-0.2.1.zip",
+    "sha256": "291eb9319e4472107a8a8c3544870ac72fc4b92fbefccc3f780d9219f399cf46"
+   },
+   "chip": {
+    "category": "accounts",
+    "format": 1,
+    "publisher": "rocketburger",
+    "requires": {
+     "apis": {
+      "extension": [
+       2
+      ]
+     },
+     "host": ">=1.0 <2"
+    },
+    "type": "provider"
+   },
+   "id": "cinema.editions.cadrame",
+   "kind": "extension",
+   "name": "Cadrame",
+   "version": "0.2.1"
+  },
+  {
+   "access": {
+    "capabilities": [],
+    "consumes": [
+     "cinema.datasets/1"
+    ],
+    "data_bytes": 0,
+    "provides": [],
+    "secrets": false
+   },
+   "api": 2,
+   "artifact": {
+    "bytes": 8471,
+    "path": "artifacts/cinema.identity.anibridge/cinema.identity.anibridge-0.5.0.zip",
+    "sha256": "f3625ee027fb5bbe2c5c3ff3f8e4bc93078e612f6117dbaa44d7390e1a8f08c8"
+   },
+   "chip": {
+    "category": "media",
+    "format": 1,
+    "network": [
+     "github.com",
+     "release-assets.githubusercontent.com",
+     "objects.githubusercontent.com"
+    ],
+    "publisher": "rocketburger",
+    "requires": {
+     "apis": {
+      "metadata": [
+       2
+      ]
+     },
+     "host": ">=1.17.0 <2"
+    },
+    "type": "provider"
+   },
+   "id": "cinema.identity.anibridge",
+   "kind": "metadata",
+   "name": "AniBridge mappings (anime cross-ids)",
+   "version": "0.5.0"
+  },
+  {
+   "access": {
+    "capabilities": [
+     "kodi-addons",
+     "services"
+    ],
+    "consumes": [
+     "cinema.addon-listings/1"
+    ],
+    "data_bytes": 0,
+    "provides": [
+     "cinema.media-provider/1",
+     "cinema.media-provider/2"
+    ],
+    "secrets": false
+   },
+   "api": 2,
+   "artifact": {
+    "bytes": 4363,
+    "path": "artifacts/cinema.kodi-provider-bridge/cinema.kodi-provider-bridge-1.1.0.zip",
+    "sha256": "e7d6f53e7c16c3920d4f4674eae3ce9920f42f6ab5f6320fe0dfead0a3c804fd"
+   },
+   "chip": {
+    "category": "media",
+    "format": 1,
+    "publisher": "rocketburger",
+    "requires": {
+     "apis": {
+      "extension": [
+       2
+      ]
+     },
+     "host": ">=1.11.0 <2"
+    },
+    "summary": "Search and browse results from your installed Kodi add-ons, for Cinema's Search.",
+    "type": "source"
+   },
+   "id": "cinema.kodi-provider-bridge",
+   "kind": "extension",
+   "name": "Kodi Provider Bridge",
+   "version": "1.1.0"
+  },
+  {
+   "access": {
+    "capabilities": [],
+    "consumes": [],
+    "data_bytes": 0,
+    "provides": [],
+    "secrets": true
+   },
+   "api": 2,
+   "artifact": {
+    "bytes": 3750,
+    "path": "artifacts/cinema.markers.theintrodb/cinema.markers.theintrodb-0.2.1.zip",
+    "sha256": "242f59bdf3b401f60637e76d71cd7699ab24186a1601be887e0ec0f3021a559b"
+   },
+   "chip": {
+    "category": "playback",
+    "format": 1,
+    "publisher": "rocketburger",
+    "requires": {
+     "apis": {
+      "metadata": [
+       2
+      ]
+     },
+     "host": ">=1.1 <2"
+    },
+    "type": "provider"
+   },
+   "id": "cinema.markers.theintrodb",
+   "kind": "metadata",
+   "name": "TheIntroDB",
+   "version": "0.2.1"
+  },
+  {
+   "access": {
+    "capabilities": [],
+    "consumes": [],
+    "data_bytes": 8388608,
+    "provides": [],
+    "secrets": false
+   },
+   "api": 2,
+   "artifact": {
+    "bytes": 27302,
+    "path": "artifacts/cinema.metadata.franchises/cinema.metadata.franchises-3.1.3.zip",
+    "sha256": "b729801c331b04e439ec185a67c0a99e71a3ca587265c965e0b627dca71f0828"
+   },
+   "chip": {
+    "category": "media",
+    "format": 1,
+    "network": [
+     "www.wikidata.org"
+    ],
+    "publisher": "rocketburger",
+    "requires": {
+     "apis": {
+      "metadata": [
+       2
+      ]
+     },
+     "host": ">=1.0 <2"
+    },
+    "summary": "Cross-media franchises in Search and a title's other editions, from Wikidata relations (CC0).",
+    "type": "provider"
+   },
+   "id": "cinema.metadata.franchises",
+   "kind": "metadata",
+   "name": "Franchises (Wikidata)",
+   "version": "3.1.3"
+  },
+  {
+   "access": {
+    "capabilities": [],
+    "consumes": [],
+    "data_bytes": 0,
+    "provides": [],
+    "secrets": false
+   },
+   "api": 2,
+   "artifact": {
+    "bytes": 5855,
+    "path": "artifacts/cinema.metadata.tenrai/cinema.metadata.tenrai-0.2.1.zip",
+    "sha256": "50568ba12429a1a3025e5d6e7330ddeba34417943d57005d9258e9cf10c80e3a"
+   },
+   "chip": {
+    "category": "media",
+    "format": 1,
+    "publisher": "rocketburger",
+    "requires": {
+     "apis": {
+      "metadata": [
+       2
+      ]
+     },
+     "host": ">=1.0 <2"
+    },
+    "type": "provider"
+   },
+   "id": "cinema.metadata.tenrai",
+   "kind": "metadata",
+   "name": "Tenrai (MyAnimeList data)",
+   "version": "0.2.1"
+  },
+  {
+   "access": {
+    "capabilities": [],
+    "consumes": [],
+    "data_bytes": 0,
+    "provides": [],
+    "secrets": true
+   },
+   "api": 2,
+   "artifact": {
+    "bytes": 16009,
+    "path": "artifacts/cinema.metadata.tmdb/cinema.metadata.tmdb-2.4.0.zip",
+    "sha256": "83dd236660ef3df72f228726923237f9268b177e289e385e977070a2c9ed8b49"
+   },
+   "chip": {
+    "category": "media",
+    "format": 1,
+    "publisher": "rocketburger",
+    "requires": {
+     "apis": {
+      "metadata": [
+       2
+      ]
+     },
+     "host": ">=1.13.0 <2"
+    },
+    "type": "provider"
+   },
+   "id": "cinema.metadata.tmdb",
+   "kind": "metadata",
+   "name": "TMDB",
+   "version": "2.4.0"
+  },
+  {
+   "access": {
+    "capabilities": [
+     "backend.reads",
+     "media-library",
+     "secrets",
+     "services",
+     "storage",
+     "ui.surfaces"
+    ],
+    "consumes": [
+     "cinema.media-entries/1",
+     "cinema.media-library/1",
+     "cinema.metadata-catalog/1"
+    ],
+    "data_bytes": 0,
+    "provides": [
+     "cinema.media-provider/1",
+     "cinema.media-provider/2"
+    ],
+    "secrets": false
+   },
+   "api": 2,
+   "artifact": {
+    "bytes": 41959,
+    "path": "artifacts/cinema.movie-tv/cinema.movie-tv-0.8.0.zip",
+    "sha256": "ba10581fd11e4c363f228f87982916e7dc7d2cc33903b5caddad0758472bbb2e"
+   },
+   "chip": {
+    "category": "media",
+    "format": 1,
+    "network": [
+     "api.themoviedb.org",
+     "archive.org"
+    ],
+    "publisher": "rocketburger",
+    "requires": {
+     "apis": {
+      "extension": [
+       2
+      ]
+     },
+     "host": ">=1.17.0 <2"
+    },
+    "type": "source"
+   },
+   "id": "cinema.movie-tv",
+   "kind": "extension",
+   "name": "Movies & TV",
+   "version": "0.8.0"
+  },
+  {
+   "access": {
+    "capabilities": [],
+    "consumes": [],
+    "data_bytes": 0,
+    "provides": [],
+    "secrets": false
+   },
+   "api": 1,
+   "artifact": {
+    "bytes": 4453,
+    "path": "artifacts/cinema.screensaver.dusk/cinema.screensaver.dusk-0.1.0.zip",
+    "sha256": "cfe72cb80718d9b253907bb43a0a017b9a636fb2f81b278cf874a3b87683bb26"
+   },
+   "chip": {
+    "category": "appearance",
+    "format": 1,
+    "publisher": "rocketburger",
+    "requires": {
+     "apis": {
+      "screensaver": [
+       1
+      ]
+     },
+     "host": ">=1.18 <2"
+    },
+    "summary": "The time over drifting hills, under a sky that follows the hour.",
+    "type": "screensaver"
+   },
+   "id": "cinema.screensaver.dusk",
+   "kind": "screensaver",
+   "name": "Dusk",
+   "version": "0.1.0"
+  },
+  {
+   "access": {
+    "capabilities": [],
+    "consumes": [],
+    "data_bytes": 0,
+    "provides": [],
+    "secrets": false
+   },
+   "api": 1,
+   "artifact": {
+    "bytes": 10754,
+    "path": "artifacts/cinema.skin.cinema/cinema.skin.cinema-1.2.0.zip",
+    "sha256": "1588cb9c059ab40094f2efcea349a974c2bf26766e0884378a5453eba48cfd0d"
+   },
+   "chip": {
+    "category": "appearance",
+    "format": 1,
+    "publisher": "rocketburger",
+    "requires": {
+     "apis": {
+      "skin": [
+       1
+      ]
+     },
+     "host": ">=1.18 <2"
+    },
+    "summary": "Sandwich's Cinema look: the blue-grey canvas, raised panels and large artwork.",
+    "type": "skin"
+   },
+   "id": "cinema.skin.cinema",
+   "kind": "skin",
+   "name": "Cinema",
+   "version": "1.2.0"
+  },
+  {
+   "access": {
+    "capabilities": [],
+    "consumes": [],
+    "data_bytes": 0,
+    "provides": [],
+    "secrets": true
+   },
+   "api": 2,
+   "artifact": {
+    "bytes": 3405,
+    "path": "artifacts/cinema.trailers.kinocheck/cinema.trailers.kinocheck-2.0.0.zip",
+    "sha256": "c28a2adb0afdca97cc44e11507d315bcba4810e5ef1c66421989f1eef5dc3ed9"
+   },
+   "chip": {
+    "category": "media",
+    "format": 1,
+    "publisher": "rocketburger",
+    "requires": {
+     "apis": {
+      "metadata": [
+       2
+      ]
+     },
+     "host": ">=1.0 <2"
+    },
+    "type": "provider"
+   },
+   "id": "cinema.trailers.kinocheck",
+   "kind": "metadata",
+   "name": "KinoCheck",
+   "version": "2.0.0"
+  },
+  {
+   "access": {
+    "capabilities": [
+     "backend.reads",
+     "secrets",
+     "services",
+     "storage",
+     "ui.surfaces"
+    ],
+    "consumes": [],
+    "data_bytes": 0,
+    "provides": [
+     "cinema.accounts.provider/1"
+    ],
+    "secrets": false
+   },
+   "api": 2,
+   "artifact": {
+    "bytes": 20108,
+    "path": "artifacts/cinema.trakt/cinema.trakt-0.3.1.zip",
+    "sha256": "8ebea005fd0175992a2a1531c5ce3fbbd8abaf65555d498708311d5c58b445d6"
+   },
+   "chip": {
+    "category": "accounts",
+    "format": 1,
+    "network": [
+     "api.trakt.tv",
+     "auth.trakt.tv"
+    ],
+    "publisher": "rocketburger",
+    "requires": {
+     "apis": {
+      "extension": [
+       2
+      ]
+     },
+     "host": ">=1.15.0 <2"
+    },
+    "type": "provider"
+   },
+   "id": "cinema.trakt",
+   "kind": "extension",
+   "name": "Trakt",
+   "version": "0.3.1"
+  },
+  {
+   "access": {
+    "capabilities": [
+     "backend.reads",
+     "cache",
+     "lists.read",
+     "playback.events",
+     "services",
+     "signals",
+     "storage",
+     "titles.actions",
+     "ui.surfaces"
+    ],
+    "consumes": [
+     "cinema.accounts/2",
+     "cinema.media-provider/1",
+     "cinema.media-provider/2",
+     "cinema.selected-media/1",
+     "cinema.tracking-directory/1",
+     "cinema.viewing-history/1"
+    ],
+    "data_bytes": 0,
+    "provides": [
+     "cinema.watchlists/1",
+     "cinema.watchlists/2"
+    ],
+    "secrets": false
+   },
+   "api": 2,
+   "artifact": {
+    "bytes": 71901,
+    "path": "artifacts/cinema.watchlists/cinema.watchlists-0.21.0.zip",
+    "sha256": "8a3c0c043d2fb59655d9cb92633beea53379640dc378eefa31adf4f9ea18dc03"
+   },
+   "chip": {
+    "category": "lists",
+    "format": 1,
+    "publisher": "rocketburger",
+    "requires": {
+     "apis": {
+      "extension": [
+       2
+      ]
+     },
+     "host": ">=1.18.0 <2"
+    },
+    "type": "feature"
+   },
+   "id": "cinema.watchlists",
+   "kind": "extension",
+   "name": "Watchlists",
+   "version": "0.21.0"
+  }
+ ],
+ "expires": "2027-01-31T21:19:58Z",
+ "format": 1,
+ "generated": "2027-01-01T21:19:58Z",
+ "keys": [
+  "961c068453b85fe9deebc8e89ca7ddbd883d2c17aa78e3623aeceb74a3c0171c"
+ ],
+ "repository": "sandwich.official",
+ "revoked_keys": [],
+ "serial": 1,
+ "setup": {
+  "base": [
+   "cinema.skin.cinema"
+  ],
+  "groups": [
+   {
+    "chips": [
+     {
+      "about": "Browse and search films and shows, then play them from your own video folders or from free copies at the Internet Archive.",
+      "id": "cinema.movie-tv",
+      "label": "Movies & TV",
+      "layer": "lettuce",
+      "needs": "a free TMDB key",
+      "note": "Find and play films and shows"
+     },
+     {
+      "about": "The film and show listings from themoviedb.org. Movies & TV uses them for Browse and Search.",
+      "id": "cinema.metadata.tmdb",
+      "label": "TMDB",
+      "layer": "tomato",
+      "needs": "a free TMDB key",
+      "note": "Titles, posters and descriptions"
+     },
+     {
+      "about": "Loads streams ahead, so a slow or dropped connection doesn\u2019t stop the video. It can also save videos to a folder you allow.",
+      "id": "cinema.downloader",
+      "label": "Downloader",
+      "layer": "cheese",
+      "note": "Smoother streaming, saves videos"
+     },
+     {
+      "about": "Change which buttons select and go back, and set up trackpads and gyro. Basic controller buttons work without it.",
+      "id": "cinema.controller",
+      "label": "Controller",
+      "layer": "ham",
+      "note": "Button layouts, trackpads, gyro"
+     }
+    ],
+    "title": "Basics"
+   },
+   {
+    "chips": [
+     {
+      "about": "Shows descriptions, cast and related titles when you open a film or show, and keeps a library of the ones you choose.",
+      "id": "cinema.advanced-media",
+      "label": "Advanced Media",
+      "layer": "ham",
+      "note": "Full title pages"
+     },
+     {
+      "about": "Plays a trailer when you rest on a title. Trailers come from KinoCheck and play through YouTube.",
+      "id": "cinema.trailers.kinocheck",
+      "label": "Trailers",
+      "layer": "cucumber",
+      "note": "Trailers on posters and title pages",
+      "with": [
+       "cinema.advanced-media"
+      ]
+     },
+     {
+      "about": "Finds a whole series or franchise in Search, with spin-offs, remakes and related works. From Wikidata.",
+      "id": "cinema.metadata.franchises",
+      "label": "Franchises",
+      "layer": "onion",
+      "note": "Films and shows that go together"
+     },
+     {
+      "about": "Jump between chapters while you watch, line up videos, and go to the next episode. Play next works with Lists.",
+      "id": "cinema.advanced-playlist",
+      "label": "Advanced Playlist",
+      "layer": "cheese",
+      "note": "Chapter list, play next, a queue"
+     },
+     {
+      "about": "Lists the times of intros, recaps and credits with a title\u2019s information. It doesn\u2019t skip them. From TheIntroDB.",
+      "id": "cinema.markers.theintrodb",
+      "label": "Intro times",
+      "layer": "egg",
+      "note": "Shows when intros and credits are",
+      "with": [
+       "cinema.advanced-media"
+      ]
+     },
+     {
+      "about": "Lists a film\u2019s chapter names and times with its information. From ChaptersDB.",
+      "id": "cinema.chapters.chaptersdb",
+      "label": "Chapter names",
+      "layer": "tomato",
+      "note": "Names for a film\u2019s chapters",
+      "with": [
+       "cinema.advanced-media"
+      ]
+     }
+    ],
+    "title": "Films and shows"
+   },
+   {
+    "chips": [
+     {
+      "about": "Your lists on one page: what you\u2019re watching, what\u2019s coming and what you plan to watch. It also sends what you finish to the tracker you choose.",
+      "id": "cinema.watchlists",
+      "label": "Lists",
+      "layer": "lettuce",
+      "needs": "AniList or Trakt",
+      "note": "What to watch next"
+     },
+     {
+      "about": "Brings in your Trakt lists. If you choose it as your tracker, films and episodes you finish are added to your Trakt history.",
+      "id": "cinema.trakt",
+      "label": "Trakt",
+      "layer": "tomato",
+      "needs": "a Trakt account and a free Trakt client ID",
+      "note": "Tracks films and shows you watch",
+      "with": [
+       "cinema.watchlists"
+      ]
+     }
+    ],
+    "title": "Tracking"
+   },
+   {
+    "chips": [
+     {
+      "about": "Brings in your AniList lists. If you choose it as your tracker, the episodes you finish are counted there.",
+      "id": "cinema.anilist",
+      "label": "AniList",
+      "layer": "onion",
+      "needs": "an AniList account",
+      "note": "Tracks anime you watch",
+      "with": [
+       "cinema.watchlists"
+      ]
+     },
+     {
+      "about": "Shows an anime once when several services list it, and helps your tracker count the right episode. Downloads about 9 MB a day.",
+      "id": "cinema.identity.anibridge",
+      "label": "AniBridge",
+      "layer": "cucumber",
+      "note": "Matches anime between services",
+      "with": [
+       "cinema.downloader"
+      ]
+     },
+     {
+      "about": "Adds descriptions, covers and trailers to anime, from MyAnimeList\u2019s data. It doesn\u2019t play anything itself.",
+      "id": "cinema.metadata.tenrai",
+      "label": "Tenrai",
+      "layer": "egg",
+      "note": "Anime details and trailers",
+      "with": [
+       "cinema.advanced-media"
+      ]
+     }
+    ],
+    "title": "Anime"
+   },
+   {
+    "chips": [
+     {
+      "about": "Search, browse and play from Kodi video add-ons inside Sandwich.",
+      "id": "cinema.kodi-provider-bridge",
+      "label": "Kodi add-ons",
+      "layer": "cheese",
+      "needs": "Kodi add-ons, which you add yourself",
+      "note": "Use video add-ons from Kodi"
+     },
+     {
+      "about": "Keeps your Premiumize sign-in in one place for the chips and add-ons you allow. AniList also needs this chip.",
+      "id": "cinema.accounts",
+      "label": "Accounts",
+      "layer": "ham",
+      "note": "Connects your Premiumize account"
+     },
+     {
+      "about": "Shows the time over moving hills when you leave Sandwich alone. The sky changes with the hour.",
+      "id": "cinema.screensaver.dusk",
+      "label": "Dusk screensaver",
+      "layer": "lettuce",
+      "note": "The time over drifting hills"
+     }
+    ],
+    "title": "More"
+   }
+  ],
+  "help": {
+   "cinema.metadata.tmdb": {
+    "at": "themoviedb.org/settings/api",
+    "note": "TMDB gives Movies & TV its titles and posters. The key is free."
+   }
+  },
+  "recommended": [
+   "cinema.movie-tv",
+   "cinema.metadata.tmdb",
+   "cinema.downloader",
+   "cinema.controller"
+  ]
+ }
+}
