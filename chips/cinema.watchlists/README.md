@@ -26,20 +26,26 @@ title, report what you finish to the trackers you choose (none until you do), an
 - For a tracker that keeps a history: one play per viewing, one film or episode at a time, named by its exact id.
 - The same item finished again within 4 hours is the same viewing. The history is read before a write.
 - A lost answer is never sent again by itself: the history is read after 1, 5, 30 and 120 minutes, then Lists, Sync asks.
-- No catch-up: nothing finished before the tracker was chosen is sent.
+- **Catch-up (0.21.0):** by itself, when Cinema starts, when a tracker is chosen and once a day. Each film or episode finished here that
+  goes to this tracker is looked for in its history from then on; a missing one is added at the time it was watched (50 compared a look,
+  then the next). A viewing that was there or was sent once is left alone afterwards, so removing it there stands. Older records without
+  the exact id are asked of the video extension that has them, else named as left out.
 
 ## Progress (`sync.py`)
 
 - **Opt-in:** per tracker, bound to the account connected when it is chosen, and only titles whose destination is that
   tracker. Accounts holds the token and the requests; this chip sees an opaque account binding.
 - **What is sent:** the entry's progress, raised along an unbroken run of finished episodes. Never lowered, never another
-  status by itself except Watching for a title not on the list. An episode finished out of order waits.
+  status by itself except Watching for a title not on the list or planned. An episode finished out of order waits for the ones between,
+  at most until the next catch-up.
 - **Queue:** kept in this chip's storage (`queue`), one item per title, saved before each write. Titles are read together
   (10 at once), then written one by one, 2.1 s apart; a stated Retry-After is kept in full. An answer that never came is
   read again before anything is sent again.
 - **Your edits stand:** a lowered count, a rewatch or a removed entry is a reset; earlier episodes no longer count. An
   edit made after watching is asked about.
-- **Earlier episodes:** previewed on request with a reason for each title left out; only the rows chosen are sent.
+- **Catch-up (0.21.0):** by itself, at the same moments as for plays: the count goes to the last episode finished here, also over ones
+  not recorded. Left to the user in Lists, Sync: a paused, dropped or completed title, and what was finished before they switched to
+  another account. What they chose not to send is not brought back. A reason is given for each title left out.
 - **Out of reach:** the last in-progress list is kept in this chip's disposable cache, by account, and shown (marked as kept)
   while the service cannot be reached, so Continue watching still follows what is finished here.
 - **Not done:** an entry is not set to Completed at its last episode; AniList does not document doing so by itself.

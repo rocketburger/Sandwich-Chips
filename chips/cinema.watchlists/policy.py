@@ -280,9 +280,14 @@ class Choices(object):
                     state = 'other_account'
             claim = next(iter(sorted((table['rows'].get(ident) or dict(claims={}))['claims'].values(), key=lambda c: not c['enabled'])), None)
             rows.append(dict(id=ident, label=self.trackers.label(ident, table), chip=claim['name'] if claim else None, state=state, selected=ident in selected,
-                             selectable=state in trackers.SELECTABLE, note=self.trackers.note(ident, state, facts)))
+                             selectable=state in trackers.SELECTABLE, note=self.trackers.note(ident, state, facts) or (self._earlier(ident) if ident in selected else None)))
         rows.sort(key=lambda r: (r['label'].lower(), r['id']))
         return dict(scope=scope, chosen=made is not None, earlier=rule is not None, trackers=rows)
+
+    def _earlier(self, ident):
+        """What the catch-up leaves to the user, while there is any."""
+        count = self.sync.earlier(ident)
+        return '%d watched earlier %s your choice: Lists, Sync.' % (count, 'needs' if count == 1 else 'need') if count else None
 
     def track(self, scope, wanted, renew=None):
         """The trackers the user chose for one scope ([]: None). One chosen before stays as it was, whatever it is now; a new
@@ -309,4 +314,6 @@ class Choices(object):
         for tracker, account in fresh:
             self.sync.turn(tracker, True, scope=scope, account=account)
         self.sync.rechosen()
+        for tracker, _account in fresh:              # 0.21.0: what was finished before is looked for, and sent
+            self.sync.look(tracker)
         return self.rows([scope])

@@ -2,9 +2,9 @@
   "id": "cinema.watchlists",
   "type": "extension",
   "api": 2,
-  "version": "0.20.0",
+  "version": "0.21.0",
   "name": "Watchlists",
-  "description": "Watchlists: browse your lists from the list services you connected on Cinema's Lists page (Continue watching, where each title says its next episode; Upcoming, the new episodes of what you are watching and the new seasons of what you completed; Plan to watch, Completed, On hold, Dropped, Rewatching), open a title from a list in any video extension that can find it, and follow a series. It also keeps where what you finish is reported: in the settings of the extension you watch with, under Tracking, you choose one or more installed trackers, or None, for each kind of title; one title can have its own choice. Nothing is reported until you choose, and installing or connecting a tracker chooses nothing. Then each film or episode you finish is reported once, to the account you chose, and waits here while you are offline (Lists, Sync shows and controls it). A tracker that keeps a count has that title's count raised, never lowered; a planned, paused, dropped or completed title is changed only after you say so, and your scores, dates and notes are never touched. Episodes you finished earlier are sent to such a tracker only when you look at them there and choose them. A tracker that keeps a history gets one play per viewing, and nothing from before. What comes next goes by the episodes you finished in Cinema, at once and offline, together with what your list says; turn that off below. When an episode of a series you follow starts, it reads that series from the video extension you followed it with and tells the rest of Cinema which episode comes next (Advanced Playlist offers it as Up Next). Off by default.",
+  "description": "Watchlists: browse your lists from the list services you connected on Cinema's Lists page (Continue watching, where each title says its next episode; Upcoming, the new episodes of what you are watching and the new seasons of what you completed; Plan to watch, Completed, On hold, Dropped, Rewatching), open a title from a list in any video extension that can find it, and follow a series. It also keeps where what you finish is reported: in the settings of the extension you watch with, under Tracking, you choose one or more installed trackers, or None, for each kind of title; one title can have its own choice. Nothing is reported until you choose, and installing or connecting a tracker chooses nothing. Then each film or episode you finish is reported once, to the account you chose, and waits here while you are offline (Lists, Sync shows and controls it). A tracker that keeps a count has that title's count raised, never lowered; a paused, dropped or completed title is changed only after you say so, and your scores, dates and notes are never touched. A tracker that keeps a history gets one play per viewing. What you finished in Cinema before you chose a tracker is looked for when you choose it, when Cinema starts and once a day, and what the tracker is missing is sent by itself. What comes next goes by the episodes you finished in Cinema, at once and offline, together with what your list says; turn that off below. When an episode of a series you follow starts, it reads that series from the video extension you followed it with and tells the rest of Cinema which episode comes next (Advanced Playlist offers it as Up Next). Off by default.",
   "backend": "backend.py",
   "capabilities": [
     "ui.surfaces",
@@ -89,7 +89,7 @@
     "publisher": "rocketburger",
     "category": "lists",
     "requires": {
-      "host": ">=1.17.0 <2",
+      "host": ">=1.18.0 <2",
       "apis": {
         "extension": [
           2

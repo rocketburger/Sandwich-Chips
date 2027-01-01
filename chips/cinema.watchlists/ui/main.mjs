@@ -156,15 +156,15 @@ export const bySoonest = tiles => tiles.map((t, i) => [t, i]).sort(([a, i], [b, 
 const startOrder = (a, b) => a && b ? (a < b ? -1 : a > b ? 1 : 0) : a ? -1 : b ? 1 : 0;
 
 // ---- Sync (0.17.0, 2026-12-21): the switch, what waits, and the catch-up -----------------------------------------------
-// The backend states facts (sync.py view()); every word is here. Nothing is sent from this screen except what the user
-// turns on or chooses.
+// The backend states facts (sync.py view()); every word is here. What is missing there is sent by the backend itself; here the user
+// sees it, and answers what only they can.
 const MOVE = {planning: 'planned', paused: 'on hold', dropped: 'dropped', completed: 'completed'};
 const plural = (n, one, many = one + 's') => `${n} ${n === 1 ? one : many}`;
 const runs = numbers => { const out = [];for (const n of numbers) { const last = out.at(-1);if (last && n === last[1] + 1) last[1] = n;else out.push([n, n]); }
   return out.map(([a, b]) => a === b ? `${a}` : `${a}–${b}`).join(', '); };
-export const promise = s => `Episodes you finish are counted on your ${s} list, for titles tracked with ${s}. New titles are added as Watching. Planned, on hold, dropped and completed titles ask first. Counts are never lowered.`;
-// 0.18.0: a tracker that keeps plays: one play per viewing, nothing earlier.
-export const playsPromise = s => `What you finish from now on is added to your ${s} history, for titles tracked with ${s}. Nothing on ${s} is changed or removed.`;
+export const promise = s => `Episodes you finish are counted on your ${s} list, earlier ones too. Counts are never lowered.`;
+// 0.18.0: a tracker that keeps plays: one play per viewing.
+export const playsPromise = s => `What you finish is added to your ${s} history, earlier viewings too.`;
 const STATE = {held: 'Held', pending: 'Waiting', sending: 'Sending', retry: 'Will try again', unconfirmed: 'Checking', gap: 'Waiting', waiting: 'Not aired yet', review: 'Your choice'};
 const WHY = {
   not_chosen: s => `Not tracked on ${s}`,
@@ -189,10 +189,10 @@ const SKIPPED = {
   mapping: s => `No certain ${s} match`,
   series_unknown: () => 'Series not known',
   no_opt_in: s => `Tracking is not set to ${s} for it`, excluded: () => 'Tracking is set to None for it', other_destination: () => 'Its tracking goes to another service',
-  no_completion: () => 'Started here, never finished', gap: () => 'An earlier episode is missing',
+  no_completion: () => 'Started here, never finished', gap: () => 'Too many episodes between', no_time: () => 'Watched at an unknown time',
   up_to_date: s => `${s} already has it`, queued: () => 'Already waiting to be sent', reset: s => `You set it back on ${s} after watching it here`,
-  numbering: s => `The episode numbers do not fit the ${s} entry`, not_found: s => `${s} does not have it`};
-const CAUTION = {edited_after: s => `changed on ${s} after you watched it`, no_date: () => 'watched at an unknown time', status: (s, r) => `${MOVE[r.status] || r.status} on ${s}: moves to Watching`};
+  numbering: s => `The episode numbers do not fit the ${s} entry`, not_found: s => `${s} does not have it`, passed: () => 'You chose not to send it'};
+const CAUTION = {gap: (s, r) => `${(r.missing || []).length === 1 ? 'episode' : 'episodes'} ${runs(r.missing || [])} not finished here`, account: () => 'watched before you switched accounts', status: (s, r) => `${MOVE[r.status] || r.status} on ${s}: moves to Watching`};
 const PROBLEM = {
   account_changed: s => `Another ${s} account is connected.`, preview_gone: () => 'This changed. Look again.',
   not_connected: s => `${s} is not connected.`,
@@ -216,7 +216,7 @@ export function syncStanding(v) {
   if (v.hold) return {tone: 'warning', text: `${v.hold.reason === 'rate_limited' ? `${s} asked Cinema to wait` : `${s} could not be reached`}. ${n} waiting; trying again ${clock(v.hold.until)}.`};
   const asks = v.waiting.filter(w => w.state === 'review').length;
   if (asks) return {tone: 'warning', text: `On. ${plural(asks, v.model === 'history' ? 'viewing' : 'title')} ${asks === 1 ? 'needs' : 'need'} your choice below.`};
-  return v.total ? {tone: 'normal', text: `On. ${n} waiting.`} : {tone: 'success', text: v.model === 'history' ? 'Up to date.' : 'Up to date.'};
+  return v.total ? {tone: 'normal', text: `On. ${n} waiting.`} : v.preview?.state === 'ready' && !v.preview.rows.length && !v.preview.more ? {tone: 'success', text: 'Up to date.'} : {tone: 'normal', text: 'On.'};
 }
 // What one waiting row is about: the episodes of a title, or the one viewing.
 const code = x => x.episode == null ? null : x.season == null ? `episode ${x.episode}` : `season ${x.season} episode ${x.episode}`;
@@ -235,30 +235,27 @@ export function syncSections(v, picks = new Set(), asked = null) {
   const w = asked != null ? v.waiting.find(x => x.media === asked) : null;
   if (w) out.push({heading: `“${w.title}”`, items: [{kind: 'text', text: `${v.model === 'history' ? about(v, w) : `Finished here: episode ${runs(w.episodes)}`}. ${WHY[w.reason] ? WHY[w.reason](s) + '.' : ''}`, tone: 'muted'},
     ...waitingActions(w, v.model).map(([id, label]) => act('item.' + id, label, {tone: id === 'discard' ? 'danger' : 'normal'})), act('item.back', 'Leave it as it is')]});
+  if (v.on && !v.other_account) out.push(earlier(v, picks, s, act, usable));
   if (v.waiting.length) out.push({heading: 'Waiting', items: [{kind: 'list', id: 'y.waiting', layout: 'rows', items: v.waiting.map(x => ({id: 'm' + x.media, title: x.title,
     badge: STATE[x.state] || 'Waiting', subtitle: `${about(v, x)}${WHY[x.reason] ? ' · ' + WHY[x.reason](s) : ''}`}))}]});
   if (v.others) out.push({items: [{kind: 'text', text: `${plural(v.others, v.model === 'history' ? 'viewing' : 'title')} waiting for another ${s} account.`, tone: 'muted'}, act('discard_others', 'Forget them', {tone: 'danger'})]});
-  if (v.model !== 'history' && v.on && !v.other_account) out.push(earlier(v, picks, s, act, usable));
   if (v.recent.length) out.push({heading: 'Sent', items: [{kind: 'facts', rows: v.recent.map(r => ({label: r.title || 'Untitled', value: v.model === 'history' ? about(v, r) : `Episode ${r.progress} · ${clock(r.at)}`}))}]});
   return out;
 }
 function earlier(v, picks, s, act, usable) {
-  const p = v.preview, heading = 'Earlier episodes';
-  if (!p) return {heading, items: [{kind: 'text', text: `Episodes not sent yet.`, tone: 'muted'},
-    act('preview', 'Look for earlier episodes', {disabled: !usable})]};
-  if (p.state === 'running') return {heading, items: [{kind: 'text', text: `Comparing…`, tone: 'muted'}, act('close_preview', 'Stop looking')]};
+  const p = v.preview, plays = v.model === 'history', heading = 'Watched earlier', one = plays ? 'viewing' : 'title';
+  if (!p) return {heading, items: [act('preview', 'Look now', {disabled: !usable})]};
+  if (p.state === 'running') return {heading, items: [{kind: 'text', text: p.of ? `Comparing… ${p.done} of ${p.of}` : 'Comparing…', tone: 'muted'}]};
   if (p.state === 'failed') return {heading, items: [{kind: 'text', text: problemOf(p.code, s), tone: 'warning'}, act('preview', 'Look again', {disabled: !usable})]};
   const counts = new Map();for (const x of p.skipped) counts.set(x.reason, [...(counts.get(x.reason) || []), x.title]);
   const names = list => list.slice(0, 4).join(', ') + (list.length > 4 ? ` and ${list.length - 4} more` : '');
   return {heading, items: [
-    {kind: 'text', text: p.rows.length ? 'Choose what to send.' : 'Nothing to send.', tone: 'muted'},
-    ...(p.rows.length ? [act('apply', `Send ${plural(picks.size, 'title')}`, {tone: 'primary', disabled: !picks.size || !usable}),
-      {kind: 'list', id: 'y.rows', layout: 'rows', items: p.rows.map(r => ({id: r.id, title: r.title, current: picks.has(r.id), badge: picks.has(r.id) ? 'Send' : 'Leave',
-        subtitle: [r.listed ? `${s}: ${r.frm} → ${r.to}` : `Adds it as Watching at episode ${r.to}`, ...r.cautions.map(c => CAUTION[c]?.(s, r)).filter(Boolean),
-          r.later ? `${plural(r.later, 'later episode')} stay${r.later === 1 ? 's' : ''} out` : ''].filter(Boolean).join(' · ')}))}] : []),
-    ...(p.more ? [{kind: 'text', text: `${p.more} more after these.`, tone: 'muted'}] : []),
+    {kind: 'text', text: p.rows.length ? 'These need your choice.' : p.more || v.total ? 'Sending what was missing.' : `${s} has everything.`, tone: p.rows.length || p.more || v.total ? 'normal' : 'success'},
+    ...(p.rows.length ? [act('apply', `Send ${plural(picks.size, one)}`, {tone: 'primary', disabled: !picks.size || !usable}),
+      {kind: 'list', id: 'y.rows', layout: 'rows', items: p.rows.map(r => ({id: r.id, title: r.title, current: picks.has(r.id), badge: picks.has(r.id) ? '✓' : '○',
+        subtitle: plays ? [about(v, r), ...r.cautions.map(c => CAUTION[c]?.(s, r)).filter(Boolean)].join(' · ') : [r.listed ? `${s}: ${r.frm} → ${r.to}` : `Adds it as Watching at episode ${r.to}`, ...r.cautions.map(c => CAUTION[c]?.(s, r)).filter(Boolean)].join(' · ')}))}] : []),
     ...(counts.size ? [{kind: 'facts', rows: [...counts].map(([reason, titles]) => ({label: `Left out: ${titles.length}`, value: `${(SKIPPED[reason] || (() => reason))(s)}: ${names(titles)}`}))}] : []),
-    act('close_preview', 'Close')]};
+    act('preview', 'Look again', {disabled: !usable})]};
 }
 
 // ---- The Lists screen ---------------------------------------------------------------------------------------------------
@@ -305,7 +302,7 @@ export class ListsScreen {
     this.onChange();
     const v = this.view;
     if (v?.working || v?.preview?.state === 'running' || v?.waiting?.some(w => ['pending', 'sending'].includes(w.state)) && v.on && !v.hold && usableConnection(v.connection)) this.poll(mine);
-    else if (v?.on && v.total) this.poll(mine, 5000);        // waiting for the service or its hour: said when it changes
+    else if (v?.on && (v.total || !v.preview)) this.poll(mine, 5000);        // waiting for the service, its hour or the next look: said when it changes
     else this.turn = null;
   }
   // One look ahead at a time, and always the latest view's: an earlier visit's never stands in its way.

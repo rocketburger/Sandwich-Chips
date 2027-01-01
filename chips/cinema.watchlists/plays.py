@@ -12,15 +12,23 @@ five minutes, half an hour and two hours (a tracker may answer from a cache). Fo
 and only their "send" writes it again.
 
 An item stands for the account it was finished under. While another account is connected, or the tracker is off, nothing is
-sent and nothing is lost. Nothing from before the user chose the tracker is ever queued: there is no catch-up here.
+sent and nothing is lost.
+
+Catch-up (0.21.0): what was finished here before the tracker was chosen, or while nothing was sent, is in Cinema's viewing history.
+`preview` compares it with the tracker's own history and queues what is missing as above, at the time it was watched. Only films and
+episodes with their own exact id, and only those the user's choices send here. A viewing that was there or was sent once (`checked`), or
+that the user chose not to send (`passed`), is never sent again by itself: removing it on the tracker stands. What was finished before
+the user switched to another account is theirs to send.
 
 `context`, `adapters` and `trackers` are given by backend.load()."""
 import json
+import zlib
 
 SAME_S = 4 * 3600
 CHECKS = (60, 300, 1800, 7200)                     # after a lost answer: when its history is read again
 RETRY_S, RETRY_MAX_S, WAIT_S = 60, 3600, 15.0
-MAX_ITEMS, MAX_BYTES, MAX_DONE = 100, 14000, 60
+MAX_ITEMS, MAX_BYTES, MAX_DONE, MAX_ROWS = 100, 14000, 60, 50     # MAX_ROWS: also what one look compares, and leaves waiting
+MAX_CHECKED = 1000                                 # 8 characters each
 IDLE_S = 900.0
 
 
@@ -31,7 +39,7 @@ class Plays(object):
         data = self.stored() or {}
         self.queue = data.get('plays') if isinstance(data.get('plays'), dict) else {}
         self.done = data.get('played') if isinstance(data.get('played'), list) else []
-        self.hold, self.problem = {}, None
+        self.hold, self.problem, self.absent = {}, None, set()
         for item in [i for by in self.queue.values() for held in by.values() for i in held]:
             if item.get('sent'):                      # a write was under way when Cinema ended: read before anything
                 item.update(state='unconfirmed', reason='unconfirmed', next=max(item.get('next') or 0, item['sent'] + CHECKS[0]))
@@ -59,7 +67,7 @@ class Plays(object):
     def turn(self, tracker, on, account=None):
         settings = self.settings()
         if on:
-            settings[tracker] = dict(on=True, account=account, since=int(self.sync.clock()), label=self.trackers.label(tracker), scopes=self.providers(tracker))
+            settings[tracker] = dict(on=True, account=account, since=int(self.sync.clock()), after=self.sync.after(settings.get(tracker), account), label=self.trackers.label(tracker), scopes=self.providers(tracker))
         elif tracker in settings:
             settings[tracker] = dict(settings[tracker], on=False)
         self.store('reports', settings)
@@ -85,6 +93,37 @@ class Plays(object):
         return any(same(i, i['at']) for i in self.items(tracker, account)) \
             or any(d.get('s') == tracker and d.get('a') == account and same(d, d.get('w') or 0) for d in self.done if isinstance(d, dict) and 'n' in d and 'id' in d)
 
+    # ---- what is settled for good -------------------------------------------------------------------------------------------
+    @staticmethod
+    def _key(item, at):
+        return '%08x' % zlib.crc32(('%s:%s@%d' % (item['namespace'], item['id'], at)).encode('utf-8'))
+
+    def _checked(self, tracker, account):
+        raw = (self.stored() or {}).get('checked')
+        kept = ((raw.get(tracker) or {}).get(account) if isinstance(raw, dict) else None) or ''
+        return [kept[i:i + 8] for i in range(0, len(kept), 8)]
+
+    def _check(self, tracker, account, keys):
+        """These viewings are settled for this account: the catch-up leaves them alone from now on."""
+        with self.lock:
+            kept = self._checked(tracker, account)
+            fresh = [k for k in dict.fromkeys(keys) if k not in kept]
+            if not fresh:
+                return
+            raw = (self.stored() or {}).get('checked')
+            every = {t: dict(by) for t, by in raw.items()} if isinstance(raw, dict) else {}
+            every.setdefault(tracker, {})[account] = ''.join((kept + fresh)[-MAX_CHECKED:])
+            try:
+                self.store('checked', every)
+            except Exception:
+                pass                                 # compared again next time
+
+    def _passed(self, tracker, account, item, at):
+        """Whether the user chose not to send this viewing."""
+        raw = (self.stored() or {}).get('unsent')
+        return any(d.get('s') == tracker and d.get('a') == account and d.get('n') == item['namespace'] and d.get('id') == item['id'] and abs((d.get('w') or 0) - at) < SAME_S
+                   for d in (raw if isinstance(raw, list) else []) if isinstance(d, dict))
+
     def completed(self, ref, tracker):
         """A film or an episode was watched through and goes to `tracker`: the intent kept to show, or None when reporting to it is
         not on (the policy then says why nothing is sent)."""
@@ -105,22 +144,122 @@ class Plays(object):
         with self.lock:
             if self.seen(tracker, settings['account'], item, at):
                 return dict(base, state='held', reason='already', message=REASON['already'])
+            if not self.queue_play(tracker, settings['account'], ref, item, scope, at):
+                return dict(base, state='held', reason='queue_full', message=REASON['queue_full'])
+        return dict(base, state='queued', message='Waiting to be sent to %s.' % settings['label'])
+
+    @staticmethod
+    def title(ref):
+        return ((ref.get('work') or {}).get('label') or (ref.get('installment') or {}).get('label') or ref.get('label') or '')[:80]
+
+    def queue_play(self, tracker, account, ref, item, scope, at):
+        """Put one viewing in the queue: False when it is full."""
+        with self.lock:
             every = [i for by in self.queue.values() for h in by.values() for i in h]
             number, episode = (ref.get('episode') or {}).get('number'), ref.get('episode') or {}
-            part = (ref.get('work') or {}).get('label') or (ref.get('installment') or {}).get('label') or ref.get('label')
-            made = dict(k=max([i['k'] for i in every] or [0]) + 1, s=scope, n=item['namespace'], id=item['id'], at=at, t=(part or '')[:80], state='pending', reason=None,
+            made = dict(k=max([i['k'] for i in every] or [0]) + 1, s=scope, n=item['namespace'], id=item['id'], at=at, t=self.title(ref), state='pending', reason=None,
                         next=0, tries=0)
             made.update({k: v for k, v in dict(e=number, z=episode.get('season'), w=context.work_key(ref)).items() if v is not None})
-            mine = self.queue.setdefault(tracker, {}).setdefault(settings['account'], [])
+            mine = self.queue.setdefault(tracker, {}).setdefault(account, [])
             mine.append(made)
             if len(every) >= MAX_ITEMS or len(json.dumps(self.queue)) > MAX_BYTES:
                 mine.remove(made)
                 self.problem = 'queue_full'
                 self.sync._changed()
-                return dict(base, state='held', reason='queue_full', message=REASON['queue_full'])
+                return False
             self._save()                              # not saved: kept in memory, said (`problem`), saved with the next change
             self.sync._changed(wake=True)
-        return dict(base, state='queued', message='Waiting to be sent to %s.' % settings['label'])
+            return True
+
+    # ---- the catch-up -----------------------------------------------------------------------------------------------------
+    def _earlier(self, job, scopes):
+        """([{ref, item, scope, at}] of what was finished here and goes to this tracker, newest first; [(title, why not)]). A title of
+        a scope this tracker does not take, or that the user sends elsewhere, is not this tracker's to miss."""
+        out, skipped, lookups = [], {}, [sync_words.MAX_LOOKUPS]
+        others = {ns for a in self.sync.known.values() if getattr(a, 'writes', False) for ns in a.namespaces}
+        for entry in self.sync.history() or []:
+            at = entry.get('finished_at') or (entry.get('at') if entry['state'] == 'finished' else None)
+            if not at and entry['state'] != 'finished' or entry.get('media') is None and others & set(entry['ids']):
+                continue                              # not finished; or an older record another tracker's own id names
+            ref = self.sync.media_of(entry, lookups)
+            scope = context.scope_of(ref)
+            if ref is None or scope not in scopes or job['service'] not in self.policy.destination(ref)['destinations']:
+                continue
+            item, _problem = trackers.item_of(ref, scopes[scope]['ids'])
+            if entry['episode'] is not None and (ref.get('episode') or {}).get('number') != entry['episode']:
+                item = None                           # an older record: its series is known, not this episode's own id
+            if item is None or not at:
+                skipped[(context.work_key(ref), item is None)] = (self.title(ref) or 'Untitled', 'mapping' if item is None else 'no_time')
+            else:
+                out.append(dict(ref=ref, item=item, scope=scope, at=at))
+        return sorted(out, key=lambda one: -one['at']), list(skipped.values())
+
+    def preview(self, job, end, wanted):
+        """Compare what was finished here with the tracker's own history (one read each, MAX_ROWS a look) and queue what is missing."""
+        tracker, account, halt = job['service'], job['account'], lambda: not wanted()
+        current, code = self.account(tracker)
+        if current != account:
+            return end('failed', code or 'account_changed')
+        found, skipped = self._earlier(job, self.providers(tracker))
+        settled, left = set(self._checked(tracker, account)), []
+        for one in found:
+            key = self._key(one['item'], one['at'])
+            if key in settled:
+                continue
+            if self._passed(tracker, account, one['item'], one['at']):
+                self._check(tracker, account, [key])
+            elif key in self.absent:
+                skipped.append((self.title(one['ref']) or 'Untitled', 'not_found'))
+            elif not self.seen(tracker, account, one['item'], one['at']):
+                left.append((key, one))
+        rows, there, compared, full = [], [], 0, False
+        job['of'] = min(len(left), MAX_ROWS)
+        for key, one in left[:MAX_ROWS]:
+            job['done'] = compared
+            self.sync._changed()
+            facts = self.trackers.facts(tracker, one['scope'])
+            if facts is None:
+                return end('failed', 'not_available')
+            if not self.sync._pace() or halt():
+                return end('failed', 'stopped')
+            # From this viewing on: a play added later (marked there by hand, say) is this one too. Earlier plays are other viewings.
+            until = max(int(self.sync.clock()), one['at'] + SAME_S)
+            outcome, value = self.reader.plays(facts['provider'], dict(scope=one['scope'], item=one['item'], since=max(1, one['at'] - SAME_S), until=until), halt)
+            if outcome != 'ok' and value == 'not_found':
+                self.absent.add(key)                 # not asked again until Cinema starts again
+                skipped.append((self.title(one['ref']) or 'Untitled', 'not_found'))
+                compared += 1
+                continue
+            if outcome != 'ok' or value['account'] != account:
+                self._check(tracker, account, there)
+                if value == 'rate_limited':
+                    self._held(tracker, value)
+                return end('failed', value if outcome != 'ok' else 'account_changed')
+            if value['plays']:
+                there.append(key)
+                compared += 1
+                continue
+            if one['at'] <= job['after']:            # finished before the user switched to this account
+                episode = one['ref'].get('episode') or {}
+                rows.append(dict(one, id='r%d' % len(rows), title=self.title(one['ref']) or 'Untitled', season=episode.get('season'), episode=episode.get('number'),
+                                 cautions=['account']))
+                compared += 1
+                continue
+            with self.lock:
+                if not self.sync.may_send(job):
+                    return end('failed', 'stopped')
+                full = len(self.items(tracker, account)) >= MAX_ROWS or not self.queue_play(tracker, account, one['ref'], one['item'], one['scope'], one['at'])
+                if full:
+                    self.problem = None              # not the user's to solve: looked for again when there is room
+                    break
+            compared += 1
+        self._check(tracker, account, there)
+        more = len(left) - compared
+        with self.lock:
+            # Rows the user has to choose are compared each time: with a whole look of them, what is behind them waits for the choice.
+            job.update(rows=rows, more=more, done=compared, skipped=skipped,
+                       again=None if not more else sync_words.FULL_S if full or len(rows) >= MAX_ROWS else sync_words.MORE_S)
+        end('ready')
 
     def act(self, tracker, key, action):
         """The user's choice for one waiting play: retry (read again) | send (add it, though its first answer was lost) | discard."""
@@ -131,6 +270,9 @@ class Plays(object):
                 raise ValueError('not_found')
             if action == 'discard':
                 held.remove(item)
+                raw = (self.stored() or {}).get('unsent')
+                self.store('unsent', ([dict(s=tracker, a=self.settings()[tracker]['account'], n=item['n'], id=item['id'], w=item['at'])]
+                                      + (raw if isinstance(raw, list) else []))[:MAX_DONE])
             elif action == 'send':
                 item.pop('sent', None)
                 item.update(state='pending', reason=None, next=0, tries=0)
@@ -270,6 +412,7 @@ class Plays(object):
             self.store('played', self.done)
         except Exception:
             pass                                     # the tracker itself is asked before anything is written
+        self._check(tracker, account, [self._key(dict(namespace=item['n'], id=item['id']), item['at'])])
         held = self.items(tracker, account)
         if item in held:
             held.remove(item)
@@ -278,7 +421,7 @@ class Plays(object):
 
     # ---- what the page shows ------------------------------------------------------------------------------------------------
     def view(self, tracker):
-        """As Sync.view, for a tracker of plays: what waits is one row per viewing, and there is nothing to catch up."""
+        """As Sync.view, for a tracker of plays: what waits, and what is found to catch up on, is one row per viewing."""
         mine = self.settings().get(tracker) or {}
         account, code = self.account(tracker)
         scopes = self.providers(tracker)
@@ -294,7 +437,7 @@ class Plays(object):
                         connection=next((f['connection'] for f in (self.trackers.facts(tracker, s, table) for s in scopes) if f), 'not_available'),
                         on=bool(mine.get('on')), since=mine.get('since'), other_account=bool(mine and account and account != mine['account']),
                         waiting=waiting, total=len(held), others=sum(len(h) for a, h in self.queue.get(tracker, {}).items() if a != mine.get('account')),
-                        problem=self.problem, preview=None, hold=dict(reason=hold['reason'], until=int(hold['until'])) if hold and hold['until'] > self.sync.clock() else None,
+                        problem=self.problem, preview=self.sync.shown(tracker), hold=dict(reason=hold['reason'], until=int(hold['until'])) if hold and hold['until'] > self.sync.clock() else None,
                         recent=[dict(title=d.get('t'), season=d.get('z'), episode=d.get('e'), at=d.get('w')) for d in self.done if d.get('s') == tracker and d.get('a') == mine.get('account')][:12])
 
 
