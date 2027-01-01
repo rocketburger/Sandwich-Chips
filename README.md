@@ -1,9 +1,9 @@
 # Sandwich-Chips
 
-Chips are the add-on packages of Cinema, the media app in [rocketburger/Sandwich](https://github.com/rocketburger/Sandwich): sources, lists,
-trackers, title information, skins and screensavers. All the official ones are here.
+Chips are the add-on packages of [Sandwich](https://github.com/rocketburger/Sandwich), a media app for Windows: sources, lists, trackers, title
+information, skins and screensavers. All the official ones are here. Their ids start with `cinema.`, the name the app still shows on screen.
 
-Cinema is in alpha. Chips are not published for download yet: there is no public catalogue, release or signing key.
+Sandwich is in alpha. Chips are not published for download yet: there is no public catalogue, release or signing key.
 
 ## The chips
 
@@ -46,17 +46,17 @@ Each chip's version is in its `manifest.json`.
 
 | Chip | What it does |
 |---|---|
-| `cinema.skin.cinema` | Cinema's own look |
+| `cinema.skin.cinema` | The standard look |
 | `cinema.skin.atrium` | Another look |
 | `cinema.screensaver.dusk` | A screensaver: the time over drifting hills, under a sky that follows the hour |
 | `cinema.controller` | Controller buttons, trackpads and pointer |
 
-This product uses the TMDB API but is not endorsed or certified by TMDB. Cinema is not endorsed by any other service named here.
+This product uses the TMDB API but is not endorsed or certified by TMDB. Sandwich is not endorsed by any other service named here.
 
 ## Trust
 
 - A chip runs as trusted code. A signature says who published it, not that it is safe.
-- Cinema shows what a chip asks for before you install it, and installs it turned off.
+- Sandwich shows what a chip asks for before you install it, and installs it turned off.
 - An installed chip only takes updates from where it came from, unless you move it yourself.
 
 ## Branches
@@ -74,7 +74,7 @@ may not be open to you yet.
 | `chips/<id>/` | One chip: its code, its `manifest.json` and its test data |
 | `conformance/` | What a chip must pass: [conformance/README.md](conformance/README.md) |
 | `tools/` | Checking, building and publishing to a local catalogue |
-| `starter/` | A first set of chips for a new Cinema (a pilot; its versions are older) |
+| `starter/` | A first set of chips for a new Sandwich (a pilot; its versions are older) |
 | `proposals/`, `docs/` | Designs and notes |
 
 Check every chip:
@@ -94,4 +94,6 @@ python tools/build_catalogue.py --out ../scratch/catalogue --repository sandwich
 
 ## License
 
-None chosen yet. The services named here keep their own terms.
+[GPL 2.0 or later](LICENSE). Copyright (C) 2026-2027 rocketburger.
+
+The services and data named here keep their own terms.
