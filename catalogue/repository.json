@@ -4,8 +4,8 @@
   "publisher": "rocketburger",
   "source": "https://github.com/rocketburger/Sandwich-Chips",
   "channels": ["stable", "preview"],
-  "keys": [],
+  "keys": ["961c068453b85fe9deebc8e89ca7ddbd883d2c17aa78e3623aeceb74a3c0171c"],
   "redirect_hosts": [],
-  "entry_urls": {},
-  "status": "Not published. The signing keys, the public entry URLs (stable and preview) and the release CDN redirect hosts are owner decisions still open; until they are made, catalogues are built only locally with throwaway test keys."
+  "entry_urls": {"stable": "https://raw.githubusercontent.com/rocketburger/Sandwich-Chips/catalogue/index-stable.json"},
+  "status": "The stable catalogue is built by tools/publish_official.py and read from this repository's catalogue branch. The signing key is kept by the publisher, never here."
 }

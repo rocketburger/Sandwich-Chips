@@ -1,0 +1,200 @@
+{
+ "base": [
+  "cinema.skin.cinema"
+ ],
+ "recommended": [
+  "cinema.movie-tv",
+  "cinema.metadata.tmdb",
+  "cinema.downloader",
+  "cinema.controller"
+ ],
+ "also": [
+  "cinema.editions.cadrame"
+ ],
+ "groups": [
+  {
+   "title": "Basics",
+   "chips": [
+    {
+     "id": "cinema.movie-tv",
+     "label": "Movies & TV",
+     "layer": "lettuce",
+     "note": "Find and play films and shows",
+     "about": "Browse and search films and shows, then play them from your own video folders or from free copies at the Internet Archive.",
+     "needs": "a free TMDB key"
+    },
+    {
+     "id": "cinema.metadata.tmdb",
+     "label": "TMDB",
+     "layer": "tomato",
+     "note": "Titles, posters and descriptions",
+     "about": "The film and show listings from themoviedb.org. Movies & TV uses them for Browse and Search.",
+     "needs": "a free TMDB key"
+    },
+    {
+     "id": "cinema.downloader",
+     "label": "Downloader",
+     "layer": "cheese",
+     "note": "Smoother streaming, saves videos",
+     "about": "Loads streams ahead, so a slow or dropped connection doesn’t stop the video. It can also save videos to a folder you allow."
+    },
+    {
+     "id": "cinema.controller",
+     "label": "Controller",
+     "layer": "ham",
+     "note": "Button layouts, trackpads, gyro",
+     "about": "Change which buttons select and go back, and set up trackpads and gyro. Basic controller buttons work without it."
+    }
+   ]
+  },
+  {
+   "title": "Films and shows",
+   "chips": [
+    {
+     "id": "cinema.advanced-media",
+     "label": "Advanced Media",
+     "layer": "ham",
+     "note": "Full title pages",
+     "about": "Shows descriptions, cast and related titles when you open a film or show, and keeps a library of the ones you choose."
+    },
+    {
+     "id": "cinema.trailers.kinocheck",
+     "label": "Trailers",
+     "layer": "cucumber",
+     "note": "Trailers on posters and title pages",
+     "about": "Plays a trailer when you rest on a title. Trailers come from KinoCheck and play through YouTube.",
+     "with": [
+      "cinema.advanced-media"
+     ]
+    },
+    {
+     "id": "cinema.metadata.franchises",
+     "label": "Franchises",
+     "layer": "onion",
+     "note": "Films and shows that go together",
+     "about": "Finds a whole series or franchise in Search, with spin-offs, remakes and related works. From Wikidata."
+    },
+    {
+     "id": "cinema.advanced-playlist",
+     "label": "Advanced Playlist",
+     "layer": "cheese",
+     "note": "Chapter list, play next, a queue",
+     "about": "Jump between chapters while you watch, line up videos, and go to the next episode. Play next works with Lists."
+    },
+    {
+     "id": "cinema.markers.theintrodb",
+     "label": "Intro times",
+     "layer": "egg",
+     "note": "Shows when intros and credits are",
+     "about": "Lists the times of intros, recaps and credits with a title’s information. It doesn’t skip them. From TheIntroDB.",
+     "with": [
+      "cinema.advanced-media"
+     ]
+    },
+    {
+     "id": "cinema.chapters.chaptersdb",
+     "label": "Chapter names",
+     "layer": "tomato",
+     "note": "Names for a film’s chapters",
+     "about": "Lists a film’s chapter names and times with its information. From ChaptersDB.",
+     "with": [
+      "cinema.advanced-media"
+     ]
+    }
+   ]
+  },
+  {
+   "title": "Tracking",
+   "chips": [
+    {
+     "id": "cinema.watchlists",
+     "label": "Lists",
+     "layer": "lettuce",
+     "note": "What to watch next",
+     "about": "Your lists on one page: what you’re watching, what’s coming and what you plan to watch. It also sends what you finish to the tracker you choose.",
+     "needs": "AniList or Trakt"
+    },
+    {
+     "id": "cinema.trakt",
+     "label": "Trakt",
+     "layer": "tomato",
+     "note": "Tracks films and shows you watch",
+     "about": "Brings in your Trakt lists. If you choose it as your tracker, films and episodes you finish are added to your Trakt history.",
+     "needs": "a Trakt account and a free Trakt client ID",
+     "with": [
+      "cinema.watchlists"
+     ]
+    }
+   ]
+  },
+  {
+   "title": "Anime",
+   "chips": [
+    {
+     "id": "cinema.anilist",
+     "label": "AniList",
+     "layer": "onion",
+     "note": "Tracks anime you watch",
+     "about": "Brings in your AniList lists. If you choose it as your tracker, the episodes you finish are counted there.",
+     "needs": "an AniList account",
+     "with": [
+      "cinema.watchlists"
+     ]
+    },
+    {
+     "id": "cinema.identity.anibridge",
+     "label": "AniBridge",
+     "layer": "cucumber",
+     "note": "Matches anime between services",
+     "about": "Shows an anime once when several services list it, and helps your tracker count the right episode. Downloads about 9 MB a day.",
+     "with": [
+      "cinema.downloader"
+     ]
+    },
+    {
+     "id": "cinema.metadata.tenrai",
+     "label": "Tenrai",
+     "layer": "egg",
+     "note": "Anime details and trailers",
+     "about": "Adds descriptions, covers and trailers to anime, from MyAnimeList’s data. It doesn’t play anything itself.",
+     "with": [
+      "cinema.advanced-media"
+     ]
+    }
+   ]
+  },
+  {
+   "title": "More",
+   "chips": [
+    {
+     "id": "cinema.kodi-provider-bridge",
+     "label": "Kodi add-ons",
+     "layer": "cheese",
+     "note": "Use video add-ons from Kodi",
+     "about": "Search, browse and play from Kodi video add-ons inside Sandwich.",
+     "needs": "Kodi add-ons, which you add yourself"
+    },
+    {
+     "id": "cinema.accounts",
+     "label": "Accounts",
+     "layer": "ham",
+     "note": "Connects your Premiumize account",
+     "about": "Keeps your Premiumize sign-in in one place for the chips and add-ons you allow. AniList also needs this chip."
+    },
+    {
+     "id": "cinema.screensaver.dusk",
+     "label": "Dusk screensaver",
+     "layer": "lettuce",
+     "note": "The time over drifting hills",
+     "about": "Shows the time over moving hills when you leave Sandwich alone. The sky changes with the hour."
+    }
+   ]
+  }
+ ],
+ "help": {
+  "cinema.metadata.tmdb": {
+   "note": "TMDB gives Movies & TV its titles and posters. The key is free.",
+   "at": "themoviedb.org/settings/api"
+  }
+ }
+}

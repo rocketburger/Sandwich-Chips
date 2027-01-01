@@ -3,7 +3,8 @@
 Chips are the add-on packages of [Sandwich](https://github.com/rocketburger/Sandwich), a media app for Windows: sources, lists, trackers, title
 information, skins and screensavers. The official ones in this repository are listed below. Their ids start with `cinema.`, the name the app still shows on screen.
 
-Sandwich is in alpha. Chips are not published for download yet: there is no public catalogue, release or signing key.
+Sandwich is in alpha. You don't download chips here: Sandwich offers them when it first starts, and in Settings after that. It reads the
+signed list on this repository's `catalogue` branch.
 
 ## The chips
 
@@ -46,7 +47,7 @@ Each chip's version is in its `manifest.json`.
 | Chip | What it does |
 |---|---|
 | `cinema.skin.cinema` | The standard look |
-| `cinema.skin.atrium` | Another look |
+| `cinema.skin.atrium` | A look used for development; not offered in Sandwich |
 | `cinema.screensaver.dusk` | A screensaver: the time over drifting hills, under a sky that follows the hour |
 | `cinema.controller` | Controller buttons, trackpads and pointer |
 
@@ -55,13 +56,14 @@ This product uses the TMDB API but is not endorsed or certified by TMDB. Sandwic
 ## Trust
 
 - A chip runs as trusted code. A signature says who published it, not that it is safe.
-- Sandwich shows what a chip asks for before you install it, and installs it turned off.
+- Sandwich shows what a chip asks for before you install it, and installs it turned off. What you choose in the first-run setup is turned on.
 - An installed chip only takes updates from where it came from, unless you move it yourself.
 
 ## Branches
 
 - `nightly`: current work.
 - `main`: what has been tried and accepted.
+- `catalogue`: the signed list and the packages Sandwich downloads. `tools/publish_official.py` writes it.
 
 ## Make a chip
 
@@ -72,7 +74,8 @@ may not be open to you yet.
 |---|---|
 | `chips/<id>/` | One chip: its code, its `manifest.json` and its test data |
 | `conformance/` | What a chip must pass: [conformance/README.md](conformance/README.md) |
-| `tools/` | Checking, building and publishing to a local catalogue |
+| `catalogue/` | What the official list is, and what the first-run setup offers and says about each chip |
+| `tools/` | Checking, building and publishing |
 | `starter/` | The chips a release carries: `nightly.json` is the current one, `stable.json` an older pilot |
 | `proposals/`, `docs/` | Designs and notes |
 

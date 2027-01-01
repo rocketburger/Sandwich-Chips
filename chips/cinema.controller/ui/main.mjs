@@ -24,7 +24,9 @@ export const CHOICES = Object.freeze({
   sensitivity: [0.5, 1, 1.5, 2, 3],
   preset: ['standard', 'swap', 'nintendo'],
 });
-export const DEFAULTS = Object.freeze({steam: 'system', override: false, left: 'click', right: 'scroll', gyro: 'off', gyroButton: 'r1',
+// Steam Controllers are read directly unless the viewer says otherwise (0.4.6), as Cinema does without this chip: turning it on
+// never takes a working controller away. While Steam runs the host leaves them to Steam either way.
+export const DEFAULTS = Object.freeze({steam: 'raw', override: false, left: 'click', right: 'scroll', gyro: 'off', gyroButton: 'r1',
   sensitivity: 1, preset: 'standard'});
 // Button presets (core refuses any table that would leave no Enter or no Back).
 export const PRESETS = Object.freeze({standard: null, swap: Object.freeze({south: 'east', east: 'south'}),
@@ -56,7 +58,7 @@ export function resolve(values) {
     else if (CHOICES[key].includes(nested[key])) { s[key] = nested[key]; migrate[key] = nested[key]; }
   }
   if (CHOICES.steam.includes(nested.steam)) s.steam = nested.steam;
-  s.override = nested.override === true && s.steam === 'raw';
+  s.override = nested.override === true && nested.steam === 'raw';   // consent belongs to a stated choice, never to the default
   const legacy = Object.keys(PREFERENCES).some(key => Object.hasOwn(nested, key));
   return {settings: Object.freeze(s), migrate, legacy};
 }
@@ -65,7 +67,7 @@ export function settingsFrom(stored) {
   const s = {...DEFAULTS};
   if (stored && typeof stored === 'object') {
     for (const key of Object.keys(CHOICES)) if (CHOICES[key].includes(stored[key])) s[key] = stored[key];
-    s.override = stored.override === true;
+    s.override = stored.override === true && stored.steam === 'raw';
   }
   return Object.freeze(s);
 }
@@ -195,6 +197,7 @@ export async function mount(cinema) {
       await cinema.storage.set('settings', {steam: found.settings.steam, override: found.settings.override});
     } catch (error) { message = 'Earlier settings could not be moved; they still apply.'; }
   }
+  let chosen = CHOICES.steam.includes(stored?.settings?.steam);      // a stated choice, not the default
   let settings = found.settings, offsets = offsetsFrom(stored?.offsets);
   let devicesById = new Map();
   const familyOf = state => devicesById.get(state?.device)?.family || (state?.source === 'browser' ? 'generic' : null);
@@ -242,7 +245,7 @@ export async function mount(cinema) {
   function descriptor() {
     const available = controller.available(), status = controller.status(), devices = controller.devices();
     devicesById = new Map(devices.map(d => [d.id, d]));
-    asked = settings.steam === 'raw' && !settings.override && status?.mapper === 'steam';
+    asked = chosen && settings.steam === 'raw' && !settings.override && status?.mapper === 'steam';   // only who chose it is asked
     const footer = message ? {state: 'ok', text: message} : null;
     if (screen === 'summary') {
       const card = deviceCard({available, status, devices}), lines = summaries(settings, {asking: asked});
@@ -302,6 +305,7 @@ export async function mount(cinema) {
     if (!m || !CHOICES[m[1]]) return;
     const value = CHOICES[m[1]].find(v => String(v) === m[2]);
     if (value === undefined) return;
+    if (m[1] === 'steam') chosen = true;
     save({...settings, [m[1]]: value, ...(m[1] === 'steam' ? {override: false} : {})});
     view?.focus(id);
   }

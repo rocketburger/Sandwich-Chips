@@ -138,10 +138,21 @@ def build(options):
         entries.append(dict(id=ident, version=manifest['version'], kind=manifest['type'], api=manifest['api'], name=manifest['name'],
                             chip=manifest['chip'], access=access(manifest),
                             artifact=dict(path=rel, bytes=len(data), sha256=hashlib.sha256(data).hexdigest())))
+    setup = None
+    if getattr(options, 'setup', None):
+        with open(options.setup, encoding='utf-8') as stream:
+            setup = json.load(stream)
+        setup.pop('also', None)                      # publish_official.py's own: never offered, so never stated
+        named = setup['base'] + setup['recommended'] + [i for g in setup['groups'] for c in g['chips'] for i in [c['id']] + c.get('with', [])] + list(setup.get('help', {}))
+        absent = sorted(set(named) - {e['id'] for e in entries})
+        if absent:
+            sys.exit('refused: setup names chips this catalogue does not have: ' + ', '.join(absent))
     now = datetime.now(timezone.utc).replace(microsecond=0)
     index = dict(format=1, repository=options.repository, channel=options.channel, serial=options.serial,
                  generated=now.strftime('%Y-%m-%dT%H:%M:%SZ'), expires=(now + timedelta(days=options.days)).strftime('%Y-%m-%dT%H:%M:%SZ'),
                  keys=[public_hex(key)], revoked_keys=[], chips=entries)
+    if setup:
+        index['setup'] = setup                       # what a new profile is offered (core: cinema_chips.parse_setup)
     data = json.dumps(index, indent=1, sort_keys=True).encode('utf-8')
     with open(index_path, 'wb') as stream:
         stream.write(data)
@@ -161,6 +172,7 @@ def main():
     parser.add_argument('--days', type=int, default=14)
     parser.add_argument('--key-file')
     parser.add_argument('--chip', action='append')
+    parser.add_argument('--setup', help='what a new profile is offered (catalogue/setup.json), signed with the list')
     parser.add_argument('--chips-dir', help='chip sources (default: this repository''s chips/)')
     options = parser.parse_args()
     if options.new_test_key:
