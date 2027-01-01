@@ -1,0 +1,67 @@
+[
+ {
+  "about": "The one connection this extension keeps.",
+  "read": "connect",
+  "args": {
+   "action": "list"
+  },
+  "expect": {
+   "providers": [
+    {
+     "provider": "tmdb",
+     "label": "TMDB",
+     "sign_in": false
+    }
+   ]
+  }
+ },
+ {
+  "about": "A saved token is not called connected before TMDB answered once.",
+  "read": "connect",
+  "args": {
+   "action": "state",
+   "provider": "tmdb"
+  },
+  "expect": {
+   "provider": "tmdb",
+   "label": "TMDB",
+   "connection": "unknown",
+   "entitlement": "unknown",
+   "checking": false,
+   "attempt": {
+    "state": "idle",
+    "code": null
+   },
+   "outcome": null
+  }
+ },
+ {
+  "about": "The short v3 key is not a token: refused before anything is sent.",
+  "read": "connect",
+  "args": {
+   "action": "connect",
+   "provider": "tmdb",
+   "key": "0123456789abcdef"
+  },
+  "expect": {
+   "provider": "tmdb",
+   "label": "TMDB",
+   "connection": "unknown",
+   "entitlement": "unknown",
+   "checking": false,
+   "attempt": {
+    "state": "idle",
+    "code": null
+   },
+   "outcome": "invalid_key"
+  }
+ },
+ {
+  "about": "No token needed here when the TMDB extension is set up: only its state is told (this stand-in host has none).",
+  "read": "catalogue",
+  "args": {},
+  "expect": {
+   "shared": "absent"
+  }
+ }
+]

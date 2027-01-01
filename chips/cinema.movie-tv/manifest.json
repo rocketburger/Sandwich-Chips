@@ -1,0 +1,258 @@
+{
+  "id": "cinema.movie-tv",
+  "type": "extension",
+  "api": 2,
+  "version": "0.8.0",
+  "name": "Movies & TV",
+  "description": "Movies & TV: find a film or show, pick a season and episode, choose a source and play it in Cinema. Titles, seasons, episodes, pictures and descriptions come from TMDB, through the TMDB extension when it is set up in Cinema (its key stays there), or with your own free TMDB token (connect it here; it is kept encrypted for your Windows account and sent only to TMDB). Cinema's Browse page lists what is trending, popular, new, top rated or of a genre. A film opens with the other films of its collection; a show opens with all its seasons and specials. Sources are your own video files, in the folders you allow in Settings, Chips, Your video folders, and openly licensed copies at the Internet Archive. Each place can be switched off. Your files are matched by name: TMDB's number in a file's or folder's name is the surest, else the exact title and year; this extension sees their names and sizes only, and Cinema plays them. At the Internet Archive only files whose uploader states a public-domain or Creative Commons licence are listed; that is the uploader's statement and Cinema cannot verify it. You are responsible for what you choose to play. It does not run or need any Kodi add-on. This product uses the TMDB API but is not endorsed or certified by TMDB. Off by default.",
+  "backend": "backend.py",
+  "tracking": {
+    "presents": [
+      {
+        "scope": "movie",
+        "label": "Movies"
+      },
+      {
+        "scope": "tv",
+        "label": "TV shows"
+      },
+      {
+        "scope": "anime",
+        "label": "Anime"
+      }
+    ]
+  },
+  "ui": "ui/main.mjs",
+  "capabilities": [
+    "ui.surfaces",
+    "services",
+    "storage",
+    "secrets",
+    "backend.reads",
+    "media-library"
+  ],
+  "settings_actions": {
+    "read": "connect",
+    "format": "cinema.accounts.connect/1"
+  },
+  "preferences": [
+    {
+      "key": "source_library",
+      "label": "Your video folders",
+      "kind": "choice",
+      "choices": [
+        "on",
+        "off"
+      ],
+      "default": "on",
+      "help": "List the files of this title in the folders you allow in Settings, Chips, Your video folders.",
+      "labels": {
+        "on": "On",
+        "off": "Off"
+      }
+    },
+    {
+      "key": "source_archive",
+      "label": "Internet Archive",
+      "kind": "choice",
+      "choices": [
+        "on",
+        "off"
+      ],
+      "default": "on",
+      "help": "Search the Internet Archive for copies whose uploader states a public-domain or Creative Commons licence.",
+      "labels": {
+        "on": "On",
+        "off": "Off"
+      }
+    },
+    {
+      "key": "timeout",
+      "label": "Search time limit",
+      "kind": "choice",
+      "choices": [
+        10,
+        20,
+        30
+      ],
+      "default": 20,
+      "labels": {
+        "10": "10 seconds",
+        "20": "20 seconds",
+        "30": "30 seconds"
+      }
+    },
+    {
+      "key": "quality_max",
+      "label": "Highest quality",
+      "kind": "choice",
+      "choices": [
+        "2160p",
+        "1080p",
+        "720p",
+        "480p"
+      ],
+      "default": "2160p",
+      "help": "Leave out sources above this resolution."
+    },
+    {
+      "key": "quality_min",
+      "label": "Lowest quality",
+      "kind": "choice",
+      "choices": [
+        "480p",
+        "720p",
+        "1080p",
+        "2160p"
+      ],
+      "default": "480p",
+      "help": "Leave out sources below this resolution (sources of unknown resolution are kept)."
+    },
+    {
+      "key": "size_max_gb",
+      "label": "Largest size",
+      "kind": "choice",
+      "choices": [
+        0,
+        1,
+        2,
+        4,
+        8,
+        16
+      ],
+      "default": 0,
+      "labels": {
+        "0": "No limit",
+        "1": "1 GB",
+        "2": "2 GB",
+        "4": "4 GB",
+        "8": "8 GB",
+        "16": "16 GB"
+      }
+    },
+    {
+      "key": "copies",
+      "label": "Copies",
+      "kind": "choice",
+      "choices": [
+        "all",
+        "original"
+      ],
+      "default": "all",
+      "help": "The Internet Archive also makes its own converted copies of an uploaded file.",
+      "labels": {
+        "all": "All copies",
+        "original": "Uploaded files only"
+      }
+    },
+    {
+      "key": "sort",
+      "label": "Sort by",
+      "kind": "choice",
+      "choices": [
+        "quality",
+        "size_small",
+        "size_large"
+      ],
+      "default": "quality",
+      "labels": {
+        "quality": "Quality, then size",
+        "size_small": "Smallest first",
+        "size_large": "Largest first"
+      }
+    },
+    {
+      "key": "anime_as",
+      "label": "Anime opened here",
+      "kind": "choice",
+      "choices": [
+        "anime",
+        "here"
+      ],
+      "default": "anime",
+      "help": "Where anime you finish in Movies & TV is reported: to the tracker you chose for anime, or to the one you chose for movies and TV shows. As anime, an episode whose exact anime entry is not known is not reported.",
+      "labels": {
+        "anime": "Report as anime",
+        "here": "Report as a movie or TV show"
+      }
+    },
+    {
+      "key": "language",
+      "label": "Language",
+      "kind": "choice",
+      "choices": [
+        "en-US",
+        "en-GB",
+        "de-DE",
+        "es-ES",
+        "fr-FR",
+        "it-IT",
+        "ja-JP",
+        "ko-KR",
+        "nl-NL",
+        "pl-PL",
+        "pt-BR"
+      ],
+      "default": "en-US",
+      "help": "The language of titles, descriptions and episode names, where TMDB has them in it.",
+      "labels": {
+        "en-US": "English (US)",
+        "en-GB": "English (UK)",
+        "de-DE": "German",
+        "es-ES": "Spanish",
+        "fr-FR": "French",
+        "it-IT": "Italian",
+        "ja-JP": "Japanese",
+        "ko-KR": "Korean",
+        "nl-NL": "Dutch",
+        "pl-PL": "Polish",
+        "pt-BR": "Portuguese (Brazil)"
+      }
+    }
+  ],
+  "provides": [
+    {
+      "contract": "cinema.media-provider",
+      "major": 1
+    },
+    {
+      "contract": "cinema.media-provider",
+      "major": 2
+    }
+  ],
+  "consumes": [
+    {
+      "contract": "cinema.media-library",
+      "major": 1,
+      "optional": true
+    },
+    {
+      "contract": "cinema.metadata-catalog",
+      "major": 1,
+      "optional": true
+    },
+    {
+      "contract": "cinema.media-entries",
+      "major": 1,
+      "optional": true
+    }
+  ],
+  "chip": {
+    "format": 1,
+    "type": "source",
+    "publisher": "rocketburger",
+    "category": "media",
+    "requires": {
+      "host": ">=1.17.0 <2",
+      "apis": {
+        "extension": [
+          2
+        ]
+      }
+    },
+    "network": [
+      "api.themoviedb.org",
+      "archive.org"
+    ]
+  }
+}

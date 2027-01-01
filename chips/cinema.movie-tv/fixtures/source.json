@@ -1,0 +1,157 @@
+{
+ "search": "Lanternfield",
+ "calls": [
+  {
+   "op": "detail",
+   "args": [
+    "mv:9900001"
+   ],
+   "expect": {
+    "status": "ok",
+    "episodes": null,
+    "sources": "ms:9900001"
+   }
+  },
+  {
+   "op": "sources",
+   "args": [
+    "ms:9900001"
+   ],
+   "expect": {
+    "status": "ok"
+   }
+  },
+  {
+   "op": "detail",
+   "args": [
+    "tv:9900101"
+   ],
+   "expect": {
+    "status": "ok",
+    "episodes": "se:9900101:1"
+   }
+  },
+  {
+   "op": "detail",
+   "args": [
+    "se:9900101:2"
+   ],
+   "expect": {
+    "status": "ok",
+    "episodes": "se:9900101:2"
+   }
+  },
+  {
+   "op": "episodes",
+   "args": [
+    "se:9900101:2"
+   ],
+   "expect": {
+    "status": "ok"
+   }
+  },
+  {
+   "op": "episodes",
+   "args": [
+    "se:9900101:0"
+   ],
+   "expect": {
+    "status": "ok"
+   }
+  },
+  {
+   "op": "sources",
+   "args": [
+    "ep:9900101:2:1"
+   ],
+   "expect": {
+    "status": "ok"
+   }
+  },
+  {
+   "op": "sources",
+   "args": [
+    "ep:9900101:2:3"
+   ],
+   "expect": {
+    "status": "error",
+    "code": "invalid_request",
+    "message": "This episode has not aired yet."
+   }
+  },
+  {
+   "op": "sources",
+   "args": [
+    "ep:9900101:1:9"
+   ],
+   "expect": {
+    "status": "error",
+    "code": "invalid_request",
+    "message": "This season has no such episode."
+   }
+  },
+  {
+   "op": "sources",
+   "args": [
+    "ms:9900002"
+   ],
+   "expect": {
+    "status": "error",
+    "code": "invalid_request",
+    "message": "TMDB does not list this film as released yet."
+   }
+  },
+  {
+   "op": "resolve",
+   "args": [
+    "src:00000000deadbeef"
+   ],
+   "expect": {
+    "status": "error",
+    "code": "locator_expired"
+   }
+  },
+  {
+   "op": "detail",
+   "args": [
+    "mv:9900404"
+   ],
+   "expect": {
+    "status": "error",
+    "code": "provider_failed",
+    "message": "TMDB has no such title."
+   }
+  },
+  {
+   "op": "search",
+   "args": [
+    "Nothing At All Example"
+   ],
+   "expect": {
+    "status": "ok"
+   }
+  },
+  {
+   "op": "search",
+   "args": [
+    "Signal Lost Example"
+   ],
+   "expect": {
+    "status": "error",
+    "code": "provider_unavailable",
+    "message": "TMDB could not be reached."
+   }
+  },
+  {
+   "op": "search",
+   "args": [
+    "Crowded Platform Example"
+   ],
+   "expect": {
+    "status": "error",
+    "code": "busy",
+    "message": "TMDB is limiting requests just now; try again shortly."
+   }
+  }
+ ]
+}

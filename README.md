@@ -1,7 +1,7 @@
 # Sandwich-Chips
 
 Chips are the add-on packages of [Sandwich](https://github.com/rocketburger/Sandwich), a media app for Windows: sources, lists, trackers, title
-information, skins and screensavers. All the official ones are here. Their ids start with `cinema.`, the name the app still shows on screen.
+information, skins and screensavers. The official ones in this repository are listed below. Their ids start with `cinema.`, the name the app still shows on screen.
 
 Sandwich is in alpha. Chips are not published for download yet: there is no public catalogue, release or signing key.
 
@@ -13,6 +13,7 @@ Each chip's version is in its `manifest.json`.
 
 | Chip | What it does |
 |---|---|
+| `cinema.movie-tv` | Films and shows: find, choose a source (your own files or the Internet Archive), play |
 | `cinema.kodi-provider-bridge` | Search and browse with the Kodi add-ons you have installed |
 | `cinema.downloader` | Keeps streams playing through a slow or dropped connection, and saves videos to a folder you allow |
 | `cinema.advanced-playlist` | Chapters, Play next and a queue |

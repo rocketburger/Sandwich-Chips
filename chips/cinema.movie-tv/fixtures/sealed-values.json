@@ -1,0 +1,10 @@
+{
+ "about": "An invented token in the shape TMDB gives (three parts). Never a real one.",
+ "synthetic": true,
+ "values": {
+  "tmdb": {
+   "v": 1,
+   "token": "synthetic-header.synthetic-payload.synthetic-signature"
+  }
+ }
+}
