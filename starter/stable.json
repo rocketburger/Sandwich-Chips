@@ -19,7 +19,6 @@
     {"id": "cinema.controller", "version": "0.4.4"},
     {"id": "cinema.accounts", "version": "0.15.1"},
     {"id": "cinema.watchlists", "version": "0.13.2"},
-    {"id": "cinema.anime", "version": "0.10.0"},
     {"id": "cinema.advanced-media", "version": "0.15.1"},
     {"id": "cinema.kodi-provider-bridge", "version": "1.0.0"}
   ]

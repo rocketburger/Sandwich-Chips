@@ -13,8 +13,6 @@ Each chip's version is in its `manifest.json`.
 
 | Chip | What it does |
 |---|---|
-| `cinema.movie-tv` | Films and shows: find, choose a source, play |
-| `cinema.anime` | The same for anime |
 | `cinema.kodi-provider-bridge` | Search and browse with the Kodi add-ons you have installed |
 | `cinema.downloader` | Keeps streams playing through a slow or dropped connection, and saves videos to a folder you allow |
 | `cinema.advanced-playlist` | Chapters, Play next and a queue |
