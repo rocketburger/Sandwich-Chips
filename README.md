@@ -74,7 +74,7 @@ may not be open to you yet.
 | `chips/<id>/` | One chip: its code, its `manifest.json` and its test data |
 | `conformance/` | What a chip must pass: [conformance/README.md](conformance/README.md) |
 | `tools/` | Checking, building and publishing to a local catalogue |
-| `starter/` | A first set of chips for a new Sandwich (a pilot; its versions are older) |
+| `starter/` | The chips a release carries: `nightly.json` is the current one, `stable.json` an older pilot |
 | `proposals/`, `docs/` | Designs and notes |
 
 Check every chip:
